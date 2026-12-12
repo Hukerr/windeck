@@ -7,6 +7,10 @@ use crate::core::types::{
 mod win {
     use std::ffi::c_void;
     use std::mem::{size_of, zeroed};
+    use std::sync::{Arc, OnceLock};
+    use std::time::Duration;
+
+    use parking_lot::{Condvar, Mutex};
 
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
@@ -314,7 +318,23 @@ mod win {
         )
     }
 
-    pub fn apply_keep_awake(mode: KeepAwakeMode) -> AppResult<()> {
+    struct KeepAwakeWorkerState {
+        desired: KeepAwakeMode,
+        generation: u64,
+        applied_generation: u64,
+        last_result: Result<(), String>,
+        stop: bool,
+        stopped: bool,
+    }
+
+    struct KeepAwakeWorker {
+        shared: Arc<(Mutex<KeepAwakeWorkerState>, Condvar)>,
+        thread: std::thread::JoinHandle<()>,
+    }
+
+    static KEEP_AWAKE_SLOT: OnceLock<Mutex<Option<KeepAwakeWorker>>> = OnceLock::new();
+
+    fn set_execution_state_on_this_thread(mode: KeepAwakeMode) -> Result<(), String> {
         let flags = match mode {
             KeepAwakeMode::Off => ES_CONTINUOUS,
             KeepAwakeMode::SystemOnly => ES_CONTINUOUS | ES_SYSTEM_REQUIRED,
@@ -324,11 +344,94 @@ mod win {
         };
         let prev = unsafe { SetThreadExecutionState(flags) };
         if prev.0 == 0 {
-            return Err(AppError::System(
-                "SetThreadExecutionState 调用失败".to_string(),
-            ));
+            Err("SetThreadExecutionState 调用失败".to_string())
+        } else {
+            Ok(())
         }
-        Ok(())
+    }
+
+    /// Routes every Win32 `SetThreadExecutionState` call onto a single dedicated OS thread
+    /// (`windeck-keep-awake`) so continuous flags never silently expire when Tokio blocking
+    /// threads exit and `Off` / shutdown ALWAYS clears the exact same thread's wake lock.
+    pub fn apply_keep_awake(mode: KeepAwakeMode) -> AppResult<()> {
+        let slot_lock = KEEP_AWAKE_SLOT.get_or_init(|| Mutex::new(None));
+        let mut slot = slot_lock.lock();
+        if slot.is_none() && mode == KeepAwakeMode::Off {
+            return Ok(());
+        }
+        if slot.is_none() {
+            let shared = Arc::new((
+                Mutex::new(KeepAwakeWorkerState {
+                    desired: KeepAwakeMode::Off,
+                    generation: 0,
+                    applied_generation: 0,
+                    last_result: Ok(()),
+                    stop: false,
+                    stopped: false,
+                }),
+                Condvar::new(),
+            ));
+            let worker_shared = Arc::clone(&shared);
+            let thread = std::thread::Builder::new()
+                .name("windeck-keep-awake".to_string())
+                .spawn(move || {
+                    let (ref lock, ref cvar) = *worker_shared;
+                    let mut st = lock.lock();
+                    loop {
+                        while !st.stop && st.applied_generation == st.generation {
+                            cvar.wait(&mut st);
+                        }
+                        if st.stop {
+                            let _ = set_execution_state_on_this_thread(KeepAwakeMode::Off);
+                            st.stopped = true;
+                            cvar.notify_all();
+                            break;
+                        }
+                        let desired = st.desired;
+                        let gen = st.generation;
+                        let res = set_execution_state_on_this_thread(desired);
+                        st.last_result = res;
+                        st.applied_generation = gen;
+                        cvar.notify_all();
+                    }
+                })
+                .map_err(|e| AppError::System(format!("无法启动防休眠工作线程: {e}")))?;
+            *slot = Some(KeepAwakeWorker { shared, thread });
+        }
+
+        let shared = Arc::clone(&slot.as_ref().expect("keep-awake worker initialized").shared);
+        let (ref lock, ref cvar) = *shared;
+        let mut st = lock.lock();
+        st.desired = mode;
+        st.generation = st.generation.wrapping_add(1);
+        let target_gen = st.generation;
+        cvar.notify_all();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while st.applied_generation != target_gen && !st.stopped {
+            if cvar.wait_until(&mut st, deadline).timed_out() {
+                return Err(AppError::System("防休眠状态切换超时".to_string()));
+            }
+        }
+        st.last_result.clone().map_err(AppError::System)
+    }
+
+    /// Cleanly resets `ES_CONTINUOUS` on the dedicated `windeck-keep-awake` thread and joins it.
+    pub fn stop_keep_awake_worker() {
+        let Some(slot_lock) = KEEP_AWAKE_SLOT.get() else {
+            return;
+        };
+        let worker = slot_lock.lock().take();
+        if let Some(worker) = worker {
+            let (ref lock, ref cvar) = *worker.shared;
+            {
+                let mut st = lock.lock();
+                st.desired = KeepAwakeMode::Off;
+                st.stop = true;
+                cvar.notify_all();
+            }
+            let _ = worker.thread.join();
+        }
     }
 
     pub fn open_native_tool(tool: NativeToolId) -> AppResult<()> {
@@ -493,6 +596,15 @@ pub fn apply_keep_awake(mode: KeepAwakeMode) -> AppResult<()> {
     {
         let _ = mode;
         Ok(())
+    }
+}
+
+/// Resets any active Keep-Awake execution state on the dedicated worker thread and joins it.
+/// Intended for graceful shutdown (`request_full_exit`).
+pub fn stop_keep_awake_worker() {
+    #[cfg(windows)]
+    {
+        win::stop_keep_awake_worker();
     }
 }
 

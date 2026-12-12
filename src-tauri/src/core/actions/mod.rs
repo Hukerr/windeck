@@ -51,6 +51,19 @@ pub trait ActionHandler: Send + Sync {
 
     fn preview(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview>;
 
+    /// Captures the full rollback snapshot payload before `apply`.
+    /// Defaults to `preview.before.clone()` so lightweight handlers reuse the preview payload
+    /// without double-calling `preview()`, while handlers whose full backup is larger than the
+    /// preview summary (e.g. `settings.config.import`) can override this cleanly.
+    fn capture_snapshot(
+        &self,
+        _input: &Value,
+        preview: &ActionPreview,
+        _ctx: &ExecutionContext<'_>,
+    ) -> AppResult<Value> {
+        Ok(preview.before.clone())
+    }
+
     /// Executes the action and returns `(summary, new_state, used_elevation)`.
     fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)>;
 

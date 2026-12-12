@@ -275,6 +275,12 @@ pub fn dispatch_elevated_command(cmd: ElevatedCommand) -> AppResult<Value> {
         ),
 
         ElevatedCommand::SystemRepairOp { op } => {
+            if op == "icon_cache_rebuild" {
+                return Err(AppError::InvalidInput(
+                    "图标缓存重建必须在当前用户会话中非提权执行，禁止在提权 Worker 中启动高权限资源管理器"
+                        .into(),
+                ));
+            }
             crate::core::sys_repair::system_repair_direct(&op)
         }
 
@@ -290,5 +296,18 @@ pub fn dispatch_elevated_command(cmd: ElevatedCommand) -> AppResult<Value> {
         ElevatedCommand::SetSystemTweak { key, value } => {
             crate::core::tweaks::set_system_tweak_direct(&key, &value)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elevated_dispatch_rejects_icon_cache_rebuild() {
+        let res = dispatch_elevated_command(ElevatedCommand::SystemRepairOp {
+            op: "icon_cache_rebuild".into(),
+        });
+        assert!(matches!(res, Err(AppError::InvalidInput(_))));
     }
 }

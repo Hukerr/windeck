@@ -77,6 +77,7 @@ impl Store {
         let conn = self.conn.lock();
         conn.execute_batch(
             r#"
+            PRAGMA busy_timeout = 5000;
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
             PRAGMA foreign_keys = ON;
@@ -177,6 +178,24 @@ impl Store {
     pub fn shrink_memory(&self) {
         let conn = self.conn.lock();
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;");
+    }
+
+    /// Truncates the WAL file cleanly into the main database (recommended right before full exit).
+    pub fn checkpoint_wal(&self) {
+        let conn = self.conn.lock();
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+
+    /// Runs a closure inside a single atomic SQLite transaction while holding the store lock.
+    pub fn with_transaction<F, T>(&self, f: F) -> AppResult<T>
+    where
+        F: FnOnce(&rusqlite::Transaction<'_>) -> AppResult<T>,
+    {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let res = f(&tx)?;
+        tx.commit()?;
+        Ok(res)
     }
 
     pub fn get_kv(&self, key: &str) -> AppResult<Option<String>> {
@@ -413,11 +432,160 @@ impl Store {
 
     pub fn mark_audit_rolled_back(&self, id: &str) -> AppResult<()> {
         let conn = self.conn.lock();
-        conn.execute(
-            "UPDATE audit_logs SET rolled_back = 1 WHERE id = ?1",
+        let rows = conn.execute(
+            "UPDATE audit_logs SET rolled_back = 1 WHERE id = ?1 AND rolled_back = 0",
             params![id],
         )?;
+        if rows != 1 {
+            return Err(AppError::RollbackUnavailable(
+                "该记录已回滚过或不存在".into(),
+            ));
+        }
         Ok(())
+    }
+
+    /// Atomically marks the original audit row as rolled back (`rolled_back = 0 -> 1`),
+    /// stamps `snapshots.restored_at`, and inserts the new `rolled_back` audit record in one transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_rollback(
+        &self,
+        original_audit_id: &str,
+        snapshot_id: &str,
+        module: &str,
+        action_id: &str,
+        title: &str,
+        risk: RiskLevel,
+        elevated: bool,
+        summary: &str,
+        before_json: &str,
+        after_json: &str,
+    ) -> AppResult<AuditEntry> {
+        let now = Utc::now().to_rfc3339();
+        let entry = AuditEntry {
+            id: Uuid::new_v4().to_string(),
+            timestamp: now.clone(),
+            module: module.to_string(),
+            action_id: action_id.to_string(),
+            title: title.to_string(),
+            risk,
+            elevated,
+            status: "rolled_back".to_string(),
+            summary: summary.to_string(),
+            before_json: before_json.to_string(),
+            after_json: after_json.to_string(),
+            snapshot_id: Some(snapshot_id.to_string()),
+            rolled_back: false,
+            error_message: None,
+        };
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let updated = tx.execute(
+            "UPDATE audit_logs SET rolled_back = 1 WHERE id = ?1 AND rolled_back = 0",
+            params![original_audit_id],
+        )?;
+        if updated != 1 {
+            return Err(AppError::RollbackUnavailable(
+                "该记录已回滚过或不存在".into(),
+            ));
+        }
+        tx.execute(
+            "UPDATE snapshots SET restored_at = ?1 WHERE id = ?2",
+            params![now, snapshot_id],
+        )?;
+        tx.execute(
+            r#"
+            INSERT INTO audit_logs(
+                id, timestamp, module, action_id, title, risk, elevated,
+                status, summary, before_json, after_json, snapshot_id,
+                rolled_back, error_message
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, NULL)
+            "#,
+            params![
+                entry.id,
+                entry.timestamp,
+                entry.module,
+                entry.action_id,
+                entry.title,
+                entry.risk.as_str(),
+                if entry.elevated { 1 } else { 0 },
+                entry.status,
+                entry.summary,
+                entry.before_json,
+                entry.after_json,
+                entry.snapshot_id,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(entry)
+    }
+
+    /// Atomically marks the pre-action snapshot restored and records a `failed_reverted` audit row
+    /// (`rolled_back = 1`) when compensating rollback automatically cleaned up a partial failure.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_audit_failed_reverted(
+        &self,
+        snapshot_id: &str,
+        module: &str,
+        action_id: &str,
+        title: &str,
+        risk: RiskLevel,
+        elevated: bool,
+        summary: &str,
+        before_json: &str,
+        after_json: &str,
+        error_message: Option<&str>,
+    ) -> AppResult<AuditEntry> {
+        let now = Utc::now().to_rfc3339();
+        let entry = AuditEntry {
+            id: Uuid::new_v4().to_string(),
+            timestamp: now.clone(),
+            module: module.to_string(),
+            action_id: action_id.to_string(),
+            title: title.to_string(),
+            risk,
+            elevated,
+            status: "failed_reverted".to_string(),
+            summary: summary.to_string(),
+            before_json: before_json.to_string(),
+            after_json: after_json.to_string(),
+            snapshot_id: Some(snapshot_id.to_string()),
+            rolled_back: true,
+            error_message: error_message.map(str::to_string),
+        };
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE snapshots SET restored_at = ?1 WHERE id = ?2",
+            params![now, snapshot_id],
+        )?;
+        tx.execute(
+            r#"
+            INSERT INTO audit_logs(
+                id, timestamp, module, action_id, title, risk, elevated,
+                status, summary, before_json, after_json, snapshot_id,
+                rolled_back, error_message
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1, ?13)
+            "#,
+            params![
+                entry.id,
+                entry.timestamp,
+                entry.module,
+                entry.action_id,
+                entry.title,
+                entry.risk.as_str(),
+                if entry.elevated { 1 } else { 0 },
+                entry.status,
+                entry.summary,
+                entry.before_json,
+                entry.after_json,
+                entry.snapshot_id,
+                entry.error_message,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(entry)
     }
 
     pub fn list_audits(
@@ -434,7 +602,7 @@ impl Store {
         let q_opt = query
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| format!("%{}%", s.to_lowercase()));
+            .map(escape_like_pattern);
 
         let mut stmt = conn.prepare(
             r#"
@@ -444,9 +612,9 @@ impl Store {
             FROM audit_logs
             WHERE (?1 IS NULL OR module = ?1)
               AND (?2 IS NULL
-                   OR lower(title) LIKE ?2
-                   OR lower(summary) LIKE ?2
-                   OR lower(action_id) LIKE ?2)
+                   OR lower(title) LIKE ?2 ESCAPE '\'
+                   OR lower(summary) LIKE ?2 ESCAPE '\'
+                   OR lower(action_id) LIKE ?2 ESCAPE '\')
             ORDER BY timestamp DESC
             LIMIT ?3
             "#,
@@ -635,12 +803,11 @@ impl Store {
         Ok(())
     }
 
-    pub fn query_proxy_traffic_summary(
-        &self,
+    fn query_proxy_traffic_summary_locked(
+        conn: &Connection,
         from_day: &str,
         to_day: &str,
     ) -> AppResult<ProxyTrafficSummary> {
-        let conn = self.conn.lock();
         let (app_prx, app_ptx, app_drx, app_dtx, app_cnt): (i64, i64, i64, i64, i64) = conn
             .query_row(
                 r#"
@@ -690,6 +857,15 @@ impl Store {
         })
     }
 
+    pub fn query_proxy_traffic_summary(
+        &self,
+        from_day: &str,
+        to_day: &str,
+    ) -> AppResult<ProxyTrafficSummary> {
+        let conn = self.conn.lock();
+        Self::query_proxy_traffic_summary_locked(&conn, from_day, to_day)
+    }
+
     pub fn query_proxy_traffic_report(&self, range: &str) -> AppResult<ProxyTrafficReport> {
         let today_date = Local::now().date_naive();
         let norm_range = match range.trim().to_ascii_lowercase().as_str() {
@@ -722,8 +898,8 @@ impl Store {
         let from_day = from_date.format("%Y-%m-%d").to_string();
         let to_day = to_date.format("%Y-%m-%d").to_string();
 
-        let summary = self.query_proxy_traffic_summary(&from_day, &to_day)?;
         let conn = self.conn.lock();
+        let summary = Self::query_proxy_traffic_summary_locked(&conn, &from_day, &to_day)?;
 
         let mut app_stmt = conn.prepare(
             r#"
@@ -942,6 +1118,22 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('%');
+    for ch in raw.to_lowercase().chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.push('%');
+    out
 }
 
 fn row_to_audit(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditEntry> {
@@ -1186,5 +1378,100 @@ mod tests {
         let cleared = store.query_proxy_traffic_report("all").unwrap();
         assert_eq!(cleared.summary.proxy_rx, 0);
         assert!(cleared.apps.is_empty());
+    }
+
+    #[test]
+    fn partial_json_serde_defaults_preserve_settings_and_persisted_structs() {
+        use crate::core::types::{
+            default_cpu_whitelist, CpuGuardEvent, DisplayLayoutPreset, DisplayPresetEntry,
+            ExternalToolEntry, FavoriteItem, HistoryItem, IpChangeEvent, MemoryGuardEvent,
+            SceneProfile, SpeedTestResult, WolTarget,
+        };
+
+        // Partial AppSettings JSON must fill all defaults instead of failing/wiping.
+        let empty_settings: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty_settings.theme, "system");
+        assert!(empty_settings.close_to_tray);
+        assert!(empty_settings.destroy_webview_on_close);
+        assert_eq!(empty_settings.elevation_ttl_secs, 300);
+        assert_eq!(empty_settings.lan_api_port, 17390);
+        assert_eq!(empty_settings.language, "zh-CN");
+
+        let partial_settings: AppSettings =
+            serde_json::from_str(r#"{"theme":"dark","elevationTtlSecs":600}"#).unwrap();
+        assert_eq!(partial_settings.theme, "dark");
+        assert_eq!(partial_settings.elevation_ttl_secs, 600);
+        assert!(partial_settings.close_to_tray);
+        assert!(partial_settings.auto_check_updates);
+
+        // Persisted kv_store / profiles structs must survive missing fields gracefully.
+        let _: SceneProfile = serde_json::from_str("{}").unwrap();
+        let wol: WolTarget = serde_json::from_str("{}").unwrap();
+        assert_eq!(wol.port, 9);
+        assert_eq!(wol.broadcast, "255.255.255.255");
+        let preset_entry: DisplayPresetEntry = serde_json::from_str("{}").unwrap();
+        assert!(preset_entry.enabled);
+        let _: DisplayLayoutPreset = serde_json::from_str("{}").unwrap();
+        let _: ExternalToolEntry = serde_json::from_str("{}").unwrap();
+        let _: FavoriteItem = serde_json::from_str("{}").unwrap();
+        let _: HistoryItem = serde_json::from_str("{}").unwrap();
+        let _: SpeedTestResult = serde_json::from_str("{}").unwrap();
+        let _: MemoryGuardEvent = serde_json::from_str("{}").unwrap();
+        let _: IpChangeEvent = serde_json::from_str("{}").unwrap();
+        let _: CpuGuardEvent = serde_json::from_str("{}").unwrap();
+
+        let wl = default_cpu_whitelist();
+        for proc_name in [
+            "shellhost.exe",
+            "runtimebroker.exe",
+            "searchindexer.exe",
+            "applicationframehost.exe",
+            "taskhostw.exe",
+            "lockapp.exe",
+        ] {
+            assert!(
+                wl.iter().any(|p| p.eq_ignore_ascii_case(proc_name)),
+                "missing {proc_name} in default_cpu_whitelist"
+            );
+        }
+    }
+
+    #[test]
+    fn list_audits_escapes_like_wildcards_literally() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .insert_audit(
+                "test",
+                "test.a",
+                "CPU 100% usage",
+                RiskLevel::Safe,
+                false,
+                "success",
+                "s1",
+                "{}",
+                "{}",
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .insert_audit(
+                "test",
+                "test.b",
+                "CPU 1000 usage",
+                RiskLevel::Safe,
+                false,
+                "success",
+                "s2",
+                "{}",
+                "{}",
+                None,
+                None,
+            )
+            .unwrap();
+
+        let matched = store.list_audits(10, Some("test"), Some("100%")).unwrap();
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].action_id, "test.a");
     }
 }

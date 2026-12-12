@@ -26,23 +26,47 @@ struct ActiveSession {
     ttl_secs: u64,
     last_used: Instant,
     actions_executed: u64,
+    in_flight: bool,
 }
 
 impl ActiveSession {
     fn remaining_secs(&self) -> u64 {
-        Duration::from_secs(self.ttl_secs)
+        let rem = Duration::from_secs(self.ttl_secs)
             .saturating_sub(self.last_used.elapsed())
-            .as_secs()
+            .as_secs();
+        if self.in_flight {
+            rem.max(1)
+        } else {
+            rem
+        }
     }
 
     fn is_expired(&self) -> bool {
-        self.last_used.elapsed() >= Duration::from_secs(self.ttl_secs)
+        !self.in_flight && self.last_used.elapsed() >= Duration::from_secs(self.ttl_secs)
+    }
+}
+
+enum SendError {
+    /// Failed before establishing the pipe connection; command was definitely never delivered.
+    ConnectFailed(AppError),
+    /// Pipe connected and request write/read failed; command may have already started/completed.
+    IoAfterWrite(AppError),
+}
+
+impl SendError {
+    fn into_app_error(self) -> AppError {
+        match self {
+            Self::ConnectFailed(e) | Self::IoAfterWrite(e) => e,
+        }
     }
 }
 
 pub struct ElevationManager {
     store: Arc<Store>,
     run_dir: PathBuf,
+    /// Serializes blocking pipe IPC and worker spawn/shutdown without blocking lock-free status queries.
+    ipc_lock: Mutex<()>,
+    /// Short-lived metadata lock ONLY — never held across blocking pipe I/O or UAC prompts.
     session: Mutex<Option<ActiveSession>>,
 }
 
@@ -51,7 +75,26 @@ impl ElevationManager {
         Self {
             store,
             run_dir,
+            ipc_lock: Mutex::new(()),
             session: Mutex::new(None),
+        }
+    }
+
+    /// Lock-free (wrt blocking IPC) fast check of whether elevated execution is currently active.
+    pub fn is_active(&self) -> bool {
+        if system_info::is_current_process_elevated() {
+            return true;
+        }
+        let mut guard = self.session.lock();
+        if let Some(sess) = guard.as_ref() {
+            if sess.is_expired() {
+                *guard = None;
+                false
+            } else {
+                true
+            }
+        } else {
+            false
         }
     }
 
@@ -104,29 +147,42 @@ impl ElevationManager {
             return Ok(self.status());
         }
         let settings = self.store.get_settings().unwrap_or_default();
-        let mut guard = self.session.lock();
-        if let Some(sess) = guard.as_mut() {
-            if !sess.is_expired() {
-                if send_request(&sess.pipe_name, &sess.token, WorkerPayload::Status).is_ok() {
-                    drop(guard);
-                    return Ok(self.status());
+        let _ipc = self.ipc_lock.lock();
+
+        let existing = {
+            let mut guard = self.session.lock();
+            match guard.as_ref() {
+                Some(sess) if !sess.is_expired() => Some((sess.pipe_name.clone(), sess.token.clone())),
+                _ => {
+                    *guard = None;
+                    None
                 }
             }
-            *guard = None;
+        };
+
+        if let Some((pipe_name, token)) = existing {
+            if send_request(&pipe_name, &token, WorkerPayload::Status).is_ok() {
+                return Ok(self.status());
+            }
+            *self.session.lock() = None;
         }
-        let sess = spawn_worker(&self.run_dir, settings.elevation_mode, settings.elevation_ttl_secs)?;
-        *guard = Some(sess);
-        drop(guard);
+
+        let sess = spawn_worker(
+            &self.run_dir,
+            settings.elevation_mode,
+            settings.elevation_ttl_secs,
+        )?;
+        *self.session.lock() = Some(sess);
         Ok(self.status())
     }
 
     /// Immediately shuts down any active elevated worker and discards its session token.
     pub fn lock(&self) -> ElevationStatus {
-        let mut guard = self.session.lock();
-        if let Some(sess) = guard.take() {
+        let _ipc = self.ipc_lock.lock();
+        let prev = self.session.lock().take();
+        if let Some(sess) = prev {
             let _ = send_request(&sess.pipe_name, &sess.token, WorkerPayload::Shutdown);
         }
-        drop(guard);
         self.status()
     }
 }
@@ -138,62 +194,104 @@ impl ElevatedExecutor for ElevationManager {
         }
 
         let settings = self.store.get_settings().unwrap_or_default();
-        let mut guard = self.session.lock();
+        let _ipc = self.ipc_lock.lock();
 
-        // Reuse live window session when available and mode matches.
-        let need_spawn = match guard.as_ref() {
-            Some(sess) if !sess.is_expired() && sess.mode == settings.elevation_mode => false,
-            Some(stale) => {
-                let _ = send_request(&stale.pipe_name, &stale.token, WorkerPayload::Shutdown);
-                *guard = None;
-                true
+        // Inspect existing session under short metadata lock, then release before any pipe I/O or UAC.
+        let (existing_active, stale_to_shutdown) = {
+            let mut guard = self.session.lock();
+            match guard.as_mut() {
+                Some(sess) if !sess.is_expired() && sess.mode == settings.elevation_mode => {
+                    sess.in_flight = true;
+                    (Some((sess.pipe_name.clone(), sess.token.clone())), None)
+                }
+                Some(_) => {
+                    let stale = guard.take();
+                    (None, stale)
+                }
+                None => (None, None),
             }
-            None => true,
         };
 
-        if need_spawn {
-            let sess =
-                spawn_worker(&self.run_dir, settings.elevation_mode, settings.elevation_ttl_secs)?;
-            *guard = Some(sess);
+        if let Some(stale) = stale_to_shutdown {
+            let _ = send_request(&stale.pipe_name, &stale.token, WorkerPayload::Shutdown);
         }
 
-        let resp = {
-            let sess = guard.as_ref().expect("session just initialized");
-            match send_request(
-                &sess.pipe_name,
-                &sess.token,
-                WorkerPayload::Execute {
-                    command: cmd.clone(),
-                },
-            ) {
-                Ok(r) => r,
-                Err(_) if !need_spawn => {
-                    // Worker may have timed out or exited between calls; respawn once.
-                    let fresh = spawn_worker(
-                        &self.run_dir,
-                        settings.elevation_mode,
-                        settings.elevation_ttl_secs,
-                    )?;
-                    let r = send_request(
-                        &fresh.pipe_name,
-                        &fresh.token,
-                        WorkerPayload::Execute { command: cmd },
-                    )?;
-                    *guard = Some(fresh);
-                    r
+        let (mut pipe_name, mut token, need_spawn) = if let Some((p, t)) = existing_active {
+            (p, t, false)
+        } else {
+            let mut sess = spawn_worker(
+                &self.run_dir,
+                settings.elevation_mode,
+                settings.elevation_ttl_secs,
+            )?;
+            sess.in_flight = true;
+            let p = sess.pipe_name.clone();
+            let t = sess.token.clone();
+            *self.session.lock() = Some(sess);
+            (p, t, true)
+        };
+
+        // Ensure `in_flight` is always cleared even on panic or early error return.
+        struct InFlightGuard<'a>(&'a Mutex<Option<ActiveSession>>);
+        impl Drop for InFlightGuard<'_> {
+            fn drop(&mut self) {
+                if let Some(sess) = self.0.lock().as_mut() {
+                    sess.in_flight = false;
                 }
-                Err(e) => {
-                    *guard = None;
-                    return Err(e);
+            }
+        }
+        let _in_flight_guard = InFlightGuard(&self.session);
+
+        let resp = match send_request(
+            &pipe_name,
+            &token,
+            WorkerPayload::Execute {
+                command: cmd.clone(),
+            },
+        ) {
+            Ok(r) => r,
+            Err(SendError::ConnectFailed(_)) if !need_spawn => {
+                // Worker exited before accepting the connection — safe to respawn and execute once.
+                *self.session.lock() = None;
+                let mut fresh = spawn_worker(
+                    &self.run_dir,
+                    settings.elevation_mode,
+                    settings.elevation_ttl_secs,
+                )?;
+                fresh.in_flight = true;
+                pipe_name = fresh.pipe_name.clone();
+                token = fresh.token.clone();
+                *self.session.lock() = Some(fresh);
+
+                match send_request(
+                    &pipe_name,
+                    &token,
+                    WorkerPayload::Execute { command: cmd },
+                ) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        *self.session.lock() = None;
+                        return Err(e.into_app_error());
+                    }
                 }
+            }
+            Err(e) => {
+                // Never blindly retry after ConnectFailed on a fresh worker or after IoAfterWrite,
+                // because non-idempotent commands may have already executed.
+                *self.session.lock() = None;
+                return Err(e.into_app_error());
             }
         };
 
-        if let Some(sess) = guard.as_mut() {
-            sess.last_used = Instant::now();
-            sess.actions_executed = resp.actions_executed;
-            if sess.mode == ElevationMode::Single {
-                *guard = None;
+        {
+            let mut guard = self.session.lock();
+            if let Some(sess) = guard.as_mut() {
+                sess.in_flight = false;
+                sess.last_used = Instant::now();
+                sess.actions_executed = resp.actions_executed;
+                if sess.mode == ElevationMode::Single {
+                    *guard = None;
+                }
             }
         }
 
@@ -215,57 +313,6 @@ impl Drop for ElevationManager {
 }
 
 #[cfg(windows)]
-fn current_user_sid_string() -> Option<String> {
-    use std::ffi::c_void;
-    use std::mem::size_of;
-
-    use windows::core::PWSTR;
-    use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
-    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-
-    unsafe {
-        let mut token = HANDLE::default();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
-            return None;
-        }
-        let mut needed = 0u32;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut needed);
-        if needed < size_of::<TOKEN_USER>() as u32 {
-            let _ = CloseHandle(token);
-            return None;
-        }
-        let mut buf = vec![0u8; needed as usize];
-        let ok = GetTokenInformation(
-            token,
-            TokenUser,
-            Some(buf.as_mut_ptr().cast::<c_void>()),
-            needed,
-            &mut needed,
-        )
-        .is_ok();
-        let _ = CloseHandle(token);
-        if !ok {
-            return None;
-        }
-        let tu = &*(buf.as_ptr().cast::<TOKEN_USER>());
-        let mut sid_ptr = PWSTR::null();
-        if ConvertSidToStringSidW(tu.User.Sid, &mut sid_ptr).is_err() || sid_ptr.is_null() {
-            return None;
-        }
-        let mut len = 0usize;
-        while *sid_ptr.0.add(len) != 0 {
-            len += 1;
-        }
-        let slice = std::slice::from_raw_parts(sid_ptr.0, len);
-        let result = String::from_utf16_lossy(slice);
-        let _ = LocalFree(HLOCAL(sid_ptr.0.cast::<c_void>()));
-        Some(result)
-    }
-}
-
-#[cfg(windows)]
 fn spawn_worker(
     run_dir: &PathBuf,
     mode: ElevationMode,
@@ -275,7 +322,7 @@ fn spawn_worker(
 
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-    use windows::Win32::System::Threading::WaitForSingleObject;
+    use windows::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{
         ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
     };
@@ -308,7 +355,7 @@ fn spawn_worker(
         token_file.display(),
         mode.as_str()
     );
-    if let Some(sid) = current_user_sid_string() {
+    if let Some(sid) = crate::core::win_util::current_user_sid_string() {
         params.push_str(&format!(" --client-sid {sid}"));
     }
 
@@ -353,6 +400,7 @@ fn spawn_worker(
                     ttl_secs,
                     last_used: Instant::now(),
                     actions_executed: resp.actions_executed,
+                    in_flight: false,
                 });
             }
             Ok(resp) => {
@@ -360,7 +408,7 @@ fn spawn_worker(
                 break;
             }
             Err(e) => {
-                last_err = Some(e.to_string());
+                last_err = Some(e.into_app_error().to_string());
                 if !hproc.is_invalid() && !hproc.0.is_null() {
                     let exited = unsafe { WaitForSingleObject(hproc, 0) == WAIT_OBJECT_0 };
                     if exited {
@@ -373,9 +421,15 @@ fn spawn_worker(
         }
     }
 
+    // Handshake timed out or failed: attempt graceful shutdown + force terminate so no orphan
+    // elevated worker lingers until TTL expiry.
+    let _ = send_request(&pipe_name, &token, WorkerPayload::Shutdown);
     cleanup_token();
     if !hproc.is_invalid() && !hproc.0.is_null() {
         unsafe {
+            if WaitForSingleObject(hproc, 0) != WAIT_OBJECT_0 {
+                let _ = TerminateProcess(hproc, 1);
+            }
             let _ = CloseHandle(hproc);
         }
     }
@@ -385,7 +439,11 @@ fn spawn_worker(
 }
 
 #[cfg(windows)]
-fn send_request(pipe_name: &str, token: &str, payload: WorkerPayload) -> AppResult<WorkerResponse> {
+fn send_request(
+    pipe_name: &str,
+    token: &str,
+    payload: WorkerPayload,
+) -> Result<WorkerResponse, SendError> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
     use windows::Win32::Storage::FileSystem::{
@@ -408,7 +466,9 @@ fn send_request(pipe_name: &str, token: &str, payload: WorkerPayload) -> AppResu
             HANDLE::default(),
         )
     }
-    .map_err(|e| AppError::ElevationIpc(format!("无法连接提权命名管道: {e}")))?;
+    .map_err(|e| {
+        SendError::ConnectFailed(AppError::ElevationIpc(format!("无法连接提权命名管道: {e}")))
+    })?;
 
     struct HandleGuard(HANDLE);
     impl Drop for HandleGuard {
@@ -424,15 +484,25 @@ fn send_request(pipe_name: &str, token: &str, payload: WorkerPayload) -> AppResu
         token: token.to_string(),
         payload,
     };
-    let frame = encode_frame(&req)?;
+    let frame = encode_frame(&req).map_err(SendError::ConnectFailed)?;
 
     let mut written_total = 0;
     while written_total < frame.len() {
         let mut n = 0u32;
-        unsafe { WriteFile(handle, Some(&frame[written_total..]), Some(&mut n), None) }
-            .map_err(|e| AppError::ElevationIpc(format!("写入提权请求失败: {e}")))?;
+        unsafe { WriteFile(handle, Some(&frame[written_total..]), Some(&mut n), None) }.map_err(
+            |e| {
+                let err = AppError::ElevationIpc(format!("写入提权请求失败: {e}"));
+                if written_total == 0 {
+                    SendError::ConnectFailed(err)
+                } else {
+                    SendError::IoAfterWrite(err)
+                }
+            },
+        )?;
         if n == 0 {
-            return Err(AppError::ElevationIpc("写入提权请求返回 0 字节".into()));
+            return Err(SendError::IoAfterWrite(AppError::ElevationIpc(
+                "写入提权请求返回 0 字节".into(),
+            )));
         }
         written_total += n as usize;
     }
@@ -441,13 +511,14 @@ fn send_request(pipe_name: &str, token: &str, payload: WorkerPayload) -> AppResu
     }
 
     let mut len_buf = [0u8; 4];
-    read_exact_sync(handle, &mut len_buf)?;
-    let resp_len = validate_frame_len(u32::from_le_bytes(len_buf))?;
+    read_exact_sync(handle, &mut len_buf).map_err(SendError::IoAfterWrite)?;
+    let resp_len = validate_frame_len(u32::from_le_bytes(len_buf)).map_err(SendError::IoAfterWrite)?;
     let mut resp_buf = vec![0u8; resp_len];
-    read_exact_sync(handle, &mut resp_buf)?;
+    read_exact_sync(handle, &mut resp_buf).map_err(SendError::IoAfterWrite)?;
 
-    let resp: WorkerResponse = serde_json::from_slice(&resp_buf)
-        .map_err(|e| AppError::ElevationIpc(format!("解析提权响应失败: {e}")))?;
+    let resp: WorkerResponse = serde_json::from_slice(&resp_buf).map_err(|e| {
+        SendError::IoAfterWrite(AppError::ElevationIpc(format!("解析提权响应失败: {e}")))
+    })?;
     Ok(resp)
 }
 
@@ -482,6 +553,8 @@ fn send_request(
     _pipe_name: &str,
     _token: &str,
     _payload: WorkerPayload,
-) -> AppResult<WorkerResponse> {
-    Err(AppError::System("仅支持 Windows 平台".into()))
+) -> Result<WorkerResponse, SendError> {
+    Err(SendError::ConnectFailed(AppError::System(
+        "仅支持 Windows 平台".into(),
+    )))
 }

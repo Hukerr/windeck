@@ -132,7 +132,7 @@ fn default_language() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
     /// "system" | "light" | "dark"
     pub theme: String,
@@ -348,6 +348,7 @@ pub enum NativeToolId {
 pub enum RegHive {
     Hkcu,
     Hklm,
+    Hku,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -955,13 +956,25 @@ pub struct FirewallSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct WolTarget {
     pub id: String,
     pub name: String,
     pub mac: String,
     pub broadcast: String,
     pub port: u16,
+}
+
+impl Default for WolTarget {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            mac: String::new(),
+            broadcast: "255.255.255.255".to_string(),
+            port: 9,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1083,7 +1096,7 @@ pub struct MonitorInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct DisplayPresetEntry {
     pub device_name: String,
     pub friendly_name: String,
@@ -1129,8 +1142,40 @@ pub struct DisplayPresetEntry {
     pub target_signal: Option<SavedTargetSignal>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+impl Default for DisplayPresetEntry {
+    fn default() -> Self {
+        Self {
+            device_name: String::new(),
+            friendly_name: String::new(),
+            width: 0,
+            height: 0,
+            refresh_hz: 0,
+            pos_x: 0,
+            pos_y: 0,
+            is_primary: false,
+            monitor_key: String::new(),
+            monitor_device_path: String::new(),
+            adapter_device_path: String::new(),
+            target_id: 0,
+            source_id: 0,
+            edid_name: String::new(),
+            output_tech: String::new(),
+            display_number: 0,
+            enabled: true,
+            refresh_num: 0,
+            refresh_den: 0,
+            rotation: 0,
+            scaling: 0,
+            scan_line_ordering: 0,
+            is_virtual: false,
+            clone_group: None,
+            target_signal: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct DisplayLayoutPreset {
     pub id: String,
     pub name: String,
@@ -1408,8 +1453,8 @@ pub struct LiveTelemetry {
     pub active_power_plan: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SceneProfile {
     pub id: String,
     pub name: String,
@@ -1920,8 +1965,8 @@ pub struct WindowManagerSnapshot {
     pub hidden_by_us_count: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct ExternalToolEntry {
     pub id: String,
     pub name: String,
@@ -1945,8 +1990,8 @@ pub struct ExeMetaPreview {
     pub exists: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct FavoriteItem {
     pub id: String,
     pub route: String,
@@ -1955,8 +2000,8 @@ pub struct FavoriteItem {
     pub desc: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct HistoryItem {
     pub route: String,
     pub tab: Option<String>,
@@ -2298,8 +2343,8 @@ pub struct ActiveNetRouteInfo {
     pub warning: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SpeedTestResult {
     pub id: String,
     pub tested_at: String,
@@ -2525,8 +2570,8 @@ pub struct MemorySamplePoint {
     pub released: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct MemoryGuardEvent {
     pub id: String,
     pub timestamp: String,
@@ -2816,8 +2861,8 @@ impl Default for IpGuardConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct IpChangeEvent {
     pub id: String,
     pub timestamp: String,
@@ -2967,9 +3012,15 @@ pub fn default_cpu_whitelist() -> Vec<String> {
         "taskmgr.exe",
         "searchhost.exe",
         "startmenuexperiencehost.exe",
+        "shellhost.exe",
         "shellexperiencehost.exe",
         "textinputhost.exe",
         "ctfmon.exe",
+        "runtimebroker.exe",
+        "searchindexer.exe",
+        "applicationframehost.exe",
+        "taskhostw.exe",
+        "lockapp.exe",
         "obs64.exe",
         "obs32.exe",
         "cloudmusic.exe",
@@ -3065,8 +3116,8 @@ pub struct ActiveThrottledGroup {
     pub affinity_limited: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct CpuGuardEvent {
     pub id: String,
     pub timestamp: String,

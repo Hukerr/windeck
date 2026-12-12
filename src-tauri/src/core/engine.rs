@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 
 use crate::core::actions::{
@@ -34,6 +34,7 @@ pub struct ActionEngine {
     handlers: HashMap<String, Arc<dyn ActionHandler>>,
     keep_awake: RwLock<KeepAwakeMode>,
     pending_power: RwLock<PendingPowerSlot>,
+    exec_lock: Mutex<()>,
 }
 
 impl ActionEngine {
@@ -48,7 +49,13 @@ impl ActionEngine {
             handlers,
             keep_awake: RwLock::new(KeepAwakeMode::Off),
             pending_power: RwLock::new(None),
+            exec_lock: Mutex::new(()),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn register_handler_for_test(&mut self, handler: Arc<dyn ActionHandler>) {
+        self.handlers.insert(handler.spec().id, handler);
     }
 
     fn ctx(&self) -> ExecutionContext<'_> {
@@ -78,7 +85,9 @@ impl ActionEngine {
     }
 
     /// Unified pipeline: `read -> diff -> backup(snapshot) -> apply -> audit`.
+    /// Serialized with `exec_lock` to prevent concurrent snapshot/apply/rollback interleaving.
     pub fn execute_action(&self, action_id: &str, input: &Value) -> AppResult<ActionResult> {
+        let _exec_guard = self.exec_lock.lock();
         let handler = self.get_handler(action_id)?;
         let spec = handler.spec();
         let ctx = self.ctx();
@@ -86,7 +95,7 @@ impl ActionEngine {
         let preview = handler.preview(input, &ctx)?;
         let before_json = serde_json::to_string(&preview.before)?;
 
-        if !preview.changed && spec.reversible {
+        if !preview.changed {
             let audit = self.store.insert_audit(
                 &spec.module,
                 &spec.id,
@@ -113,14 +122,17 @@ impl ActionEngine {
             });
         }
 
-        let snapshot_id = if spec.reversible {
+        let snapshot_pair = if spec.reversible {
+            let snap_payload = handler.capture_snapshot(input, &preview, &ctx)?;
+            let snap_json = serde_json::to_string(&snap_payload)?;
             let snap = self
                 .store
-                .insert_snapshot(&spec.module, &spec.id, &spec.title, &before_json)?;
-            Some(snap.id)
+                .insert_snapshot(&spec.module, &spec.id, &spec.title, &snap_json)?;
+            Some((snap.id, snap_payload))
         } else {
             None
         };
+        let snapshot_id = snapshot_pair.as_ref().map(|(id, _)| id.clone());
 
         match handler.apply(input, &ctx) {
             Ok((summary, after, used_elevation)) => {
@@ -152,16 +164,98 @@ impl ActionEngine {
             }
             Err(err) => {
                 let err_msg = err.to_string();
+                let logged_elevated = preview.requires_elevation
+                    && !matches!(err, AppError::ElevationCancelled(_));
+                let is_pre_mutation_err = matches!(
+                    err,
+                    AppError::InvalidInput(_)
+                        | AppError::ElevationCancelled(_)
+                        | AppError::UnknownAction(_)
+                        | AppError::ElevationRequired(_)
+                );
+
+                if let Some((ref snap_id, ref snap_payload)) = snapshot_pair {
+                    if !is_pre_mutation_err {
+                        match handler.rollback(snap_payload, &ctx) {
+                            Ok((rb_summary, rb_after, _rb_elev)) => {
+                                let after_json = serde_json::to_string(&rb_after)
+                                    .unwrap_or_else(|_| "null".to_string());
+                                let _ = self.store.insert_audit_failed_reverted(
+                                    snap_id,
+                                    &spec.module,
+                                    &spec.id,
+                                    &spec.title,
+                                    spec.risk,
+                                    logged_elevated,
+                                    &format!(
+                                        "执行失败，已自动回滚部分变更（{rb_summary}）: {err_msg}"
+                                    ),
+                                    &before_json,
+                                    &after_json,
+                                    Some(&err_msg),
+                                );
+                                return Err(append_reverted_note(err));
+                            }
+                            Err(rb_err) => {
+                                let actual_after =
+                                    handler.read_state(&ctx).unwrap_or(Value::Null);
+                                let after_json = serde_json::to_string(&actual_after)
+                                    .unwrap_or_else(|_| "null".to_string());
+                                let combined_err = format!(
+                                    "{err_msg}（自动补偿回滚未完成: {rb_err}，请在审计日志中手动回滚）"
+                                );
+                                let _ = self.store.insert_audit(
+                                    &spec.module,
+                                    &spec.id,
+                                    &spec.title,
+                                    spec.risk,
+                                    logged_elevated,
+                                    "partial_failed",
+                                    &format!("部分执行失败（可回滚）: {err_msg}"),
+                                    &before_json,
+                                    &after_json,
+                                    Some(snap_id.as_str()),
+                                    Some(&combined_err),
+                                );
+                                return Err(err);
+                            }
+                        }
+                    } else if matches!(err, AppError::ElevationRequired(_)) {
+                        // A multi-step handler may have written an un-elevated step before hitting
+                        // ElevationRequired; preserve the snapshot as `partial_failed` with real state.
+                        let actual_after = handler.read_state(&ctx).unwrap_or(Value::Null);
+                        let after_json = serde_json::to_string(&actual_after)
+                            .unwrap_or_else(|_| "null".to_string());
+                        let _ = self.store.insert_audit(
+                            &spec.module,
+                            &spec.id,
+                            &spec.title,
+                            spec.risk,
+                            logged_elevated,
+                            "partial_failed",
+                            &format!("权限不足导致中止（可回滚）: {err_msg}"),
+                            &before_json,
+                            &after_json,
+                            Some(snap_id.as_str()),
+                            Some(&err_msg),
+                        );
+                        return Err(err);
+                    }
+                }
+
+                let actual_after = handler.read_state(&ctx).unwrap_or(Value::Null);
+                let after_json = serde_json::to_string(&actual_after)
+                    .unwrap_or_else(|_| "null".to_string());
                 let _ = self.store.insert_audit(
                     &spec.module,
                     &spec.id,
                     &spec.title,
                     spec.risk,
-                    spec.requires_elevation,
+                    logged_elevated,
                     "failed",
                     &format!("执行失败: {err_msg}"),
                     &before_json,
-                    &before_json,
+                    &after_json,
                     snapshot_id.as_deref(),
                     Some(&err_msg),
                 );
@@ -171,6 +265,7 @@ impl ActionEngine {
     }
 
     pub fn rollback_audit(&self, audit_id: &str) -> AppResult<ActionResult> {
+        let _exec_guard = self.exec_lock.lock();
         let entry = self
             .store
             .get_audit(audit_id)?
@@ -178,8 +273,10 @@ impl ActionEngine {
         if entry.rolled_back {
             return Err(AppError::RollbackUnavailable("该记录已回滚过".into()));
         }
-        if entry.status != "success" {
-            return Err(AppError::RollbackUnavailable("仅支持回滚执行成功的记录".into()));
+        if entry.status != "success" && entry.status != "partial_failed" {
+            return Err(AppError::RollbackUnavailable(
+                "仅支持回滚执行成功或部分失败的记录".into(),
+            ));
         }
         let snap_id = entry
             .snapshot_id
@@ -194,26 +291,47 @@ impl ActionEngine {
         let handler = self.get_handler(&entry.action_id)?;
         let spec = handler.spec();
         let ctx = self.ctx();
-        let current_before = handler.read_state(&ctx)?;
-        let current_before_json = serde_json::to_string(&current_before)?;
+        let current_before = handler.read_state(&ctx).unwrap_or(Value::Null);
+        let current_before_json =
+            serde_json::to_string(&current_before).unwrap_or_else(|_| "null".to_string());
 
-        let (summary, after, used_elevation) = handler.rollback(&snap_payload, &ctx)?;
+        let (summary, after, used_elevation) = match handler.rollback(&snap_payload, &ctx) {
+            Ok(v) => v,
+            Err(err) => {
+                let err_msg = err.to_string();
+                let after_failed = handler.read_state(&ctx).unwrap_or(Value::Null);
+                let after_failed_json = serde_json::to_string(&after_failed)
+                    .unwrap_or_else(|_| "null".to_string());
+                let _ = self.store.insert_audit(
+                    &spec.module,
+                    &spec.id,
+                    &format!("回滚失败：{}", spec.title),
+                    spec.risk,
+                    (spec.requires_elevation || entry.elevated)
+                        && !matches!(err, AppError::ElevationCancelled(_)),
+                    "rollback_failed",
+                    &format!("回滚失败: {err_msg}"),
+                    &current_before_json,
+                    &after_failed_json,
+                    Some(&snap.id),
+                    Some(&err_msg),
+                );
+                return Err(err);
+            }
+        };
         let after_json = serde_json::to_string(&after)?;
 
-        self.store.mark_audit_rolled_back(&entry.id)?;
-        self.store.mark_snapshot_restored(&snap.id)?;
-        let rollback_audit = self.store.insert_audit(
+        let rollback_audit = self.store.commit_rollback(
+            &entry.id,
+            &snap.id,
             &spec.module,
             &spec.id,
             &format!("回滚：{}", spec.title),
             spec.risk,
             used_elevation,
-            "rolled_back",
             &summary,
             &current_before_json,
             &after_json,
-            Some(&snap.id),
-            None,
         )?;
 
         Ok(ActionResult {
@@ -685,6 +803,21 @@ impl ActionEngine {
     }
 }
 
+fn append_reverted_note(err: AppError) -> AppError {
+    const NOTE: &str = "（已自动回滚部分变更）";
+    match err {
+        AppError::System(m) => AppError::System(format!("{m}{NOTE}")),
+        AppError::Storage(m) => AppError::Storage(format!("{m}{NOTE}")),
+        AppError::ElevationIpc(m) => AppError::ElevationIpc(format!("{m}{NOTE}")),
+        AppError::NotFound(m) => AppError::NotFound(format!("{m}{NOTE}")),
+        AppError::RollbackUnavailable(m) => AppError::RollbackUnavailable(format!("{m}{NOTE}")),
+        AppError::InvalidInput(m) => AppError::InvalidInput(format!("{m}{NOTE}")),
+        AppError::ElevationRequired(m) => AppError::ElevationRequired(format!("{m}{NOTE}")),
+        AppError::ElevationCancelled(m) => AppError::ElevationCancelled(format!("{m}{NOTE}")),
+        AppError::UnknownAction(m) => AppError::UnknownAction(format!("{m}{NOTE}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,5 +889,227 @@ mod tests {
             engine.execute_action("shell.exec", &json!({ "cmd": "whoami" })),
             Err(AppError::UnknownAction(_))
         ));
+    }
+
+    struct PartialFailHandler {
+        state: parking_lot::Mutex<(i32, i32)>,
+        fail_rollback_once: std::sync::atomic::AtomicBool,
+        fail_read_state: std::sync::atomic::AtomicBool,
+    }
+
+    impl ActionHandler for PartialFailHandler {
+        fn spec(&self) -> ActionSpec {
+            ActionSpec {
+                id: "test.partial_fail".into(),
+                module: "test".into(),
+                title: "测试部分失败补偿回滚".into(),
+                description: "模拟两步写操作在第二步失败".into(),
+                risk: crate::core::types::RiskLevel::Safe,
+                requires_elevation: false,
+                reversible: true,
+            }
+        }
+
+        fn read_state(&self, _ctx: &ExecutionContext<'_>) -> AppResult<Value> {
+            if self.fail_read_state.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(AppError::System("transient read failure".into()));
+            }
+            let (a, b) = *self.state.lock();
+            Ok(json!({ "step1": a, "step2": b }))
+        }
+
+        fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
+            let (a, b) = *self.state.lock();
+            let target = input["step1"].as_i64().unwrap_or(1) as i32;
+            Ok(ActionPreview {
+                action_id: self.spec().id,
+                title: self.spec().title,
+                summary: "partial fail preview".into(),
+                requires_elevation: false,
+                risk: crate::core::types::RiskLevel::Safe,
+                before: json!({ "compact": true }),
+                after: json!({ "step1": target, "step2": target }),
+                changed: a != target || b != target,
+            })
+        }
+
+        fn capture_snapshot(
+            &self,
+            _input: &Value,
+            _preview: &ActionPreview,
+            _ctx: &ExecutionContext<'_>,
+        ) -> AppResult<Value> {
+            let (a, b) = *self.state.lock();
+            Ok(json!({ "fullStep1": a, "fullStep2": b }))
+        }
+
+        fn apply(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
+            let target = input["step1"].as_i64().unwrap_or(1) as i32;
+            // Step 1 mutates state before Step 2 fails.
+            self.state.lock().0 = target;
+            if input["failStep2"].as_bool().unwrap_or(false) {
+                return Err(AppError::System("step 2 blocked by UCPD".into()));
+            }
+            self.state.lock().1 = target;
+            Ok(("ok".into(), json!({ "step1": target, "step2": target }), false))
+        }
+
+        fn rollback(
+            &self,
+            snapshot: &Value,
+            _ctx: &ExecutionContext<'_>,
+        ) -> AppResult<(String, Value, bool)> {
+            if self
+                .fail_rollback_once
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(AppError::System("temporary rollback error".into()));
+            }
+            let a = snapshot["fullStep1"]
+                .as_i64()
+                .ok_or_else(|| AppError::RollbackUnavailable("missing fullStep1".into()))?
+                as i32;
+            let b = snapshot["fullStep2"]
+                .as_i64()
+                .ok_or_else(|| AppError::RollbackUnavailable("missing fullStep2".into()))?
+                as i32;
+            *self.state.lock() = (a, b);
+            Ok(("restored full snapshot".into(), json!({ "step1": a, "step2": b }), false))
+        }
+    }
+
+    #[test]
+    fn partial_failure_triggers_compensating_rollback_and_uses_capture_snapshot() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut engine = ActionEngine::new(store.clone(), Arc::new(MockElevated));
+        let handler = Arc::new(PartialFailHandler {
+            state: parking_lot::Mutex::new((10, 20)),
+            fail_rollback_once: std::sync::atomic::AtomicBool::new(false),
+            fail_read_state: std::sync::atomic::AtomicBool::new(false),
+        });
+        engine.register_handler_for_test(handler.clone());
+
+        let err = engine
+            .execute_action("test.partial_fail", &json!({ "step1": 99, "failStep2": true }))
+            .unwrap_err();
+        assert!(err.to_string().contains("已自动回滚部分变更"));
+        assert_eq!(*handler.state.lock(), (10, 20));
+
+        let audits = engine.list_audits(10, Some("test"), None).unwrap();
+        assert_eq!(audits.len(), 1);
+        assert_eq!(audits[0].status, "failed_reverted");
+        assert!(audits[0].rolled_back);
+        let snap_id = audits[0].snapshot_id.as_deref().unwrap();
+        assert!(store.get_snapshot(snap_id).unwrap().unwrap().restored_at.is_some());
+        // Cannot manually roll back an already auto-reverted entry.
+        assert!(engine.rollback_audit(&audits[0].id).is_err());
+    }
+
+    #[test]
+    fn partial_failed_entry_records_real_after_state_and_allows_manual_rollback() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut engine = ActionEngine::new(store.clone(), Arc::new(MockElevated));
+        let handler = Arc::new(PartialFailHandler {
+            state: parking_lot::Mutex::new((10, 20)),
+            fail_rollback_once: std::sync::atomic::AtomicBool::new(true),
+            fail_read_state: std::sync::atomic::AtomicBool::new(false),
+        });
+        engine.register_handler_for_test(handler.clone());
+
+        let err = engine
+            .execute_action("test.partial_fail", &json!({ "step1": 77, "failStep2": true }))
+            .unwrap_err();
+        assert!(matches!(err, AppError::System(_)));
+        // Dirty step 1 remained because compensating rollback failed once.
+        assert_eq!(*handler.state.lock(), (77, 20));
+
+        let audits = engine.list_audits(10, Some("test"), None).unwrap();
+        assert_eq!(audits.len(), 1);
+        assert_eq!(audits[0].status, "partial_failed");
+        assert!(!audits[0].rolled_back);
+        assert!(audits[0].after_json.contains("77"));
+        assert_ne!(audits[0].after_json, audits[0].before_json);
+
+        // Even if read_state transiently fails, manual rollback of partial_failed MUST succeed.
+        handler
+            .fail_read_state
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let rb = engine.rollback_audit(&audits[0].id).unwrap();
+        assert_eq!(rb.status, "rolled_back");
+        assert_eq!(*handler.state.lock(), (10, 20));
+
+        // Double rollback must be rejected atomically.
+        assert!(engine.rollback_audit(&audits[0].id).is_err());
+    }
+
+    #[test]
+    fn failed_rollback_records_rollback_failed_audit() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut engine = ActionEngine::new(store.clone(), Arc::new(MockElevated));
+        let handler = Arc::new(PartialFailHandler {
+            state: parking_lot::Mutex::new((1, 1)),
+            fail_rollback_once: std::sync::atomic::AtomicBool::new(false),
+            fail_read_state: std::sync::atomic::AtomicBool::new(false),
+        });
+        engine.register_handler_for_test(handler.clone());
+
+        let ok = engine
+            .execute_action("test.partial_fail", &json!({ "step1": 2, "failStep2": false }))
+            .unwrap();
+        handler
+            .fail_rollback_once
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(engine.rollback_audit(&ok.audit_id).is_err());
+
+        let audits = engine.list_audits(10, Some("test"), None).unwrap();
+        assert!(audits.iter().any(|a| a.status == "rollback_failed"));
+        // Original audit remains un-rolled-back so user can retry rollback.
+        assert!(!store.get_audit(&ok.audit_id).unwrap().unwrap().rolled_back);
+    }
+
+    struct NonReversibleNoopHandler;
+    impl ActionHandler for NonReversibleNoopHandler {
+        fn spec(&self) -> ActionSpec {
+            ActionSpec {
+                id: "test.idempotent_non_rev".into(),
+                module: "test".into(),
+                title: "幂等不可逆测试".into(),
+                description: "测试 !preview.changed 对不可逆动作生效".into(),
+                risk: crate::core::types::RiskLevel::Elevated,
+                requires_elevation: true,
+                reversible: false,
+            }
+        }
+        fn read_state(&self, _ctx: &ExecutionContext<'_>) -> AppResult<Value> {
+            Ok(json!({ "unlocked": true }))
+        }
+        fn preview(&self, _input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
+            Ok(ActionPreview {
+                action_id: self.spec().id,
+                title: self.spec().title,
+                summary: "already unlocked".into(),
+                requires_elevation: true,
+                risk: crate::core::types::RiskLevel::Elevated,
+                before: json!({ "unlocked": true }),
+                after: json!({ "unlocked": true }),
+                changed: false,
+            })
+        }
+        fn apply(&self, _input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
+            panic!("apply must not run when preview.changed == false");
+        }
+    }
+
+    #[test]
+    fn non_reversible_action_honors_preview_changed_false() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut engine = ActionEngine::new(store, Arc::new(MockElevated));
+        engine.register_handler_for_test(Arc::new(NonReversibleNoopHandler));
+
+        let res = engine
+            .execute_action("test.idempotent_non_rev", &json!({}))
+            .unwrap();
+        assert_eq!(res.status, "noop");
+        assert!(!res.elevated);
     }
 }

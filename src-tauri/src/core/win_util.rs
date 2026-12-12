@@ -1,5 +1,6 @@
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::core::error::{AppError, AppResult};
 
@@ -470,75 +471,335 @@ pub fn active_network_summary_native() -> Option<(String, String, String)> {
     }
 }
 
-/// Runs a fixed Windows executable with zero console window flicker, decoding OEM output cleanly.
-pub fn run_hidden_oem(exe: &str, args: &[&str]) -> AppResult<CmdOutput> {
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(args);
+/// Default safety ceiling for general hidden CLI helpers (`DISM` / `SFC` / `WinGet` may take 10-20+ min).
+const DEFAULT_CLI_TIMEOUT: Duration = Duration::from_secs(1800);
+/// Default timeout for PowerShell snippets so a hung script never deadlocks the elevated worker.
+const DEFAULT_POWERSHELL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Resolves the canonical Windows PowerShell 5.1 binary under `%SystemRoot%` to avoid PATH hijacking.
+pub fn resolve_powershell_exe() -> PathBuf {
+    if let Ok(root) = std::env::var("SystemRoot") {
+        let full = Path::new(&root)
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        if full.is_file() {
+            return full;
+        }
+    }
+    let fallback = PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    if fallback.is_file() {
+        fallback
+    } else {
+        PathBuf::from("powershell.exe")
+    }
+}
+
+fn run_command_bounded(
+    mut cmd: std::process::Command,
+    exe_label: &str,
+    timeout: Option<Duration>,
+) -> AppResult<(i32, Vec<u8>, Vec<u8>)> {
+    use std::io::Read;
+
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = cmd
-        .output()
-        .map_err(|e| AppError::System(format!("无法执行 {exe}: {e}")))?;
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| AppError::System(format!("无法执行 {exe_label}: {e}")))?;
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = stdout_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = stderr_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    if let Some(dur) = timeout {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+            use windows::Win32::System::Threading::WaitForSingleObject;
+
+            let wait_ms = dur.as_millis().min((u32::MAX - 1) as u128) as u32;
+            let waited = unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle()), wait_ms) };
+            if waited != WAIT_OBJECT_0 {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(AppError::System(format!(
+                    "执行 {exe_label} 超时（超过 {} 秒），已中止子进程",
+                    dur.as_secs()
+                )));
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let deadline = std::time::Instant::now() + dur;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) => {
+                        if std::time::Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return Err(AppError::System(format!(
+                                "执行 {exe_label} 超时（超过 {} 秒），已中止子进程",
+                                dur.as_secs()
+                            )));
+                        }
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    Err(e) => {
+                        let _ = child.kill();
+                        return Err(AppError::System(format!("等待 {exe_label} 失败: {e}")));
+                    }
+                }
+            }
+        }
+    }
+
+    let status = child
+        .wait()
+        .map_err(|e| AppError::System(format!("等待 {exe_label} 退出失败: {e}")))?;
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    Ok((status.code().unwrap_or(-1), stdout, stderr))
+}
+
+/// Runs a fixed Windows executable with zero console window flicker and an explicit timeout,
+/// decoding OEM output cleanly.
+pub fn run_hidden_oem_timeout(exe: &str, args: &[&str], timeout: Duration) -> AppResult<CmdOutput> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(args);
+    let (code, stdout, stderr) = run_command_bounded(cmd, exe, Some(timeout))?;
     Ok(CmdOutput {
-        code: out.status.code().unwrap_or(-1),
-        stdout: decode_oem(&out.stdout),
-        stderr: decode_oem(&out.stderr),
+        code,
+        stdout: decode_oem(&stdout),
+        stderr: decode_oem(&stderr),
     })
 }
 
-/// Runs a fixed Windows executable with zero console window flicker, decoding stdout/stderr as UTF-8.
-pub fn run_hidden_utf8(exe: &str, args: &[&str]) -> AppResult<CmdOutput> {
+/// Runs a fixed Windows executable with zero console window flicker, decoding OEM output cleanly.
+pub fn run_hidden_oem(exe: &str, args: &[&str]) -> AppResult<CmdOutput> {
+    run_hidden_oem_timeout(exe, args, DEFAULT_CLI_TIMEOUT)
+}
+
+/// Runs a fixed Windows executable with zero console window flicker and an explicit timeout,
+/// decoding stdout as UTF-8 and stderr with UTF-8-first / OEM fallback.
+pub fn run_hidden_utf8_timeout(
+    exe: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> AppResult<CmdOutput> {
     let mut cmd = std::process::Command::new(exe);
     cmd.args(args);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = cmd
-        .output()
-        .map_err(|e| AppError::System(format!("无法执行 {exe}: {e}")))?;
+    let (code, stdout, stderr) = run_command_bounded(cmd, exe, Some(timeout))?;
     Ok(CmdOutput {
-        code: out.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        code,
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: decode_oem(&stderr),
     })
+}
+
+/// Runs a fixed Windows executable with zero console window flicker, decoding stdout as UTF-8
+/// and stderr with UTF-8-first / OEM fallback.
+pub fn run_hidden_utf8(exe: &str, args: &[&str]) -> AppResult<CmdOutput> {
+    run_hidden_utf8_timeout(exe, args, DEFAULT_CLI_TIMEOUT)
+}
+
+/// Returns `true` if `path` exists as a symlink, NTFS junction, or any Windows reparse point
+/// (`FILE_ATTRIBUTE_REPARSE_POINT`). Never follows the link itself.
+pub fn is_reparse_point_or_symlink(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT_BIT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT_BIT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validates and normalizes an absolute Windows drive path (`C:\...`), blocking path-filter
+/// bypasses (`C:/Windows`, `..`, `\\?\C:\`, `\\.\`, UNC shares, control chars).
+/// When `require_exists` is true, canonicalizes via the OS (resolving any intermediate junctions
+/// or symlinks) and strips the verbatim `\\?\` prefix for consistent prefix comparisons.
+pub fn canonical_safe_path(raw: &str, require_exists: bool) -> AppResult<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("路径不能为空".into()));
+    }
+    if trimmed.chars().any(|c| c == '\0' || c.is_control()) {
+        return Err(AppError::InvalidInput("路径包含非法控制字符".into()));
+    }
+    let slashed = trimmed.replace('/', "\\");
+    if slashed.starts_with(r"\\?\")
+        || slashed.starts_with(r"\\.\")
+        || slashed.starts_with(r"\??\")
+        || slashed.starts_with(r"\\")
+    {
+        return Err(AppError::InvalidInput(
+            "不支持设备路径、长路径前缀 (\\\\?\\) 或网络共享路径".into(),
+        ));
+    }
+
+    let bytes = slashed.as_bytes();
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || bytes[2] != b'\\' {
+        return Err(AppError::InvalidInput(format!(
+            "请输入完整的绝对磁盘路径（例如 C:\\Folder）: {trimmed}"
+        )));
+    }
+
+    let drive = (bytes[0] as char).to_ascii_uppercase();
+    let rest = &slashed[3..];
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in rest.split('\\') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(AppError::InvalidInput(
+                "路径不允许包含上级目录跳转 (..)".into(),
+            ));
+        }
+        if seg.chars().any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*')) {
+            return Err(AppError::InvalidInput("路径包含非法文件名字符".into()));
+        }
+        parts.push(seg);
+    }
+
+    let mut normalized = PathBuf::from(format!("{drive}:\\"));
+    for seg in parts {
+        normalized.push(seg);
+    }
+
+    if !require_exists {
+        return Ok(normalized);
+    }
+
+    let canon = std::fs::canonicalize(&normalized)
+        .map_err(|e| AppError::InvalidInput(format!("路径不存在或无法访问 ({trimmed}): {e}")))?;
+    let canon_str = canon.to_string_lossy();
+    if canon_str.starts_with(r"\\?\UNC\") {
+        return Err(AppError::InvalidInput("不支持网络共享路径".into()));
+    }
+    if let Some(stripped) = canon_str.strip_prefix(r"\\?\") {
+        let sb = stripped.as_bytes();
+        if sb.len() >= 3 && sb[0].is_ascii_alphabetic() && sb[1] == b':' && sb[2] == b'\\' {
+            return Ok(PathBuf::from(stripped));
+        }
+    }
+    Ok(canon)
+}
+
+#[cfg(windows)]
+fn path_to_wide_nul(path: &Path) -> Vec<u16> {
+    let mut w = path_to_wide_no_nul(path);
+    w.push(0);
+    w
 }
 
 /// Atomically writes bytes to `target` (same-directory temp file -> `sync_all` -> replace).
 /// Prevents truncated/corrupted critical files like `hosts` or `.wslconfig` on crash or power loss.
+/// Rejects symlinks/junctions on both parent directory and target file, uses a UUID temp nonce,
+/// and preserves existing NTFS DACLs/attributes via `ReplaceFileW`.
 pub fn atomic_write_bytes(target: &Path, data: &[u8]) -> AppResult<()> {
     use std::io::Write;
     let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .ok_or_else(|| AppError::InvalidInput("目标文件路径缺少父目录".into()))?;
+    if is_reparse_point_or_symlink(parent) {
+        return Err(AppError::InvalidInput(format!(
+            "拒绝写入符号链接或重解析点目录: {}",
+            parent.display()
+        )));
+    }
     if !parent.exists() {
         std::fs::create_dir_all(parent)
             .map_err(|e| AppError::System(format!("创建目录失败: {e}")))?;
+        if is_reparse_point_or_symlink(parent) {
+            return Err(AppError::InvalidInput(format!(
+                "拒绝写入符号链接或重解析点目录: {}",
+                parent.display()
+            )));
+        }
     }
+    if let Ok(meta) = std::fs::symlink_metadata(target) {
+        if is_reparse_point_or_symlink(target) {
+            return Err(AppError::InvalidInput(format!(
+                "拒绝覆盖符号链接或重解析点文件: {}",
+                target.display()
+            )));
+        }
+        if meta.is_dir() {
+            return Err(AppError::InvalidInput(format!(
+                "目标路径是目录而非文件: {}",
+                target.display()
+            )));
+        }
+    }
+
     let file_name = target
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("file");
     let nonce = format!(
-        ".{file_name}.pccontrol.{}.{}.tmp",
+        ".{file_name}.windeck.{}.{}.tmp",
         std::process::id(),
-        current_windows_filetime()
+        uuid::Uuid::new_v4().simple()
     );
     let tmp_path = parent.join(nonce);
 
+    let mut created_tmp = false;
     let write_res = (|| -> std::io::Result<()> {
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&tmp_path)?;
+        created_tmp = true;
         f.write_all(data)?;
         f.sync_all()?;
         Ok(())
     })();
 
     if let Err(e) = write_res {
-        let _ = std::fs::remove_file(&tmp_path);
+        if created_tmp {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
         return Err(if e.kind() == std::io::ErrorKind::PermissionDenied {
-            AppError::ElevationRequired(format!("写入 {} 需要管理员权限", target.display()))
+            if crate::core::system_info::is_current_process_elevated() {
+                AppError::System(format!(
+                    "系统安全策略或文件只读/占用状态拒绝写入 {}",
+                    target.display()
+                ))
+            } else {
+                AppError::ElevationRequired(format!("写入 {} 需要管理员权限", target.display()))
+            }
         } else {
             AppError::System(format!("写入临时文件失败: {e}"))
         });
@@ -548,21 +809,70 @@ pub fn atomic_write_bytes(target: &Path, data: &[u8]) -> AppResult<()> {
     {
         use windows::core::PCWSTR;
         use windows::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            MoveFileExW, ReplaceFileW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            REPLACEFILE_IGNORE_MERGE_ERRORS, REPLACEFILE_WRITE_THROUGH,
         };
-        let src_w = to_wide(&tmp_path.to_string_lossy());
-        let dst_w = to_wide(&target.to_string_lossy());
-        let res = unsafe {
-            MoveFileExW(
-                PCWSTR(src_w.as_ptr()),
-                PCWSTR(dst_w.as_ptr()),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
+        let src_w = path_to_wide_nul(&tmp_path);
+        let dst_w = path_to_wide_nul(target);
+        let target_exists = std::fs::symlink_metadata(target).is_ok();
+
+        let res = if target_exists {
+            // Re-check target is still not a reparse point right before replacement.
+            if is_reparse_point_or_symlink(target) {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(AppError::InvalidInput(format!(
+                    "拒绝覆盖符号链接或重解析点文件: {}",
+                    target.display()
+                )));
+            }
+            let replace_res = unsafe {
+                ReplaceFileW(
+                    PCWSTR(dst_w.as_ptr()),
+                    PCWSTR(src_w.as_ptr()),
+                    PCWSTR::null(),
+                    REPLACEFILE_WRITE_THROUGH | REPLACEFILE_IGNORE_MERGE_ERRORS,
+                    None,
+                    None,
+                )
+            };
+            match replace_res {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    let code = e.code().0 as u32 & 0xFFFF;
+                    // Fallback to MoveFileExW if target vanished or filesystem lacks ReplaceFileW support.
+                    if matches!(code, 1 | 2 | 50 | 1176) {
+                        unsafe {
+                            MoveFileExW(
+                                PCWSTR(src_w.as_ptr()),
+                                PCWSTR(dst_w.as_ptr()),
+                                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                            )
+                        }
+                    } else {
+                        Err(e)
+                    }
+                }
+            }
+        } else {
+            unsafe {
+                MoveFileExW(
+                    PCWSTR(src_w.as_ptr()),
+                    PCWSTR(dst_w.as_ptr()),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            }
         };
+
         if let Err(e) = res {
             let _ = std::fs::remove_file(&tmp_path);
             let code = e.code().0 as u32 & 0xFFFF;
             if code == 5 {
+                if crate::core::system_info::is_current_process_elevated() {
+                    return Err(AppError::System(format!(
+                        "系统安全策略、只读属性或占用状态拒绝替换 {}",
+                        target.display()
+                    )));
+                }
                 return Err(AppError::ElevationRequired(format!(
                     "替换 {} 需要管理员权限",
                     target.display()
@@ -586,7 +896,8 @@ pub fn atomic_write_str(target: &Path, content: &str) -> AppResult<()> {
     atomic_write_bytes(target, content.as_bytes())
 }
 
-/// Shared hard-lock guard protecting critical Windows kernel/session processes and PC Control itself.
+/// Shared hard-lock guard protecting critical Windows kernel, session, AV, Win11 26H2 shell/search/IME/broker
+/// processes, and WinDeck itself against accidental termination, throttling, or aggressive memory trimming.
 pub fn is_protected_process_name(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     matches!(
@@ -618,7 +929,418 @@ pub fn is_protected_process_name(name: &str) -> bool {
             | "ntoskrnl.exe"
             | "windeck.exe"
             | "pc-control.exe"
+            | "explorer.exe"
+            | "searchhost.exe"
+            | "startmenuexperiencehost.exe"
+            | "shellhost.exe"
+            | "shellexperiencehost.exe"
+            | "textinputhost.exe"
+            | "ctfmon.exe"
+            | "runtimebroker.exe"
+            | "searchindexer.exe"
+            | "applicationframehost.exe"
+            | "taskhostw.exe"
+            | "lockapp.exe"
+            | "consent.exe"
+            | "credentialuibroker.exe"
+            | "dllhost.exe"
+            | "tabtip.exe"
     )
+}
+
+/// Explicit alias emphasizing coverage of both Windows kernel and Win11 shell/search/IME/broker processes.
+pub fn is_protected_shell_or_kernel_process(name: &str) -> bool {
+    is_protected_process_name(name)
+}
+
+/// Returns `true` for processes that must NEVER be terminated or restarted by generic tools.
+/// Excludes `explorer.exe` ONLY so dedicated callers (such as File Locksmith) can offer a
+/// controlled, Medium-IL Explorer restart instead of raw `TerminateProcess`.
+/// Callers performing raw termination, CPU throttling, EcoQoS, or working-set trimming MUST use
+/// `is_protected_process_name()` instead.
+pub fn is_hard_protected_kill_process(name: &str) -> bool {
+    is_protected_process_name(name) && !name.trim().eq_ignore_ascii_case("explorer.exe")
+}
+
+/// Returns the Terminal Services session ID for the current process.
+pub fn current_session_id() -> Option<u32> {
+    process_session_id(std::process::id())
+}
+
+/// Returns the Terminal Services session ID for `pid`.
+pub fn process_session_id(pid: u32) -> Option<u32> {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn ProcessIdToSessionId(dw_process_id: u32, p_session_id: *mut u32) -> i32;
+        }
+        let mut session_id = 0u32;
+        if unsafe { ProcessIdToSessionId(pid, &mut session_id) } != 0 {
+            Some(session_id)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Returns the process creation timestamp as a 64-bit Windows FILETIME (100-ns ticks since 1601-01-01).
+/// Used to verify PID identity and prevent PID-reuse TOCTOU across terminate/rollback operations.
+pub fn process_create_time(pid: u32) -> Option<u64> {
+    if pid <= 4 {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{CloseHandle, FILETIME};
+        use windows::Win32::System::Threading::{
+            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let mut creation = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let ok = unsafe {
+            GetProcessTimes(
+                handle,
+                &mut creation,
+                &mut exit,
+                &mut kernel,
+                &mut user,
+            )
+        }
+        .is_ok();
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        if ok {
+            Some(((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64))
+        } else {
+            None
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Returns the current process user SID string (e.g. `S-1-5-21-...`).
+pub fn current_user_sid_string() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use std::mem::size_of;
+
+        use windows::core::PWSTR;
+        use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
+        use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+        use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+        use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        unsafe {
+            let mut token = HANDLE::default();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+                return None;
+            }
+            let mut needed = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut needed);
+            if needed < size_of::<TOKEN_USER>() as u32 {
+                let _ = CloseHandle(token);
+                return None;
+            }
+            let mut buf = vec![0u8; needed as usize];
+            let ok = GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buf.as_mut_ptr().cast::<c_void>()),
+                needed,
+                &mut needed,
+            )
+            .is_ok();
+            let _ = CloseHandle(token);
+            if !ok {
+                return None;
+            }
+            let tu = &*(buf.as_ptr().cast::<TOKEN_USER>());
+            let mut sid_ptr = PWSTR::null();
+            if ConvertSidToStringSidW(tu.User.Sid, &mut sid_ptr).is_err() || sid_ptr.is_null() {
+                return None;
+            }
+            let mut len = 0usize;
+            while *sid_ptr.0.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(sid_ptr.0, len);
+            let result = String::from_utf16_lossy(slice);
+            let _ = LocalFree(HLOCAL(sid_ptr.0.cast::<c_void>()));
+            Some(result)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Launches `exe_path` strictly at Medium Integrity Level (standard user token), even when
+/// the current process is elevated as Administrator. Never falls back to spawning an elevated shell.
+pub fn launch_process_medium_il(exe_path: &Path, args: Option<&str>) -> AppResult<()> {
+    if !crate::core::system_info::is_current_process_elevated() {
+        let mut cmd = std::process::Command::new(exe_path);
+        if let Some(a) = args.map(str::trim).filter(|s| !s.is_empty()) {
+            #[cfg(windows)]
+            cmd.raw_arg(a);
+            #[cfg(not(windows))]
+            cmd.arg(a);
+        }
+        cmd.spawn()
+            .map_err(|e| AppError::System(format!("启动进程失败 ({}): {e}", exe_path.display())))?;
+        return Ok(());
+    }
+
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use std::mem::{size_of, zeroed};
+
+        use windows::core::{PCWSTR, PWSTR};
+        use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL, LUID};
+        use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
+        use windows::Win32::Security::{
+            AdjustTokenPrivileges, CreateRestrictedToken, DuplicateTokenEx, GetTokenInformation,
+            LookupPrivilegeValueW, SecurityImpersonation, SetTokenInformation, TokenIntegrityLevel,
+            TokenLinkedToken, TokenPrimary, LUA_TOKEN, LUID_AND_ATTRIBUTES, PSID,
+            SE_PRIVILEGE_ENABLED, SID_AND_ATTRIBUTES, TOKEN_ADJUST_DEFAULT,
+            TOKEN_ADJUST_PRIVILEGES, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY,
+            TOKEN_DUPLICATE, TOKEN_LINKED_TOKEN, TOKEN_MANDATORY_LABEL, TOKEN_PRIVILEGES,
+            TOKEN_QUERY,
+        };
+        const SE_GROUP_INTEGRITY_ATTR: u32 = 0x0000_0020;
+        use windows::Win32::System::Threading::{
+            CreateProcessWithTokenW, GetCurrentProcess, OpenProcess, OpenProcessToken,
+            CREATE_DEFAULT_ERROR_MODE, CREATE_PROCESS_LOGON_FLAGS,
+            PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+
+        struct OwnedHandle(HANDLE);
+        impl Drop for OwnedHandle {
+            fn drop(&mut self) {
+                if !self.0.is_invalid() && !self.0 .0.is_null() {
+                    unsafe {
+                        let _ = CloseHandle(self.0);
+                    }
+                }
+            }
+        }
+
+        let spawn_with_primary_token = |primary: HANDLE| -> Result<(), windows::core::Error> {
+            let app_w = to_wide(&exe_path.to_string_lossy());
+            let mut cmd_w: Vec<u16> = match args.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(a) => to_wide(&format!("\"{}\" {a}", exe_path.display())),
+                None => Vec::new(),
+            };
+            let cmd_ptr = if cmd_w.is_empty() {
+                PWSTR::null()
+            } else {
+                PWSTR(cmd_w.as_mut_ptr())
+            };
+            let mut si: STARTUPINFOW = unsafe { zeroed() };
+            si.cb = size_of::<STARTUPINFOW>() as u32;
+            let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
+            unsafe {
+                CreateProcessWithTokenW(
+                    primary,
+                    CREATE_PROCESS_LOGON_FLAGS(0),
+                    PCWSTR(app_w.as_ptr()),
+                    cmd_ptr,
+                    CREATE_DEFAULT_ERROR_MODE,
+                    None,
+                    PCWSTR::null(),
+                    &si,
+                    &mut pi,
+                )?;
+                let _ = CloseHandle(pi.hThread);
+                let _ = CloseHandle(pi.hProcess);
+            }
+            Ok(())
+        };
+
+        let mut self_tok = HANDLE::default();
+        unsafe {
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_PRIVILEGES,
+                &mut self_tok,
+            )
+        }
+        .map_err(|e| AppError::System(format!("无法打开当前进程令牌: {e}")))?;
+        let self_tok = OwnedHandle(self_tok);
+
+        // Best-effort enable SeImpersonatePrivilege required by CreateProcessWithTokenW.
+        let priv_w = to_wide("SeImpersonatePrivilege");
+        let mut luid = LUID::default();
+        if unsafe { LookupPrivilegeValueW(PCWSTR::null(), PCWSTR(priv_w.as_ptr()), &mut luid) }
+            .is_ok()
+        {
+            let tp = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES {
+                    Luid: luid,
+                    Attributes: SE_PRIVILEGE_ENABLED,
+                }],
+            };
+            unsafe {
+                let _ = AdjustTokenPrivileges(self_tok.0, false, Some(&tp), 0, None, None);
+            }
+        }
+
+        let dup_access = TOKEN_ASSIGN_PRIMARY
+            | TOKEN_DUPLICATE
+            | TOKEN_QUERY
+            | TOKEN_ADJUST_DEFAULT
+            | TOKEN_ADJUST_SESSIONID;
+
+        // Strategy 1: UAC split-token linked Medium-IL user token (works even when explorer.exe is dead).
+        let mut linked = TOKEN_LINKED_TOKEN::default();
+        let mut ret_len = 0u32;
+        if unsafe {
+            GetTokenInformation(
+                self_tok.0,
+                TokenLinkedToken,
+                Some((&mut linked as *mut TOKEN_LINKED_TOKEN).cast::<c_void>()),
+                size_of::<TOKEN_LINKED_TOKEN>() as u32,
+                &mut ret_len,
+            )
+        }
+        .is_ok()
+            && !linked.LinkedToken.is_invalid()
+            && !linked.LinkedToken.0.is_null()
+        {
+            let linked_guard = OwnedHandle(linked.LinkedToken);
+            let mut primary = HANDLE::default();
+            if unsafe {
+                DuplicateTokenEx(
+                    linked_guard.0,
+                    dup_access,
+                    None,
+                    SecurityImpersonation,
+                    TokenPrimary,
+                    &mut primary,
+                )
+            }
+            .is_ok()
+            {
+                let primary_guard = OwnedHandle(primary);
+                if spawn_with_primary_token(primary_guard.0).is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+
+        // Strategy 2: Duplicate existing Explorer shell token (when shell window is alive).
+        let shell_hwnd = unsafe { GetShellWindow() };
+        if !shell_hwnd.0.is_null() {
+            let mut shell_pid = 0u32;
+            unsafe { GetWindowThreadProcessId(shell_hwnd, Some(&mut shell_pid)) };
+            if shell_pid > 4 {
+                if let Ok(shell_proc) =
+                    unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, shell_pid) }
+                {
+                    let shell_proc_guard = OwnedHandle(shell_proc);
+                    let mut shell_tok = HANDLE::default();
+                    if unsafe {
+                        OpenProcessToken(
+                            shell_proc_guard.0,
+                            TOKEN_DUPLICATE | TOKEN_QUERY,
+                            &mut shell_tok,
+                        )
+                    }
+                    .is_ok()
+                    {
+                        let shell_tok_guard = OwnedHandle(shell_tok);
+                        let mut primary = HANDLE::default();
+                        if unsafe {
+                            DuplicateTokenEx(
+                                shell_tok_guard.0,
+                                dup_access,
+                                None,
+                                SecurityImpersonation,
+                                TokenPrimary,
+                                &mut primary,
+                            )
+                        }
+                        .is_ok()
+                        {
+                            let primary_guard = OwnedHandle(primary);
+                            if spawn_with_primary_token(primary_guard.0).is_ok() {
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Strategy 3: Create LUA restricted token lowered to Medium IL (S-1-16-8192).
+        let mut restricted = HANDLE::default();
+        unsafe {
+            CreateRestrictedToken(self_tok.0, LUA_TOKEN, None, None, None, &mut restricted)
+        }
+        .map_err(|e| AppError::System(format!("创建降权令牌失败: {e}")))?;
+        let restricted_guard = OwnedHandle(restricted);
+
+        let med_sid_w = to_wide("S-1-16-8192");
+        let mut med_sid = PSID::default();
+        unsafe { ConvertStringSidToSidW(PCWSTR(med_sid_w.as_ptr()), &mut med_sid) }
+            .map_err(|e| AppError::System(format!("构造 Medium IL SID 失败: {e}")))?;
+
+        let label = TOKEN_MANDATORY_LABEL {
+            Label: SID_AND_ATTRIBUTES {
+                Sid: med_sid,
+                Attributes: SE_GROUP_INTEGRITY_ATTR,
+            },
+        };
+        let set_res = unsafe {
+            SetTokenInformation(
+                restricted_guard.0,
+                TokenIntegrityLevel,
+                (&label as *const TOKEN_MANDATORY_LABEL).cast::<c_void>(),
+                size_of::<TOKEN_MANDATORY_LABEL>() as u32,
+            )
+        };
+        unsafe {
+            let _ = LocalFree(HLOCAL(med_sid.0));
+        }
+        set_res.map_err(|e| AppError::System(format!("设置 Medium IL 失败: {e}")))?;
+
+        spawn_with_primary_token(restricted_guard.0).map_err(|e| {
+            AppError::System(format!(
+                "无法以标准权限 (Medium IL) 启动 {}: {e}",
+                exe_path.display()
+            ))
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (exe_path, args);
+        Err(AppError::System("仅支持 Windows 平台".into()))
+    }
+}
+
+/// Launches `explorer.exe` at Medium Integrity Level (never spawning a High-IL Admin Explorer shell).
+pub fn launch_explorer_medium_il() -> AppResult<()> {
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let explorer = Path::new(&sys_root).join("explorer.exe");
+    launch_process_medium_il(&explorer, None)
 }
 
 #[derive(Debug, Clone)]
@@ -992,13 +1714,15 @@ pub fn launch_external_exe(
     }
 }
 
-/// Runs a read-only or controlled PowerShell snippet with UTF-8 stdout/stderr and zero console window.
-pub fn run_powershell_utf8(script: &str) -> AppResult<CmdOutput> {
+/// Runs a read-only or controlled PowerShell snippet with an explicit timeout, UTF-8 stdout,
+/// UTF-8/OEM stderr decoding, `Stdio::null()`, and zero console window.
+pub fn run_powershell_utf8_timeout(script: &str, timeout: Duration) -> AppResult<CmdOutput> {
     let wrapped = format!(
         "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
          $ErrorActionPreference = 'Stop'; {script}"
     );
-    let mut cmd = std::process::Command::new("powershell.exe");
+    let ps_exe = resolve_powershell_exe();
+    let mut cmd = std::process::Command::new(&ps_exe);
     cmd.args([
         "-NoLogo",
         "-NoProfile",
@@ -1008,24 +1732,73 @@ pub fn run_powershell_utf8(script: &str) -> AppResult<CmdOutput> {
         "-Command",
         &wrapped,
     ]);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = cmd
-        .output()
-        .map_err(|e| AppError::System(format!("无法启动 PowerShell: {e}")))?;
+    let (code, stdout, stderr) = run_command_bounded(cmd, "PowerShell", Some(timeout))?;
     Ok(CmdOutput {
-        code: out.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        code,
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: decode_oem(&stderr),
     })
 }
 
-/// Wraps a sanitized string in a PowerShell single-quoted literal (doubles `'`, rejects NUL).
+/// Runs a read-only or controlled PowerShell snippet with UTF-8 stdout, UTF-8/OEM stderr decoding,
+/// bounded default timeout (120s), and zero console window.
+pub fn run_powershell_utf8(script: &str) -> AppResult<CmdOutput> {
+    run_powershell_utf8_timeout(script, DEFAULT_POWERSHELL_TIMEOUT)
+}
+
+/// Encodes raw bytes into standard RFC 4648 Base64 (no external dependency required).
+pub fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Returns a PowerShell expression that safely reconstructs `s` from UTF-8 Base64 at runtime,
+/// eliminating all quoting / Unicode smart-quote command-injection vectors for untrusted strings.
+pub fn ps_utf8_expr(s: &str) -> String {
+    format!(
+        "[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{}'))",
+        encode_base64(s.as_bytes())
+    )
+}
+
+/// Wraps a sanitized string in a PowerShell single-quoted literal, doubling ALL 5 PowerShell 5.1
+/// single-quote delimiters (`'`, `\u{2018}`, `\u{2019}`, `\u{201A}`, `\u{201B}`) and rejecting control chars.
 pub fn ps_quote(input: &str) -> AppResult<String> {
     if input.chars().any(|c| c == '\0' || (c.is_control() && c != '\t')) {
         return Err(AppError::InvalidInput("参数包含非法控制字符".into()));
     }
-    Ok(format!("'{}'", input.replace('\'', "''")))
+    let mut out = String::with_capacity(input.len() + 2);
+    out.push('\'');
+    for c in input.chars() {
+        match c {
+            '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => {
+                out.push(c);
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('\'');
+    Ok(out)
 }
 
 /// Broadcasts `WM_SETTINGCHANGE` so Explorer & new processes pick up PATH / theme updates.
@@ -1375,7 +2148,8 @@ pub fn extract_target_path(command: &str) -> (Option<String>, bool) {
             .unwrap_or_else(|| after_quote.trim().to_string())
     } else {
         // Handle unquoted paths that may contain spaces before `.exe` / `.bat` / `.cmd` / `.msc` / `.lnk`.
-        let lower = trimmed.to_lowercase();
+        // Use ASCII lowercasing so UTF-8 byte indices stay identical to `trimmed` (avoids panic on `İ`/`K`).
+        let lower = trimmed.to_ascii_lowercase();
         let mut found = None;
         for ext in [".exe", ".bat", ".cmd", ".vbs", ".ps1", ".msc", ".lnk", ".com"] {
             if let Some(pos) = lower.find(ext) {
@@ -1423,7 +2197,7 @@ pub fn extract_target_path(command: &str) -> (Option<String>, bool) {
     (Some(expanded), false)
 }
 
-/// Validates a registry Run value name or managed task name against path/shell abuse.
+/// Validates a registry Run value name, shortcut name, or managed task name against path/shell/DOS abuse.
 pub fn validate_safe_name(name: &str, max_len: usize) -> AppResult<String> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.chars().count() > max_len {
@@ -1431,12 +2205,49 @@ pub fn validate_safe_name(name: &str, max_len: usize) -> AppResult<String> {
             "名称不能为空且长度不能超过 {max_len} 个字符"
         )));
     }
+    if name.ends_with(' ') || name.ends_with('.') || trimmed.ends_with('.') {
+        return Err(AppError::InvalidInput("名称不能以空格或句点结尾".into()));
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err(AppError::InvalidInput("名称不能为 . 或 ..".into()));
+    }
     if trimmed.chars().any(|c| {
         c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
     }) {
         return Err(AppError::InvalidInput(
             "名称不能包含 \\ / : * ? \" < > | 或控制字符".into(),
         ));
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed).to_ascii_uppercase();
+    let is_dos_reserved = matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if is_dos_reserved {
+        return Err(AppError::InvalidInput(format!(
+            "名称不能使用 Windows 系统保留设备名 ({stem})"
+        )));
     }
     Ok(trimmed.to_string())
 }
@@ -1642,7 +2453,8 @@ pub fn read_exe_version_info(path: &str) -> ExeVersionInfo {
     }
 }
 
-/// Reveals a local file in Windows Explorer (`/select,<path>`).
+/// Reveals a local file or folder in Windows Explorer via `SHOpenFolderAndSelectItems`
+/// (handles spaces/commas safely and delegates to the existing Medium-IL Explorer shell).
 pub fn reveal_in_explorer(path: &str) -> AppResult<()> {
     let expanded = expand_env_vars(path.trim());
     let p = Path::new(&expanded);
@@ -1651,11 +2463,28 @@ pub fn reveal_in_explorer(path: &str) -> AppResult<()> {
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", p.display()))
-            .spawn()
-            .map_err(|e| AppError::System(format!("无法打开资源管理器: {e}")))?;
-        Ok(())
+        use windows::core::PCWSTR;
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+        };
+        use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+
+        let com_hr =
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        let should_uninit = com_hr.is_ok();
+        let wide = to_wide(&p.to_string_lossy());
+        let pidl = unsafe { ILCreateFromPathW(PCWSTR(wide.as_ptr())) };
+        let res = if !pidl.is_null() {
+            let hr = unsafe { SHOpenFolderAndSelectItems(pidl, None, 0) };
+            unsafe { ILFree(Some(pidl)) };
+            hr.map_err(|e| AppError::System(format!("无法在资源管理器中定位文件: {e}")))
+        } else {
+            Err(AppError::System("无法解析目标路径的 Shell 项目标识".into()))
+        };
+        if should_uninit {
+            unsafe { CoUninitialize() };
+        }
+        res
     }
     #[cfg(not(windows))]
     {
@@ -1669,13 +2498,15 @@ pub mod reg {
 
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
+        ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS,
+        ERROR_SUCCESS,
     };
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegEnumKeyExW,
-        RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegRenameKey, RegSetValueExW, HKEY,
-        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WOW64_32KEY,
-        KEY_WOW64_64KEY, KEY_WRITE, REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_MULTI_SZ,
+        RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, RegDeleteTreeW, RegDeleteValueW,
+        RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegRenameKey,
+        RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ,
+        KEY_SET_VALUE, KEY_WOW64_32KEY, KEY_WOW64_64KEY, KEY_WRITE, REG_BINARY,
+        REG_CREATED_NEW_KEY, REG_CREATE_KEY_DISPOSITION, REG_DWORD, REG_EXPAND_SZ, REG_MULTI_SZ,
         REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE,
     };
 
@@ -1696,6 +2527,7 @@ pub mod reg {
         match hive {
             RegHive::Hkcu => HKEY_CURRENT_USER,
             RegHive::Hklm => HKEY_LOCAL_MACHINE,
+            RegHive::Hku => HKEY_USERS,
         }
     }
 
@@ -1707,7 +2539,142 @@ pub mod reg {
         }
     }
 
-    pub fn open_read(hive: RegHive, subkey: &str, wow64_32: bool) -> Option<KeyGuard> {
+    fn reject_nul(s: &str, label: &str) -> AppResult<()> {
+        if s.contains('\0') {
+            return Err(AppError::InvalidInput(format!(
+                "{label} 不允许包含 NUL (\\0) 字符"
+            )));
+        }
+        Ok(())
+    }
+
+    fn map_access_denied(target_desc: &str) -> AppError {
+        if crate::core::system_info::is_current_process_elevated() {
+            AppError::System(format!(
+                "系统安全策略或驱动 (如 UCPD / TrustedInstaller) 拒绝修改此项 ({target_desc})，即使在管理员权限下也无法写入"
+            ))
+        } else {
+            AppError::ElevationRequired(format!("{target_desc} 需要管理员权限"))
+        }
+    }
+
+    /// Validates a `delete_tree` subkey to guarantee it can NEVER delete a root hive or top-level OS tree.
+    /// Returns `(parent_subkey, leaf_name)` on success.
+    pub fn validate_delete_tree_subkey<'a>(
+        hive: RegHive,
+        subkey: &'a str,
+    ) -> AppResult<(&'a str, &'a str)> {
+        reject_nul(subkey, "注册表键路径")?;
+        if subkey.trim().is_empty() {
+            return Err(AppError::InvalidInput("注册表键路径不能为空".into()));
+        }
+        if subkey.starts_with('\\')
+            || subkey.ends_with('\\')
+            || subkey.starts_with('/')
+            || subkey.ends_with('/')
+            || subkey.contains('/')
+        {
+            return Err(AppError::InvalidInput(
+                "注册表键路径不能以反斜杠开头/结尾或包含正斜杠".into(),
+            ));
+        }
+        if subkey.contains(r"\\") {
+            return Err(AppError::InvalidInput(
+                "注册表键路径包含空段 (\\\\)".into(),
+            ));
+        }
+        let segments: Vec<&str> = subkey.split('\\').collect();
+        let min_segments = if hive == RegHive::Hku { 3 } else { 2 };
+        if segments.len() < min_segments || segments.iter().any(|s| s.trim().is_empty()) {
+            return Err(AppError::InvalidInput(format!(
+                "拒绝删除过浅的注册表根路径: {subkey}"
+            )));
+        }
+        let norm_lower = if hive == RegHive::Hku {
+            segments[1..].join("\\").to_ascii_lowercase()
+        } else {
+            subkey.to_ascii_lowercase()
+        };
+        let is_protected_root = matches!(
+            norm_lower.as_str(),
+            "software\\microsoft"
+                | "software\\classes"
+                | "software\\policies"
+                | "software\\wow6432node"
+                | "system\\currentcontrolset"
+                | "system\\controlset001"
+                | "system\\controlset002"
+        );
+        if is_protected_root {
+            return Err(AppError::InvalidInput(format!(
+                "拒绝删除受保护的系统级注册表根路径: {subkey}"
+            )));
+        }
+        let (parent, leaf) = subkey
+            .rsplit_once('\\')
+            .ok_or_else(|| AppError::InvalidInput(format!("注册表键路径缺少父路径: {subkey}")))?;
+        Ok((parent, leaf))
+    }
+
+    /// Validates `rename_subkey` arguments so an empty `old_name` can never rename `parent_subkey` itself.
+    pub fn validate_rename_subkey_args(
+        parent_subkey: &str,
+        old_name: &str,
+        new_name: &str,
+    ) -> AppResult<()> {
+        reject_nul(parent_subkey, "父注册表键")?;
+        reject_nul(old_name, "原注册表子键名")?;
+        reject_nul(new_name, "新注册表子键名")?;
+        if parent_subkey.trim().is_empty()
+            || parent_subkey.starts_with('\\')
+            || parent_subkey.ends_with('\\')
+            || parent_subkey.contains(r"\\")
+        {
+            return Err(AppError::InvalidInput(format!(
+                "非法父注册表键路径: {parent_subkey}"
+            )));
+        }
+        if old_name.trim().is_empty() || new_name.trim().is_empty() {
+            return Err(AppError::InvalidInput("子键名称不能为空".into()));
+        }
+        if old_name.contains('\\')
+            || old_name.contains('/')
+            || new_name.contains('\\')
+            || new_name.contains('/')
+        {
+            return Err(AppError::InvalidInput("子键名称不能包含路径分隔符".into()));
+        }
+        if old_name.eq_ignore_ascii_case(new_name) {
+            return Err(AppError::InvalidInput("新旧子键名称不能相同".into()));
+        }
+        Ok(())
+    }
+
+    fn validate_hkuser_sid_subkey(sid: &str, subkey: &str) -> AppResult<String> {
+        reject_nul(sid, "用户 SID")?;
+        reject_nul(subkey, "注册表键路径")?;
+        let valid_sid = sid.starts_with("S-1-")
+            && sid.len() >= 7
+            && sid.len() <= 128
+            && sid[4..]
+                .split('-')
+                .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()));
+        if !valid_sid {
+            return Err(AppError::InvalidInput(format!("非法用户 SID: {sid}")));
+        }
+        let clean_sub = subkey.trim();
+        if clean_sub.is_empty() || clean_sub.starts_with('\\') || clean_sub.ends_with('\\') {
+            return Err(AppError::InvalidInput(format!("非法用户注册表子路径: {subkey}")));
+        }
+        Ok(format!("{sid}\\{clean_sub}"))
+    }
+
+    pub fn open_read_checked(
+        hive: RegHive,
+        subkey: &str,
+        wow64_32: bool,
+    ) -> AppResult<Option<KeyGuard>> {
+        reject_nul(subkey, "注册表键路径")?;
         let sub = to_wide(subkey);
         let mut hkey = HKEY::default();
         let err = unsafe {
@@ -1720,15 +2687,29 @@ pub mod reg {
             )
         };
         if err == ERROR_SUCCESS {
-            Some(KeyGuard(hkey))
+            Ok(Some(KeyGuard(hkey)))
+        } else if err == ERROR_FILE_NOT_FOUND {
+            Ok(None)
+        } else if err == ERROR_ACCESS_DENIED {
+            Err(map_access_denied(&format!("读取注册表 {subkey}")))
         } else {
-            None
+            Err(AppError::System(format!("读取注册表 {subkey} 失败: {err:?}")))
         }
     }
 
-    fn open_or_create_write(hive: RegHive, subkey: &str, wow64_32: bool) -> AppResult<KeyGuard> {
+    pub fn open_read(hive: RegHive, subkey: &str, wow64_32: bool) -> Option<KeyGuard> {
+        open_read_checked(hive, subkey, wow64_32).ok().flatten()
+    }
+
+    fn open_or_create_write(
+        hive: RegHive,
+        subkey: &str,
+        wow64_32: bool,
+    ) -> AppResult<(KeyGuard, bool)> {
+        reject_nul(subkey, "注册表键路径")?;
         let sub = to_wide(subkey);
         let mut hkey = HKEY::default();
+        let mut disp = REG_CREATE_KEY_DISPOSITION(0);
         let err = unsafe {
             RegCreateKeyExW(
                 hive_to_hkey(hive),
@@ -1739,19 +2720,29 @@ pub mod reg {
                 KEY_SET_VALUE | KEY_READ | view_flag(wow64_32),
                 None,
                 &mut hkey,
-                None,
+                Some(&mut disp),
             )
         };
         if err == ERROR_SUCCESS {
-            Ok(KeyGuard(hkey))
+            Ok((KeyGuard(hkey), disp == REG_CREATED_NEW_KEY))
         } else if err == ERROR_ACCESS_DENIED {
-            Err(AppError::ElevationRequired(format!(
-                "写入注册表 {subkey} 需要管理员权限"
-            )))
+            Err(map_access_denied(&format!("写入注册表 {subkey}")))
         } else {
             Err(AppError::System(format!(
                 "打开注册表 {subkey} 失败: {err:?}"
             )))
+        }
+    }
+
+    fn cleanup_empty_new_leaf(hive: RegHive, subkey: &str, wow64_32: bool) {
+        let sub = to_wide(subkey);
+        unsafe {
+            let _ = RegDeleteKeyExW(
+                hive_to_hkey(hive),
+                PCWSTR(sub.as_ptr()),
+                view_flag(wow64_32).0,
+                0,
+            );
         }
     }
 
@@ -1777,7 +2768,7 @@ pub mod reg {
             let mut name_len = name_buf.len() as u32;
             let mut ty = 0u32;
             let mut data_len = 0u32;
-            let err = unsafe {
+            let mut err = unsafe {
                 RegEnumValueW(
                     guard.0,
                     idx,
@@ -1789,6 +2780,23 @@ pub mod reg {
                     Some(&mut data_len),
                 )
             };
+            if err == ERROR_MORE_DATA && name_buf.len() < 16_384 {
+                name_buf.resize(16_384, 0);
+                name_len = name_buf.len() as u32;
+                data_len = 0;
+                err = unsafe {
+                    RegEnumValueW(
+                        guard.0,
+                        idx,
+                        PWSTR(name_buf.as_mut_ptr()),
+                        &mut name_len,
+                        None,
+                        Some(&mut ty),
+                        None,
+                        Some(&mut data_len),
+                    )
+                };
+            }
             if err == ERROR_NO_MORE_ITEMS {
                 break;
             }
@@ -1799,36 +2807,45 @@ pub mod reg {
                 }
                 continue;
             }
-            let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
-            if (ty == REG_SZ.0 || ty == REG_EXPAND_SZ.0) && data_len > 0 {
-                let mut data = vec![0u8; data_len as usize];
-                let mut name_len2 = name_buf.len() as u32;
-                let mut ty2 = 0u32;
-                let mut data_len2 = data_len;
-                let err2 = unsafe {
-                    RegEnumValueW(
-                        guard.0,
-                        idx,
-                        PWSTR(name_buf.as_mut_ptr()),
-                        &mut name_len2,
-                        None,
-                        Some(&mut ty2),
-                        Some(data.as_mut_ptr()),
-                        Some(&mut data_len2),
-                    )
-                };
-                if err2 == ERROR_SUCCESS {
-                    let wide: Vec<u16> = data[..data_len2 as usize]
-                        .chunks_exact(2)
-                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                        .collect();
-                    let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
-                    let val = String::from_utf16_lossy(&wide[..end]);
+            if ty == REG_SZ.0 || ty == REG_EXPAND_SZ.0 {
+                if data_len == 0 {
+                    let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
                     out.push(RawRegString {
                         name,
-                        value: val,
+                        value: String::new(),
                         is_expand_sz: ty == REG_EXPAND_SZ.0,
                     });
+                } else {
+                    let mut data = vec![0u8; data_len as usize];
+                    let mut name_len2 = name_buf.len() as u32;
+                    let mut ty2 = 0u32;
+                    let mut data_len2 = data_len;
+                    let err2 = unsafe {
+                        RegEnumValueW(
+                            guard.0,
+                            idx,
+                            PWSTR(name_buf.as_mut_ptr()),
+                            &mut name_len2,
+                            None,
+                            Some(&mut ty2),
+                            Some(data.as_mut_ptr()),
+                            Some(&mut data_len2),
+                        )
+                    };
+                    if err2 == ERROR_SUCCESS && (ty2 == REG_SZ.0 || ty2 == REG_EXPAND_SZ.0) {
+                        let name2 = String::from_utf16_lossy(&name_buf[..name_len2 as usize]);
+                        let wide: Vec<u16> = data[..(data_len2 as usize).min(data.len())]
+                            .chunks_exact(2)
+                            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                            .collect();
+                        let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+                        let val = String::from_utf16_lossy(&wide[..end]);
+                        out.push(RawRegString {
+                            name: name2,
+                            value: val,
+                            is_expand_sz: ty2 == REG_EXPAND_SZ.0,
+                        });
+                    }
                 }
             }
             idx += 1;
@@ -1871,13 +2888,17 @@ pub mod reg {
         out
     }
 
-    pub fn read_string(
+    /// Reads a `REG_SZ` / `REG_EXPAND_SZ` value, distinguishing missing (`Ok(None)`) from ACL/system errors (`Err`).
+    pub fn read_string_checked(
         hive: RegHive,
         subkey: &str,
         value_name: &str,
         wow64_32: bool,
-    ) -> Option<(String, bool)> {
-        let guard = open_read(hive, subkey, wow64_32)?;
+    ) -> AppResult<Option<(String, bool)>> {
+        reject_nul(value_name, "注册表值名")?;
+        let Some(guard) = open_read_checked(hive, subkey, wow64_32)? else {
+            return Ok(None);
+        };
         let name = to_wide(value_name);
         let mut ty = REG_VALUE_TYPE::default();
         let mut len = 0u32;
@@ -1891,36 +2912,95 @@ pub mod reg {
                 Some(&mut len),
             )
         };
-        if err != ERROR_SUCCESS || (ty != REG_SZ && ty != REG_EXPAND_SZ) {
-            return None;
+        if err == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if err == ERROR_ACCESS_DENIED {
+            return Err(map_access_denied(&format!(
+                "读取 {subkey}\\{value_name}"
+            )));
+        }
+        if err != ERROR_SUCCESS {
+            return Err(AppError::System(format!(
+                "读取注册表字符串失败 ({subkey}\\{value_name}): {err:?}"
+            )));
+        }
+        if ty != REG_SZ && ty != REG_EXPAND_SZ {
+            return Ok(None);
+        }
+        if len == 0 {
+            return Ok(Some((String::new(), ty == REG_EXPAND_SZ)));
         }
         let mut data = vec![0u8; len as usize];
-        let err = unsafe {
-            RegQueryValueExW(
-                guard.0,
-                PCWSTR(name.as_ptr()),
-                None,
-                Some(&mut ty),
-                Some(data.as_mut_ptr()),
-                Some(&mut len),
-            )
-        };
-        if err != ERROR_SUCCESS {
-            return None;
+        for _ in 0..3 {
+            let mut cur_len = data.len() as u32;
+            let err2 = unsafe {
+                RegQueryValueExW(
+                    guard.0,
+                    PCWSTR(name.as_ptr()),
+                    None,
+                    Some(&mut ty),
+                    Some(data.as_mut_ptr()),
+                    Some(&mut cur_len),
+                )
+            };
+            if err2 == ERROR_MORE_DATA && (cur_len as usize) > data.len() && cur_len <= 4 * 1024 * 1024 {
+                data.resize(cur_len as usize, 0);
+                continue;
+            }
+            if err2 == ERROR_FILE_NOT_FOUND {
+                return Ok(None);
+            }
+            if err2 == ERROR_ACCESS_DENIED {
+                return Err(map_access_denied(&format!(
+                    "读取 {subkey}\\{value_name}"
+                )));
+            }
+            if err2 != ERROR_SUCCESS {
+                return Err(AppError::System(format!(
+                    "读取注册表字符串失败 ({subkey}\\{value_name}): {err2:?}"
+                )));
+            }
+            if ty != REG_SZ && ty != REG_EXPAND_SZ {
+                return Ok(None);
+            }
+            let wide: Vec<u16> = data[..(cur_len as usize).min(data.len())]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+            return Ok(Some((
+                String::from_utf16_lossy(&wide[..end]),
+                ty == REG_EXPAND_SZ,
+            )));
         }
-        let wide: Vec<u16> = data[..len as usize]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
-        let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
-        Some((
-            String::from_utf16_lossy(&wide[..end]),
-            ty == REG_EXPAND_SZ,
-        ))
+        Err(AppError::System(format!(
+            "读取注册表字符串时数据持续变更 ({subkey}\\{value_name})"
+        )))
     }
 
-    pub fn read_dword(hive: RegHive, subkey: &str, value_name: &str, wow64_32: bool) -> Option<u32> {
-        let guard = open_read(hive, subkey, wow64_32)?;
+    pub fn read_string(
+        hive: RegHive,
+        subkey: &str,
+        value_name: &str,
+        wow64_32: bool,
+    ) -> Option<(String, bool)> {
+        read_string_checked(hive, subkey, value_name, wow64_32)
+            .ok()
+            .flatten()
+    }
+
+    /// Reads a `REG_DWORD` value, distinguishing missing (`Ok(None)`) from ACL/system errors (`Err`).
+    pub fn read_dword_checked(
+        hive: RegHive,
+        subkey: &str,
+        value_name: &str,
+        wow64_32: bool,
+    ) -> AppResult<Option<u32>> {
+        reject_nul(value_name, "注册表值名")?;
+        let Some(guard) = open_read_checked(hive, subkey, wow64_32)? else {
+            return Ok(None);
+        };
         let name = to_wide(value_name);
         let mut ty = REG_VALUE_TYPE::default();
         let mut val = 0u32;
@@ -1935,20 +3015,42 @@ pub mod reg {
                 Some(&mut len),
             )
         };
-        if err == ERROR_SUCCESS && ty == REG_DWORD {
-            Some(val)
+        if err == ERROR_FILE_NOT_FOUND {
+            Ok(None)
+        } else if err == ERROR_ACCESS_DENIED {
+            Err(map_access_denied(&format!(
+                "读取 {subkey}\\{value_name}"
+            )))
+        } else if err == ERROR_SUCCESS {
+            if ty == REG_DWORD {
+                Ok(Some(val))
+            } else {
+                Ok(None)
+            }
         } else {
-            None
+            Err(AppError::System(format!(
+                "读取 DWORD 注册表项失败 ({subkey}\\{value_name}): {err:?}"
+            )))
         }
     }
 
-    pub fn read_binary(
+    pub fn read_dword(hive: RegHive, subkey: &str, value_name: &str, wow64_32: bool) -> Option<u32> {
+        read_dword_checked(hive, subkey, value_name, wow64_32)
+            .ok()
+            .flatten()
+    }
+
+    /// Reads a `REG_BINARY` value, distinguishing missing (`Ok(None)`) from ACL/system errors (`Err`).
+    pub fn read_binary_checked(
         hive: RegHive,
         subkey: &str,
         value_name: &str,
         wow64_32: bool,
-    ) -> Option<Vec<u8>> {
-        let guard = open_read(hive, subkey, wow64_32)?;
+    ) -> AppResult<Option<Vec<u8>>> {
+        reject_nul(value_name, "注册表值名")?;
+        let Some(guard) = open_read_checked(hive, subkey, wow64_32)? else {
+            return Ok(None);
+        };
         let name = to_wide(value_name);
         let mut ty = REG_VALUE_TYPE::default();
         let mut len = 0u32;
@@ -1962,26 +3064,73 @@ pub mod reg {
                 Some(&mut len),
             )
         };
-        if err != ERROR_SUCCESS || ty != REG_BINARY {
-            return None;
+        if err == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if err == ERROR_ACCESS_DENIED {
+            return Err(map_access_denied(&format!(
+                "读取 {subkey}\\{value_name}"
+            )));
+        }
+        if err != ERROR_SUCCESS {
+            return Err(AppError::System(format!(
+                "读取 BINARY 注册表项失败 ({subkey}\\{value_name}): {err:?}"
+            )));
+        }
+        if ty != REG_BINARY {
+            return Ok(None);
         }
         let mut buf = vec![0u8; len as usize];
-        let err = unsafe {
-            RegQueryValueExW(
-                guard.0,
-                PCWSTR(name.as_ptr()),
-                None,
-                Some(&mut ty),
-                Some(buf.as_mut_ptr()),
-                Some(&mut len),
-            )
-        };
-        if err == ERROR_SUCCESS {
-            buf.truncate(len as usize);
-            Some(buf)
-        } else {
-            None
+        for _ in 0..3 {
+            let mut cur_len = buf.len() as u32;
+            let err2 = unsafe {
+                RegQueryValueExW(
+                    guard.0,
+                    PCWSTR(name.as_ptr()),
+                    None,
+                    Some(&mut ty),
+                    if buf.is_empty() {
+                        None
+                    } else {
+                        Some(buf.as_mut_ptr())
+                    },
+                    Some(&mut cur_len),
+                )
+            };
+            if err2 == ERROR_MORE_DATA && (cur_len as usize) > buf.len() && cur_len <= 16 * 1024 * 1024 {
+                buf.resize(cur_len as usize, 0);
+                continue;
+            }
+            if err2 == ERROR_FILE_NOT_FOUND {
+                return Ok(None);
+            }
+            if err2 == ERROR_ACCESS_DENIED {
+                return Err(map_access_denied(&format!(
+                    "读取 {subkey}\\{value_name}"
+                )));
+            }
+            if err2 == ERROR_SUCCESS && ty == REG_BINARY {
+                buf.truncate(cur_len as usize);
+                return Ok(Some(buf));
+            }
+            return Err(AppError::System(format!(
+                "读取 BINARY 注册表项失败 ({subkey}\\{value_name}): {err2:?}"
+            )));
         }
+        Err(AppError::System(format!(
+            "读取 BINARY 注册表项时数据持续变更 ({subkey}\\{value_name})"
+        )))
+    }
+
+    pub fn read_binary(
+        hive: RegHive,
+        subkey: &str,
+        value_name: &str,
+        wow64_32: bool,
+    ) -> Option<Vec<u8>> {
+        read_binary_checked(hive, subkey, value_name, wow64_32)
+            .ok()
+            .flatten()
     }
 
     pub fn write_string(
@@ -1992,7 +3141,9 @@ pub mod reg {
         is_expand_sz: bool,
         wow64_32: bool,
     ) -> AppResult<()> {
-        let guard = open_or_create_write(hive, subkey, wow64_32)?;
+        reject_nul(value_name, "注册表值名")?;
+        reject_nul(value, "注册表字符串值")?;
+        let (guard, created_new) = open_or_create_write(hive, subkey, wow64_32)?;
         let name = to_wide(value_name);
         let wide = to_wide(value);
         let bytes: Vec<u8> = wide.iter().flat_map(|u| u.to_le_bytes()).collect();
@@ -2000,12 +3151,16 @@ pub mod reg {
         let err = unsafe { RegSetValueExW(guard.0, PCWSTR(name.as_ptr()), 0, ty, Some(&bytes)) };
         if err == ERROR_SUCCESS {
             Ok(())
-        } else if err == ERROR_ACCESS_DENIED {
-            Err(AppError::ElevationRequired(format!(
-                "修改 {subkey}\\{value_name} 需要管理员权限"
-            )))
         } else {
-            Err(AppError::System(format!("写入字符串注册表项失败: {err:?}")))
+            drop(guard);
+            if created_new {
+                cleanup_empty_new_leaf(hive, subkey, wow64_32);
+            }
+            if err == ERROR_ACCESS_DENIED {
+                Err(map_access_denied(&format!("修改 {subkey}\\{value_name}")))
+            } else {
+                Err(AppError::System(format!("写入字符串注册表项失败: {err:?}")))
+            }
         }
     }
 
@@ -2016,19 +3171,24 @@ pub mod reg {
         value: u32,
         wow64_32: bool,
     ) -> AppResult<()> {
-        let guard = open_or_create_write(hive, subkey, wow64_32)?;
+        reject_nul(value_name, "注册表值名")?;
+        let (guard, created_new) = open_or_create_write(hive, subkey, wow64_32)?;
         let name = to_wide(value_name);
         let bytes = value.to_le_bytes();
         let err =
             unsafe { RegSetValueExW(guard.0, PCWSTR(name.as_ptr()), 0, REG_DWORD, Some(&bytes)) };
         if err == ERROR_SUCCESS {
             Ok(())
-        } else if err == ERROR_ACCESS_DENIED {
-            Err(AppError::ElevationRequired(format!(
-                "修改 {subkey}\\{value_name} 需要管理员权限"
-            )))
         } else {
-            Err(AppError::System(format!("写入 DWORD 注册表项失败: {err:?}")))
+            drop(guard);
+            if created_new {
+                cleanup_empty_new_leaf(hive, subkey, wow64_32);
+            }
+            if err == ERROR_ACCESS_DENIED {
+                Err(map_access_denied(&format!("修改 {subkey}\\{value_name}")))
+            } else {
+                Err(AppError::System(format!("写入 DWORD 注册表项失败: {err:?}")))
+            }
         }
     }
 
@@ -2039,18 +3199,23 @@ pub mod reg {
         data: &[u8],
         wow64_32: bool,
     ) -> AppResult<()> {
-        let guard = open_or_create_write(hive, subkey, wow64_32)?;
+        reject_nul(value_name, "注册表值名")?;
+        let (guard, created_new) = open_or_create_write(hive, subkey, wow64_32)?;
         let name = to_wide(value_name);
         let err =
             unsafe { RegSetValueExW(guard.0, PCWSTR(name.as_ptr()), 0, REG_BINARY, Some(data)) };
         if err == ERROR_SUCCESS {
             Ok(())
-        } else if err == ERROR_ACCESS_DENIED {
-            Err(AppError::ElevationRequired(format!(
-                "修改 {subkey}\\{value_name} 需要管理员权限"
-            )))
         } else {
-            Err(AppError::System(format!("写入 BINARY 注册表项失败: {err:?}")))
+            drop(guard);
+            if created_new {
+                cleanup_empty_new_leaf(hive, subkey, wow64_32);
+            }
+            if err == ERROR_ACCESS_DENIED {
+                Err(map_access_denied(&format!("修改 {subkey}\\{value_name}")))
+            } else {
+                Err(AppError::System(format!("写入 BINARY 注册表项失败: {err:?}")))
+            }
         }
     }
 
@@ -2060,6 +3225,8 @@ pub mod reg {
         value_name: &str,
         wow64_32: bool,
     ) -> AppResult<()> {
+        reject_nul(subkey, "注册表键路径")?;
+        reject_nul(value_name, "注册表值名")?;
         let sub = to_wide(subkey);
         let mut hkey = HKEY::default();
         let open_err = unsafe {
@@ -2075,9 +3242,7 @@ pub mod reg {
             return Ok(());
         }
         if open_err == ERROR_ACCESS_DENIED {
-            return Err(AppError::ElevationRequired(format!(
-                "删除 {subkey}\\{value_name} 需要管理员权限"
-            )));
+            return Err(map_access_denied(&format!("删除 {subkey}\\{value_name}")));
         }
         if open_err != ERROR_SUCCESS {
             return Err(AppError::System(format!("打开注册表失败: {open_err:?}")));
@@ -2088,12 +3253,56 @@ pub mod reg {
         if err == ERROR_SUCCESS || err == ERROR_FILE_NOT_FOUND {
             Ok(())
         } else if err == ERROR_ACCESS_DENIED {
-            Err(AppError::ElevationRequired(format!(
-                "删除 {subkey}\\{value_name} 需要管理员权限"
-            )))
+            Err(map_access_denied(&format!("删除 {subkey}\\{value_name}")))
         } else {
             Err(AppError::System(format!("删除注册表值失败: {err:?}")))
         }
+    }
+
+    /// Safely deletes a value under `HKEY_USERS\<sid>\<subkey>` (used by elevated workers
+    /// to target the invoking user's hive under Over-the-Shoulder UAC).
+    pub fn delete_value_hkuser(sid: &str, subkey: &str, value_name: &str) -> AppResult<()> {
+        let full = validate_hkuser_sid_subkey(sid, subkey)?;
+        delete_value(RegHive::Hku, &full, value_name, false)
+    }
+
+    /// Safely reads a DWORD under `HKEY_USERS\<sid>\<subkey>`.
+    pub fn read_dword_hkuser(sid: &str, subkey: &str, value_name: &str) -> AppResult<Option<u32>> {
+        let full = validate_hkuser_sid_subkey(sid, subkey)?;
+        read_dword_checked(RegHive::Hku, &full, value_name, false)
+    }
+
+    /// Safely writes a DWORD under `HKEY_USERS\<sid>\<subkey>`.
+    pub fn write_dword_hkuser(
+        sid: &str,
+        subkey: &str,
+        value_name: &str,
+        value: u32,
+    ) -> AppResult<()> {
+        let full = validate_hkuser_sid_subkey(sid, subkey)?;
+        write_dword(RegHive::Hku, &full, value_name, value, false)
+    }
+
+    /// Safely reads a string value under `HKEY_USERS\<sid>\<subkey>`.
+    pub fn read_string_hkuser(
+        sid: &str,
+        subkey: &str,
+        value_name: &str,
+    ) -> AppResult<Option<(String, bool)>> {
+        let full = validate_hkuser_sid_subkey(sid, subkey)?;
+        read_string_checked(RegHive::Hku, &full, value_name, false)
+    }
+
+    /// Safely writes a string value under `HKEY_USERS\<sid>\<subkey>`.
+    pub fn write_string_hkuser(
+        sid: &str,
+        subkey: &str,
+        value_name: &str,
+        value: &str,
+        is_expand_sz: bool,
+    ) -> AppResult<()> {
+        let full = validate_hkuser_sid_subkey(sid, subkey)?;
+        write_string(RegHive::Hku, &full, value_name, value, is_expand_sz, false)
     }
 
     pub fn key_exists(hive: RegHive, subkey: &str, wow64_32: bool) -> bool {
@@ -2101,6 +3310,9 @@ pub mod reg {
     }
 
     pub fn value_exists(hive: RegHive, subkey: &str, value_name: &str, wow64_32: bool) -> bool {
+        if subkey.contains('\0') || value_name.contains('\0') {
+            return false;
+        }
         let Some(guard) = open_read(hive, subkey, wow64_32) else {
             return false;
         };
@@ -2124,6 +3336,9 @@ pub mod reg {
         value_name: &str,
         wow64_32: bool,
     ) -> Vec<String> {
+        if subkey.contains('\0') || value_name.contains('\0') {
+            return Vec::new();
+        }
         let Some(guard) = open_read(hive, subkey, wow64_32) else {
             return Vec::new();
         };
@@ -2144,27 +3359,46 @@ pub mod reg {
             return Vec::new();
         }
         let mut bytes = vec![0u8; size as usize];
-        let err = unsafe {
-            RegQueryValueExW(
-                guard.0,
-                PCWSTR(name.as_ptr()),
-                None,
-                Some(&mut rtype),
-                Some(bytes.as_mut_ptr()),
-                Some(&mut size),
-            )
-        };
-        if err != ERROR_SUCCESS {
+        let mut actual_size = 0usize;
+        let mut ok = false;
+        for _ in 0..3 {
+            let mut cur_len = bytes.len() as u32;
+            let err2 = unsafe {
+                RegQueryValueExW(
+                    guard.0,
+                    PCWSTR(name.as_ptr()),
+                    None,
+                    Some(&mut rtype),
+                    Some(bytes.as_mut_ptr()),
+                    Some(&mut cur_len),
+                )
+            };
+            if err2 == ERROR_MORE_DATA && (cur_len as usize) > bytes.len() && cur_len <= 4 * 1024 * 1024 {
+                bytes.resize(cur_len as usize, 0);
+                continue;
+            }
+            if err2 == ERROR_SUCCESS && rtype == REG_MULTI_SZ {
+                actual_size = (cur_len as usize).min(bytes.len());
+                ok = true;
+            }
+            break;
+        }
+        if !ok {
             return Vec::new();
         }
-        let u16s: Vec<u16> = bytes[..(size as usize)]
+        let u16s: Vec<u16> = bytes[..actual_size]
             .chunks_exact(2)
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
-        u16s.split(|&c| c == 0)
-            .filter(|s| !s.is_empty())
-            .map(String::from_utf16_lossy)
-            .collect()
+        // Per Win32 REG_MULTI_SZ format, stop at the first double-NUL terminator.
+        let mut out = Vec::new();
+        for seg in u16s.split(|&c| c == 0) {
+            if seg.is_empty() {
+                break;
+            }
+            out.push(String::from_utf16_lossy(seg));
+        }
+        out
     }
 
     pub fn rename_subkey(
@@ -2174,6 +3408,7 @@ pub mod reg {
         new_name: &str,
         wow64_32: bool,
     ) -> AppResult<()> {
+        validate_rename_subkey_args(parent_subkey, old_name, new_name)?;
         let parent_w = to_wide(parent_subkey);
         let mut hparent = HKEY::default();
         let open_err = unsafe {
@@ -2186,11 +3421,13 @@ pub mod reg {
             )
         };
         if open_err == ERROR_FILE_NOT_FOUND {
-            return Ok(());
+            return Err(AppError::NotFound(format!(
+                "父注册表键不存在: {parent_subkey}"
+            )));
         }
         if open_err == ERROR_ACCESS_DENIED {
-            return Err(AppError::ElevationRequired(format!(
-                "修改注册表键 {parent_subkey}\\{old_name} 需要管理员权限"
+            return Err(map_access_denied(&format!(
+                "修改注册表键 {parent_subkey}\\{old_name}"
             )));
         }
         if open_err != ERROR_SUCCESS {
@@ -2208,11 +3445,15 @@ pub mod reg {
                 PCWSTR(new_w.as_ptr()),
             )
         };
-        if err == ERROR_SUCCESS || err == ERROR_FILE_NOT_FOUND {
+        if err == ERROR_SUCCESS {
             Ok(())
+        } else if err == ERROR_FILE_NOT_FOUND {
+            Err(AppError::NotFound(format!(
+                "待重命名的注册表键不存在: {parent_subkey}\\{old_name}"
+            )))
         } else if err == ERROR_ACCESS_DENIED {
-            Err(AppError::ElevationRequired(format!(
-                "重命名注册表键 {parent_subkey}\\{old_name} 需要管理员权限"
+            Err(map_access_denied(&format!(
+                "重命名注册表键 {parent_subkey}\\{old_name}"
             )))
         } else {
             Err(AppError::System(format!(
@@ -2221,18 +3462,44 @@ pub mod reg {
         }
     }
 
-    pub fn delete_tree(hive: RegHive, subkey: &str) -> AppResult<()> {
-        let sub = to_wide(subkey);
-        let err = unsafe { RegDeleteTreeW(hive_to_hkey(hive), PCWSTR(sub.as_ptr())) };
+    pub fn delete_tree_wow64(hive: RegHive, subkey: &str, wow64_32: bool) -> AppResult<()> {
+        let (parent_subkey, leaf_name) = validate_delete_tree_subkey(hive, subkey)?;
+        let parent_w = to_wide(parent_subkey);
+        let mut hparent = HKEY::default();
+        let open_err = unsafe {
+            RegOpenKeyExW(
+                hive_to_hkey(hive),
+                PCWSTR(parent_w.as_ptr()),
+                0,
+                KEY_READ | KEY_WRITE | REG_SAM_FLAGS(0x0001_0000) | view_flag(wow64_32),
+                &mut hparent,
+            )
+        };
+        if open_err == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        if open_err == ERROR_ACCESS_DENIED {
+            return Err(map_access_denied(&format!("删除注册表键 {subkey}")));
+        }
+        if open_err != ERROR_SUCCESS {
+            return Err(AppError::System(format!(
+                "打开父注册表键失败 ({parent_subkey}): {open_err:?}"
+            )));
+        }
+        let guard = KeyGuard(hparent);
+        let leaf_w = to_wide(leaf_name);
+        let err = unsafe { RegDeleteTreeW(guard.0, PCWSTR(leaf_w.as_ptr())) };
         if err == ERROR_SUCCESS || err == ERROR_FILE_NOT_FOUND {
             Ok(())
         } else if err == ERROR_ACCESS_DENIED {
-            Err(AppError::ElevationRequired(format!(
-                "删除注册表键 {subkey} 需要管理员权限"
-            )))
+            Err(map_access_denied(&format!("删除注册表键 {subkey}")))
         } else {
             Err(AppError::System(format!("删除注册表键失败: {err:?}")))
         }
+    }
+
+    pub fn delete_tree(hive: RegHive, subkey: &str) -> AppResult<()> {
+        delete_tree_wow64(hive, subkey, false)
     }
 }
 
@@ -2339,5 +3606,191 @@ mod tests {
         assert_eq!(c_count, 0);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ps_quote_escapes_all_five_powershell_single_quotes() {
+        let q = ps_quote("a'b\u{2018}c\u{2019}d\u{201A}e\u{201B}f").unwrap();
+        assert_eq!(
+            q,
+            "'a''b\u{2018}\u{2018}c\u{2019}\u{2019}d\u{201A}\u{201A}e\u{201B}\u{201B}f'"
+        );
+        assert!(ps_quote("bad\0nul").is_err());
+        assert!(ps_quote("bad\nnewline").is_err());
+        assert!(ps_quote("ok\ttab").is_ok());
+    }
+
+    #[test]
+    fn ps_utf8_expr_and_base64_roundtrip_safety() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+
+        let hostile = "C:\\Users\\hello\u{2019} ; Write-Output INJECTED ; \u{2018}\\中文.exe";
+        let expr = ps_utf8_expr(hostile);
+        assert!(expr.starts_with(
+            "[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('"
+        ));
+        assert!(expr.ends_with("'))"));
+        let b64_inner = &expr
+            ["[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('".len()
+                ..expr.len() - 3];
+        assert!(b64_inner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'='));
+    }
+
+    #[test]
+    fn protected_process_list_covers_win11_26h2_shell_and_kernel() {
+        for proc_name in [
+            "explorer.exe",
+            "SearchHost.exe",
+            "StartMenuExperienceHost.exe",
+            "ShellHost.exe",
+            "ShellExperienceHost.exe",
+            "TextInputHost.exe",
+            "ctfmon.exe",
+            "RuntimeBroker.exe",
+            "SearchIndexer.exe",
+            "ApplicationFrameHost.exe",
+            "taskhostw.exe",
+            "LockApp.exe",
+            "consent.exe",
+            "CredentialUIBroker.exe",
+            "sihost.exe",
+            "dllhost.exe",
+            "windeck.exe",
+            "pc-control.exe",
+            "MpDefenderCoreService.exe",
+            "dasHost.exe",
+            "WUDFHost.exe",
+            "TabTip.exe",
+            "lsass.exe",
+            "dwm.exe",
+        ] {
+            assert!(
+                is_protected_process_name(proc_name),
+                "expected {proc_name} to be protected"
+            );
+            assert!(is_protected_shell_or_kernel_process(proc_name));
+        }
+        assert!(!is_protected_process_name("notepad.exe"));
+        assert!(!is_hard_protected_kill_process("explorer.exe"));
+        assert!(is_hard_protected_kill_process("SearchHost.exe"));
+        assert!(is_hard_protected_kill_process("lsass.exe"));
+    }
+
+    #[test]
+    fn safe_name_and_extract_target_path_edge_cases() {
+        assert!(validate_safe_name(".", 64).is_err());
+        assert!(validate_safe_name("..", 64).is_err());
+        assert!(validate_safe_name("bad.", 64).is_err());
+        assert!(validate_safe_name("bad ", 64).is_err());
+        assert!(validate_safe_name("CON", 64).is_err());
+        assert!(validate_safe_name("nul.txt", 64).is_err());
+        assert!(validate_safe_name("com1", 64).is_err());
+        assert!(validate_safe_name("LPT9.lnk", 64).is_err());
+        assert!(validate_safe_name("ValidApp.2026", 64).is_ok());
+
+        // Must not panic on characters whose Unicode lowercase changes UTF-8 byte length (`İ`, `K`).
+        let (p_uni, _) = extract_target_path("C:\\Tools\\\u{0130}stanbul\\\u{212A}elvin.exe --flag");
+        assert_eq!(
+            p_uni.as_deref(),
+            Some("C:\\Tools\\\u{0130}stanbul\\\u{212A}elvin.exe")
+        );
+    }
+
+    #[test]
+    fn canonical_safe_path_blocks_bypasses_and_normalizes() {
+        assert!(canonical_safe_path("", false).is_err());
+        assert!(canonical_safe_path(r"relative\dir", false).is_err());
+        assert!(canonical_safe_path("C:", false).is_err());
+        assert!(canonical_safe_path(r"\\?\C:\Windows", false).is_err());
+        assert!(canonical_safe_path(r"\\.\PhysicalDrive0", false).is_err());
+        assert!(canonical_safe_path(r"\\server\share\dir", false).is_err());
+        assert!(canonical_safe_path(r"C:\Users\..\Windows", false).is_err());
+        assert!(canonical_safe_path("C:\\Bad\0Path", false).is_err());
+
+        let norm = canonical_safe_path("c:/Windows/System32/", false).unwrap();
+        assert_eq!(norm, PathBuf::from(r"C:\Windows\System32"));
+        let root = canonical_safe_path("d:/", false).unwrap();
+        assert_eq!(root, PathBuf::from(r"D:\"));
+    }
+
+    #[test]
+    fn atomic_write_bytes_creates_and_replaces_cleanly() {
+        let dir = std::env::temp_dir().join(format!(
+            "windeck_atomic_test_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.txt");
+
+        atomic_write_str(&file, "first-version").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "first-version");
+
+        atomic_write_str(&file, "second-version-replaced").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "second-version-replaced"
+        );
+
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(entries.len(), 1, "no temp files should remain");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reg_delete_tree_and_rename_subkey_guards_reject_dangerous_inputs() {
+        use crate::core::types::RegHive;
+
+        // delete_tree guards (pure validation — never touches live registry)
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hkcu, "").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hkcu, "   ").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hkcu, "Software").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hkcu, r"\Software\Foo").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hkcu, r"Software\Foo\").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hkcu, r"Software\\Foo").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hkcu, "Software\\Foo\0Bar").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hkcu, r"Software\Microsoft").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hkcu, r"Software\Classes").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hklm, r"SYSTEM\CurrentControlSet").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hku, r"S-1-5-21-1001\Software").is_err());
+        assert!(reg::validate_delete_tree_subkey(RegHive::Hku, r"S-1-5-21-1001\Software\Microsoft").is_err());
+
+        let (parent, leaf) =
+            reg::validate_delete_tree_subkey(RegHive::Hkcu, r"Software\Classes\.md\ShellNew")
+                .unwrap();
+        assert_eq!(parent, r"Software\Classes\.md");
+        assert_eq!(leaf, "ShellNew");
+
+        let (hku_parent, hku_leaf) = reg::validate_delete_tree_subkey(
+            RegHive::Hku,
+            r"S-1-5-21-1001\Software\Classes\.md\ShellNew",
+        )
+        .unwrap();
+        assert_eq!(hku_parent, r"S-1-5-21-1001\Software\Classes\.md");
+        assert_eq!(hku_leaf, "ShellNew");
+
+        // rename_subkey guards
+        assert!(reg::validate_rename_subkey_args(r"Software\Classes\.txt", "", "ShellNew.Off").is_err());
+        assert!(reg::validate_rename_subkey_args(r"Software\Classes\.txt", "ShellNew", "").is_err());
+        assert!(reg::validate_rename_subkey_args("", "ShellNew", "ShellNew.Off").is_err());
+        assert!(reg::validate_rename_subkey_args(r"Software\Classes\.txt", r"a\b", "c").is_err());
+        assert!(reg::validate_rename_subkey_args(r"Software\Classes\.txt", "a", r"b\c").is_err());
+        assert!(reg::validate_rename_subkey_args(r"Software\Classes\.txt", "a\0", "b").is_err());
+        assert!(reg::validate_rename_subkey_args(r"Software\Classes\.txt", "ShellNew", "shellnew").is_err());
+        assert!(
+            reg::validate_rename_subkey_args(r"Software\Classes\.txt", "ShellNew", "ShellNew.WinDeckOff")
+                .is_ok()
+        );
     }
 }

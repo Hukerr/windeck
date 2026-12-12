@@ -5,7 +5,9 @@ use crate::core::error::{AppError, AppResult};
 use crate::core::system_info;
 use crate::core::types::{ActionPreview, ActionSpec, ElevatedCommand, KeepAwakeMode, RiskLevel};
 
-/// Real Win32 `SetThreadExecutionState` temporary awake control.
+/// Real Win32 `SetThreadExecutionState` temporary awake control executed on a dedicated
+/// singleton worker thread (`windeck-keep-awake`) so wake locks stay pinned across Tokio tasks
+/// and are reliably released on `Off`, rollback, or graceful app exit.
 pub struct KeepAwakeSetAction;
 
 impl KeepAwakeSetAction {
