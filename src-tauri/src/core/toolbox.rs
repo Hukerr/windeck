@@ -152,23 +152,35 @@ pub fn find_file_locks(raw_path: &str) -> AppResult<FileLockReport> {
 
         let mut raw_infos: Vec<RM_PROCESS_INFO> = Vec::new();
         if first == ERROR_MORE_DATA && needed > 0 {
-            let cap = (needed as usize).saturating_add(8);
-            raw_infos = vec![unsafe { std::mem::zeroed() }; cap];
-            count = cap as u32;
-            let second = unsafe {
-                RmGetList(
-                    session_handle,
-                    &mut needed,
-                    &mut count,
-                    Some(raw_infos.as_mut_ptr()),
-                    &mut reboot_reasons,
-                )
-            };
-            if second == ERROR_SUCCESS {
-                raw_infos.truncate(count as usize);
-            } else {
-                raw_infos.clear();
+            for _ in 0..3 {
+                let cap = (needed as usize).saturating_add(16);
+                let mut buf: Vec<RM_PROCESS_INFO> = vec![unsafe { std::mem::zeroed() }; cap];
+                count = cap as u32;
+                let err = unsafe {
+                    RmGetList(
+                        session_handle,
+                        &mut needed,
+                        &mut count,
+                        Some(buf.as_mut_ptr()),
+                        &mut reboot_reasons,
+                    )
+                };
+                if err == ERROR_SUCCESS {
+                    buf.truncate(count as usize);
+                    raw_infos = buf;
+                    break;
+                } else if err == ERROR_MORE_DATA && needed > 0 {
+                    continue;
+                } else {
+                    return Err(AppError::System(format!(
+                        "获取文件占用进程列表失败: {err:?}"
+                    )));
+                }
             }
+        } else if first != ERROR_SUCCESS {
+            return Err(AppError::System(format!(
+                "查询文件占用状态失败: {first:?}"
+            )));
         }
 
         let proc_map: HashMap<u32, win_util::ProcessBasicInfo> = win_util::list_processes_basic(false)
@@ -217,6 +229,7 @@ pub fn find_file_locks(raw_path: &str) -> AppResult<FileLockReport> {
             .to_string();
 
             let is_protected = info.ApplicationType == RmCritical
+                || info.ApplicationType == RmService
                 || is_protected_process_name(&process_name)
                 || pid <= 4
                 || pid == std::process::id();
@@ -266,7 +279,80 @@ pub fn find_file_locks(raw_path: &str) -> AppResult<FileLockReport> {
     }
 }
 
-fn try_terminate_user_pid(pid: u32) -> AppResult<()> {
+fn resolve_live_process_name(pid: u32) -> Option<String> {
+    if let Some(path) = win_util::query_process_exe_path(pid) {
+        if let Some(name) = Path::new(&path).file_name().and_then(|s| s.to_str()) {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    win_util::list_processes_basic(false)
+        .into_iter()
+        .find(|p| p.pid == pid)
+        .map(|p| p.name)
+}
+
+fn verify_kill_target(pid: u32, input: &Value) -> AppResult<(String, Option<u64>)> {
+    if pid <= 4 || pid == std::process::id() {
+        return Err(AppError::InvalidInput(format!(
+            "受保护的系统核心或本程序自身进程 (PID {pid}) 禁止终止"
+        )));
+    }
+    // Reject Windows services reported by Restart Manager — direct TerminateProcess risks state corruption.
+    let caller_app_type = input.get("appType").and_then(Value::as_str).unwrap_or("");
+    let caller_service = input
+        .get("serviceName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if caller_app_type == "系统服务"
+        || caller_app_type.eq_ignore_ascii_case("RmService")
+        || caller_service.is_some()
+    {
+        let svc_hint = caller_service.unwrap_or("对应服务");
+        return Err(AppError::InvalidInput(format!(
+            "PID {pid} 属于 Windows 系统服务（{svc_hint}），禁止直接强杀，请前往「服务管理」安全停止该服务"
+        )));
+    }
+
+    // Always resolve the LIVE process image name & creation timestamp from the OS
+    // (never trust caller-supplied `processName` for safety checks).
+    let live_name = resolve_live_process_name(pid)
+        .ok_or_else(|| AppError::NotFound(format!("进程 PID {pid} 已退出或无法识别")))?;
+    let live_ct = win_util::process_create_time(pid);
+
+    if let Some(expected_ct) = input.get("createTime").and_then(Value::as_u64) {
+        if live_ct != Some(expected_ct) {
+            return Err(AppError::InvalidInput(format!(
+                "目标进程 PID {pid} 已退出或 PID 已被新进程复用，请重新扫描占用列表"
+            )));
+        }
+    }
+
+    if live_name.eq_ignore_ascii_case("explorer.exe") {
+        return Err(AppError::InvalidInput(
+            "禁止直接强杀 explorer.exe（请使用「重启资源管理器」功能安全释放目录/文件占用）"
+                .into(),
+        ));
+    }
+    if is_protected_process_name(&live_name) {
+        return Err(AppError::InvalidInput(format!(
+            "受保护的系统关键进程 {live_name} (PID {pid}) 禁止终止"
+        )));
+    }
+    Ok((live_name, live_ct))
+}
+
+fn try_terminate_user_pid(pid: u32, expected_ct: Option<u64>) -> AppResult<()> {
+    if let Some(ct) = expected_ct {
+        if win_util::process_create_time(pid) != Some(ct) {
+            return Err(AppError::InvalidInput(format!(
+                "目标进程 PID {pid} 已变更或退出，已取消终止"
+            )));
+        }
+    }
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::CloseHandle;
@@ -316,21 +402,14 @@ impl ActionHandler for FileLockKillAction {
             .get("pid")
             .and_then(Value::as_u64)
             .ok_or_else(|| AppError::InvalidInput("缺少 pid".into()))? as u32;
-        let name = input
-            .get("processName")
-            .and_then(Value::as_str)
-            .unwrap_or("进程")
-            .to_string();
-        if pid <= 4 || pid == std::process::id() || is_protected_process_name(&name) {
-            return Err(AppError::InvalidInput(format!("受保护的系统关键进程 {name} (PID {pid}) 禁止终止")));
-        }
+        let (live_name, live_ct) = verify_kill_target(pid, input)?;
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
-            summary: format!("结束占用进程 {name} (PID {pid})"),
+            summary: format!("结束占用进程 {live_name} (PID {pid})"),
             requires_elevation: false,
             risk: RiskLevel::High,
-            before: json!({ "pid": pid, "processName": name }),
+            before: json!({ "pid": pid, "processName": live_name, "createTime": live_ct }),
             after: json!({ "terminated": true }),
             changed: true,
         })
@@ -341,31 +420,47 @@ impl ActionHandler for FileLockKillAction {
             .get("pid")
             .and_then(Value::as_u64)
             .ok_or_else(|| AppError::InvalidInput("缺少 pid".into()))? as u32;
-        let name = input
-            .get("processName")
-            .and_then(Value::as_str)
-            .unwrap_or("进程")
-            .to_string();
-        if pid <= 4 || pid == std::process::id() || is_protected_process_name(&name) {
-            return Err(AppError::InvalidInput(format!("受保护的系统关键进程 {name} (PID {pid}) 禁止终止")));
-        }
-        let used_elev = match try_terminate_user_pid(pid) {
+        let (live_name, live_ct) = verify_kill_target(pid, input)?;
+        let used_elev = match try_terminate_user_pid(pid, live_ct) {
             Ok(()) => false,
             Err(AppError::ElevationRequired(_)) => {
+                // Re-verify process identity immediately before crossing elevation boundary.
+                let (_, recheck_ct) = verify_kill_target(pid, input)?;
+                if live_ct.is_some() && recheck_ct != live_ct {
+                    return Err(AppError::InvalidInput(format!(
+                        "目标进程 PID {pid} 在提权前已变化，已取消终止"
+                    )));
+                }
                 ctx.elevated.execute(ElevatedCommand::KillProcess { pid })?;
                 true
             }
             Err(e) => return Err(e),
         };
         Ok((
-            format!("已结束进程 {name} (PID {pid})，现在可重新尝试删除/移动文件"),
-            json!({ "pid": pid, "processName": name, "terminated": true }),
+            format!("已结束进程 {live_name} (PID {pid})，现在可重新尝试删除/移动文件"),
+            json!({ "pid": pid, "processName": live_name, "terminated": true }),
             used_elev,
         ))
     }
 }
 
 // ==================== Window Manager (Pure Win32) ====================
+
+const PROTECTED_WINDOW_CLASSES: &[&str] = &[
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "NotifyIconOverflowWindow",
+    "TaskListThumbnailWnd",
+];
+
+pub(crate) fn is_protected_window_class(class_name: &str) -> bool {
+    let trimmed = class_name.trim();
+    PROTECTED_WINDOW_CLASSES
+        .iter()
+        .any(|c| c.eq_ignore_ascii_case(trimmed))
+}
 
 #[derive(Debug, Clone)]
 struct SavedWindowStyle {
@@ -377,16 +472,198 @@ struct SavedWindowStyle {
     h: i32,
 }
 
+#[derive(Debug, Clone)]
+struct SavedClickThrough {
+    had_layered: bool,
+    alpha: u8,
+    color_key: u32,
+    flags: u32,
+}
+
 #[derive(Default)]
 struct WindowTracker {
     hidden_by_us: std::collections::HashSet<isize>,
     borderless_saved: HashMap<isize, SavedWindowStyle>,
+    click_through_saved: HashMap<isize, SavedClickThrough>,
 }
 
 static WIN_TRACKER: OnceLock<Mutex<WindowTracker>> = OnceLock::new();
 
 fn tracker() -> &'static Mutex<WindowTracker> {
     WIN_TRACKER.get_or_init(|| Mutex::new(WindowTracker::default()))
+}
+
+#[cfg(windows)]
+fn set_window_long_checked(
+    hwnd: windows::Win32::Foundation::HWND,
+    index: windows::Win32::UI::WindowsAndMessaging::WINDOW_LONG_PTR_INDEX,
+    new_long: isize,
+) -> AppResult<isize> {
+    use windows::Win32::Foundation::{
+        GetLastError, SetLastError, ERROR_ACCESS_DENIED, ERROR_SUCCESS,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW;
+
+    unsafe {
+        SetLastError(ERROR_SUCCESS);
+        let prev = SetWindowLongPtrW(hwnd, index, new_long);
+        if prev == 0 {
+            let err = GetLastError();
+            if err != ERROR_SUCCESS {
+                if err == ERROR_ACCESS_DENIED {
+                    return Err(AppError::ElevationRequired(
+                        "修改该窗口样式被系统拒绝（目标窗口可能运行在管理员权限下）".into(),
+                    ));
+                }
+                return Err(AppError::System(format!("修改窗口样式失败: {err:?}")));
+            }
+        }
+        Ok(prev)
+    }
+}
+
+#[cfg(windows)]
+fn window_monitor_rects(
+    hwnd: windows::Win32::Foundation::HWND,
+) -> Option<(windows::Win32::Foundation::RECT, windows::Win32::Foundation::RECT)> {
+    use std::mem::size_of;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    if hmon.is_invalid() {
+        return None;
+    }
+    let mut mi = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(hmon, &mut mi).as_bool() } {
+        Some((mi.rcMonitor, mi.rcWork))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn validate_target_window(hwnd: windows::Win32::Foundation::HWND) -> AppResult<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowThreadProcessId, IsWindow,
+    };
+    if !unsafe { IsWindow(hwnd).as_bool() } {
+        return Err(AppError::InvalidInput("该窗口已关闭或不存在，请刷新列表".into()));
+    }
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid == 0 || pid == std::process::id() {
+        return Err(AppError::InvalidInput("禁止对 WinDeck 自身窗口执行此操作".into()));
+    }
+    let mut cbuf = [0u16; 128];
+    let clen = unsafe { GetClassNameW(hwnd, &mut cbuf) };
+    if clen > 0 {
+        let class_name = String::from_utf16_lossy(&cbuf[..clen as usize]);
+        if is_protected_window_class(&class_name) {
+            return Err(AppError::InvalidInput(format!(
+                "受保护的系统外壳窗口 ({class_name}) 禁止修改"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Restores every window modified by WinDeck (hidden, click-through, and borderless fullscreen).
+/// Intended to be invoked during graceful application exit so no managed windows are left stranded.
+pub fn restore_all_managed_windows() -> usize {
+    let (hidden, borderless, click_through) = {
+        let mut tr = tracker().lock();
+        let h: Vec<isize> = tr.hidden_by_us.drain().collect();
+        let b: Vec<(isize, SavedWindowStyle)> = tr.borderless_saved.drain().collect();
+        let c: Vec<(isize, SavedClickThrough)> = tr.click_through_saved.drain().collect();
+        (h, b, c)
+    };
+
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use windows::Win32::Foundation::{COLORREF, HWND};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, IsWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
+            SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
+            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW,
+            WS_EX_LAYERED, WS_EX_TRANSPARENT,
+        };
+
+        let mut restored_hwnds = std::collections::HashSet::new();
+
+        for (h_val, s) in borderless {
+            let hwnd = HWND(h_val as *mut c_void);
+            if unsafe { IsWindow(hwnd).as_bool() } {
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, s.style);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, s.ex_style);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        s.x,
+                        s.y,
+                        s.w,
+                        s.h,
+                        SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+                    );
+                }
+                restored_hwnds.insert(h_val);
+            }
+        }
+
+        for (h_val, s) in click_through {
+            let hwnd = HWND(h_val as *mut c_void);
+            if unsafe { IsWindow(hwnd).as_bool() } {
+                let cur_ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+                let mut next_ex = cur_ex & !WS_EX_TRANSPARENT.0;
+                if !s.had_layered {
+                    next_ex &= !WS_EX_LAYERED.0;
+                }
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex as isize);
+                    if s.had_layered && s.flags != 0 {
+                        let _ = SetLayeredWindowAttributes(
+                            hwnd,
+                            COLORREF(s.color_key),
+                            s.alpha,
+                            LAYERED_WINDOW_ATTRIBUTES_FLAGS(s.flags),
+                        );
+                    }
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+                    );
+                }
+                restored_hwnds.insert(h_val);
+            }
+        }
+
+        for h_val in hidden {
+            let hwnd = HWND(h_val as *mut c_void);
+            if unsafe { IsWindow(hwnd).as_bool() } {
+                let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+                restored_hwnds.insert(h_val);
+            }
+        }
+
+        restored_hwnds.len()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hidden, borderless, click_through);
+        0
+    }
 }
 
 pub fn list_windows() -> AppResult<WindowManagerSnapshot> {
@@ -416,6 +693,8 @@ pub fn list_windows() -> AppResult<WindowManagerSnapshot> {
             tr.hidden_by_us
                 .retain(|&h| unsafe { IsWindow(HWND(h as *mut c_void)).as_bool() });
             tr.borderless_saved
+                .retain(|&h, _| unsafe { IsWindow(HWND(h as *mut c_void)).as_bool() });
+            tr.click_through_saved
                 .retain(|&h, _| unsafe { IsWindow(HWND(h as *mut c_void)).as_bool() });
         }
 
@@ -472,10 +751,7 @@ pub fn list_windows() -> AppResult<WindowManagerSnapshot> {
             let mut cbuf = [0u16; 128];
             let clen = unsafe { GetClassNameW(hwnd, &mut cbuf) };
             let class_name = String::from_utf16_lossy(&cbuf[..clen as usize]);
-            if matches!(
-                class_name.as_str(),
-                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-            ) {
+            if is_protected_window_class(&class_name) {
                 continue;
             }
 
@@ -568,12 +844,12 @@ pub fn control_window(input: &Value) -> AppResult<String> {
         use std::ffi::c_void;
         use windows::Win32::Foundation::{COLORREF, HWND, RECT};
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, IsWindow, SetForegroundWindow,
-            SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
-            GWL_STYLE, HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA, SM_CXSCREEN, SM_CYSCREEN,
-            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
-            SW_RESTORE, SW_SHOW, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_LAYERED,
-            WS_EX_TRANSPARENT, WS_THICKFRAME,
+            GetLayeredWindowAttributes, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+            IsWindow, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowPos, ShowWindow,
+            GWL_EXSTYLE, GWL_STYLE, HWND_NOTOPMOST, HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
+            LWA_ALPHA, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WS_BORDER, WS_CAPTION,
+            WS_DLGFRAME, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_THICKFRAME,
         };
 
         let hwnd = HWND(hwnd_val as *mut c_void);
@@ -581,8 +857,10 @@ pub fn control_window(input: &Value) -> AppResult<String> {
             let mut tr = tracker().lock();
             tr.hidden_by_us.remove(&hwnd_val);
             tr.borderless_saved.remove(&hwnd_val);
+            tr.click_through_saved.remove(&hwnd_val);
             return Err(AppError::InvalidInput("该窗口已关闭或不存在，请刷新列表".into()));
         }
+        validate_target_window(hwnd)?;
 
         match op {
             "topmost" => {
@@ -602,42 +880,94 @@ pub fn control_window(input: &Value) -> AppResult<String> {
                     .clamp(25, 100) as u8;
                 let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
                 let alpha = ((pct as u32 * 255 + 50) / 100).min(255) as u8;
-                unsafe {
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_LAYERED.0) as isize);
-                    SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA)
-                }
-                .map_err(|e| AppError::System(format!("调整透明度失败: {e}")))?;
+                set_window_long_checked(hwnd, GWL_EXSTYLE, (ex | WS_EX_LAYERED.0) as isize)?;
+                unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA) }
+                    .map_err(|e| AppError::System(format!("调整透明度失败: {e}")))?;
                 Ok(format!("已将窗口不透明度设为 {pct}%"))
             }
             "click_through" => {
                 let enabled = input.get("enabled").and_then(Value::as_bool).unwrap_or(false);
                 let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
-                let next = if enabled {
-                    ex | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0
-                } else {
-                    ex & !WS_EX_TRANSPARENT.0
-                };
-                unsafe {
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as isize);
-                    if enabled {
-                        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 220, LWA_ALPHA);
+                if enabled {
+                    let had_layered = (ex & WS_EX_LAYERED.0) != 0;
+                    let mut orig_cr = COLORREF(0);
+                    let mut orig_alpha = 255u8;
+                    let mut orig_flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+                    if had_layered {
+                        let _ = unsafe {
+                            GetLayeredWindowAttributes(
+                                hwnd,
+                                Some(&mut orig_cr),
+                                Some(&mut orig_alpha),
+                                Some(&mut orig_flags),
+                            )
+                        };
                     }
-                    let _ = SetWindowPos(
-                        hwnd,
-                        HWND::default(),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+                    let next = (ex | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
+                    set_window_long_checked(hwnd, GWL_EXSTYLE, next)?;
+                    if !had_layered {
+                        if let Err(e) =
+                            unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), 220, LWA_ALPHA) }
+                        {
+                            // Roll back ex_style on failure
+                            let _ = set_window_long_checked(hwnd, GWL_EXSTYLE, ex as isize);
+                            return Err(AppError::System(format!("开启鼠标穿透失败: {e}")));
+                        }
+                    }
+                    tracker().lock().click_through_saved.entry(hwnd_val).or_insert(
+                        SavedClickThrough {
+                            had_layered,
+                            alpha: orig_alpha,
+                            color_key: orig_cr.0,
+                            flags: orig_flags.0,
+                        },
                     );
-                }
-                Ok(if enabled {
-                    "已开启鼠标穿透（可随时在本页点击关闭恢复交互）"
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            HWND::default(),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+                        );
+                    }
+                    Ok("已开启鼠标穿透（可随时在本页点击关闭恢复交互）".into())
                 } else {
-                    "已关闭鼠标穿透"
+                    let saved = tracker().lock().click_through_saved.remove(&hwnd_val);
+                    let mut next = ex & !WS_EX_TRANSPARENT.0;
+                    if let Some(ref s) = saved {
+                        if !s.had_layered {
+                            next &= !WS_EX_LAYERED.0;
+                        }
+                    }
+                    set_window_long_checked(hwnd, GWL_EXSTYLE, next as isize)?;
+                    if let Some(s) = saved {
+                        if s.had_layered && s.flags != 0 {
+                            let _ = unsafe {
+                                SetLayeredWindowAttributes(
+                                    hwnd,
+                                    COLORREF(s.color_key),
+                                    s.alpha,
+                                    LAYERED_WINDOW_ATTRIBUTES_FLAGS(s.flags),
+                                )
+                            };
+                        }
+                    }
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            HWND::default(),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+                        );
+                    }
+                    Ok("已关闭鼠标穿透".into())
                 }
-                .into())
             }
             "center" => {
                 let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
@@ -645,10 +975,18 @@ pub fn control_window(input: &Value) -> AppResult<String> {
                 let _ = unsafe { GetWindowRect(hwnd, &mut rect) };
                 let w = (rect.right - rect.left).max(200);
                 let h = (rect.bottom - rect.top).max(150);
-                let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-                let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-                let x = ((sw - w) / 2).max(0);
-                let y = ((sh - h) / 2).max(0);
+                let (x, y) = if let Some((_, work)) = window_monitor_rects(hwnd) {
+                    let mw = work.right - work.left;
+                    let mh = work.bottom - work.top;
+                    (
+                        work.left + ((mw - w) / 2).max(0),
+                        work.top + ((mh - h) / 2).max(0),
+                    )
+                } else {
+                    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+                    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+                    (((sw - w) / 2).max(0), ((sh - h) / 2).max(0))
+                };
                 unsafe { SetWindowPos(hwnd, HWND::default(), x, y, w, h, SWP_NOZORDER) }
                     .map_err(|e| AppError::System(format!("居中窗口失败: {e}")))?;
                 Ok("已将窗口居中显示".into())
@@ -665,10 +1003,18 @@ pub fn control_window(input: &Value) -> AppResult<String> {
                     .unwrap_or(720)
                     .clamp(240, 4320) as i32;
                 let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
-                let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-                let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-                let x = ((sw - w) / 2).max(0);
-                let y = ((sh - h) / 2).max(0);
+                let (x, y) = if let Some((_, work)) = window_monitor_rects(hwnd) {
+                    let mw = work.right - work.left;
+                    let mh = work.bottom - work.top;
+                    (
+                        work.left + ((mw - w) / 2).max(0),
+                        work.top + ((mh - h) / 2).max(0),
+                    )
+                } else {
+                    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+                    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+                    (((sw - w) / 2).max(0), ((sh - h) / 2).max(0))
+                };
                 unsafe { SetWindowPos(hwnd, HWND::default(), x, y, w, h, SWP_NOZORDER) }
                     .map_err(|e| AppError::System(format!("调整窗口尺寸失败: {e}")))?;
                 Ok(format!("已调整窗口尺寸为 {w}×{h} 并居中"))
@@ -680,6 +1026,32 @@ pub fn control_window(input: &Value) -> AppResult<String> {
                     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
                     let mut rect = RECT::default();
                     let _ = unsafe { GetWindowRect(hwnd, &mut rect) };
+                    let mask = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_BORDER.0 | WS_DLGFRAME.0) as isize;
+                    set_window_long_checked(hwnd, GWL_STYLE, style & !mask)?;
+                    let (mx, my, mw, mh) = if let Some((mon, _)) = window_monitor_rects(hwnd) {
+                        (mon.left, mon.top, mon.right - mon.left, mon.bottom - mon.top)
+                    } else {
+                        (
+                            0,
+                            0,
+                            unsafe { GetSystemMetrics(SM_CXSCREEN) },
+                            unsafe { GetSystemMetrics(SM_CYSCREEN) },
+                        )
+                    };
+                    if let Err(e) = unsafe {
+                        SetWindowPos(
+                            hwnd,
+                            HWND::default(),
+                            mx,
+                            my,
+                            mw,
+                            mh,
+                            SWP_NOZORDER | SWP_FRAMECHANGED,
+                        )
+                    } {
+                        let _ = set_window_long_checked(hwnd, GWL_STYLE, style);
+                        return Err(AppError::System(format!("切换无边框全屏失败: {e}")));
+                    }
                     tracker().lock().borderless_saved.entry(hwnd_val).or_insert(
                         SavedWindowStyle {
                             style,
@@ -690,28 +1062,13 @@ pub fn control_window(input: &Value) -> AppResult<String> {
                             h: (rect.bottom - rect.top).max(300),
                         },
                     );
-                    let mask = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_BORDER.0 | WS_DLGFRAME.0) as isize;
-                    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-                    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-                    unsafe {
-                        SetWindowLongPtrW(hwnd, GWL_STYLE, style & !mask);
-                        let _ = SetWindowPos(
-                            hwnd,
-                            HWND::default(),
-                            0,
-                            0,
-                            sw,
-                            sh,
-                            SWP_NOZORDER | SWP_FRAMECHANGED,
-                        );
-                    }
                     Ok("已切换为无边框全屏（可随时一键还原）".into())
                 } else {
                     let saved = tracker().lock().borderless_saved.remove(&hwnd_val);
                     if let Some(s) = saved {
+                        set_window_long_checked(hwnd, GWL_STYLE, s.style)?;
+                        set_window_long_checked(hwnd, GWL_EXSTYLE, s.ex_style)?;
                         unsafe {
-                            SetWindowLongPtrW(hwnd, GWL_STYLE, s.style);
-                            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, s.ex_style);
                             let _ = SetWindowPos(
                                 hwnd,
                                 HWND::default(),
@@ -1279,7 +1636,36 @@ pub fn export_config_bundle(store: &Store) -> AppResult<String> {
     Ok(serde_json::to_string_pretty(&bundle)?)
 }
 
-pub fn import_config_bundle(store: &Store, raw_json: &str) -> AppResult<ConfigImportSummary> {
+fn normalize_imported_settings(mut settings: AppSettings) -> AppSettings {
+    settings.elevation_ttl_secs = settings.elevation_ttl_secs.clamp(60, 1800);
+    if !matches!(settings.theme.as_str(), "system" | "light" | "dark") {
+        settings.theme = "system".to_string();
+    }
+    if !matches!(settings.glass_tint.as_str(), "dusk" | "titanium" | "warm") {
+        settings.glass_tint = "dusk".to_string();
+    }
+    if !matches!(settings.window_backdrop.as_str(), "acrylic" | "mica" | "solid") {
+        settings.window_backdrop = "acrylic".to_string();
+    }
+    if !matches!(settings.ui_mode.as_str(), "simple" | "expert") {
+        settings.ui_mode = "simple".to_string();
+    }
+    if !matches!(settings.language.as_str(), "zh-CN" | "en-US") {
+        settings.language = "zh-CN".to_string();
+    }
+    settings.lan_api_enabled = false;
+    if settings.lan_api_port < 1024 {
+        settings.lan_api_port = 17390;
+    }
+    settings.update_check_interval_hours = settings.update_check_interval_hours.clamp(24, 168);
+    settings
+}
+
+fn import_config_bundle_inner(
+    store: &Store,
+    raw_json: &str,
+    replace_existing: bool,
+) -> AppResult<ConfigImportSummary> {
     if raw_json.len() > 2 * 1024 * 1024 {
         return Err(AppError::InvalidInput("配置文件超过 2 MB 上限".into()));
     }
@@ -1292,34 +1678,39 @@ pub fn import_config_bundle(store: &Store, raw_json: &str) -> AppResult<ConfigIm
         ));
     }
 
-    let mut imported_keys = Vec::new();
-    if let Some(s_val) = val.get("settings") {
+    // Validate & deserialize ALL fields before mutating SQLite so malformed payloads never partially apply.
+    let parsed_settings: Option<String> = if let Some(s_val) = val.get("settings") {
         let settings: AppSettings = serde_json::from_value(s_val.clone())
             .map_err(|e| AppError::InvalidInput(format!("settings 字段无效: {e}")))?;
-        store.save_settings(settings)?;
-        imported_keys.push("应用设置".into());
-    }
+        let clean = normalize_imported_settings(settings);
+        Some(serde_json::to_string(&clean)?)
+    } else {
+        None
+    };
 
-    let mut profiles_count = 0usize;
-    if let Some(p_arr) = val.get("customProfiles").and_then(Value::as_array) {
-        if p_arr.len() > 64 {
-            return Err(AppError::InvalidInput("自定义场景数量超过 64 上限".into()));
-        }
-        for pv in p_arr {
-            let prof: SceneProfile = serde_json::from_value(pv.clone())
-                .map_err(|e| AppError::InvalidInput(format!("场景配置无效: {e}")))?;
-            store.upsert_custom_profile(prof)?;
-            profiles_count += 1;
-        }
-        if profiles_count > 0 {
-            imported_keys.push(format!("自定义场景 ({profiles_count})"));
-        }
-    }
+    let parsed_profiles: Option<Vec<SceneProfile>> =
+        if let Some(p_arr) = val.get("customProfiles").and_then(Value::as_array) {
+            if p_arr.len() > 64 {
+                return Err(AppError::InvalidInput("自定义场景数量超过 64 上限".into()));
+            }
+            let mut list = Vec::with_capacity(p_arr.len());
+            for pv in p_arr {
+                let prof: SceneProfile = serde_json::from_value(pv.clone())
+                    .map_err(|e| AppError::InvalidInput(format!("场景配置无效: {e}")))?;
+                list.push(prof);
+            }
+            Some(list)
+        } else {
+            None
+        };
 
+    let mut kv_writes: Vec<(&'static str, String, &'static str)> = Vec::new();
+    let mut kv_present_keys: std::collections::HashSet<&'static str> =
+        std::collections::HashSet::new();
     if let Some(kv_obj) = val.get("kv").and_then(Value::as_object) {
         for &allowed in BACKUP_KV_KEYS {
             if let Some(v) = kv_obj.get(allowed) {
-                store.set_kv(allowed, &serde_json::to_string(v)?)?;
+                let serialized = serde_json::to_string(v)?;
                 let label = match allowed {
                     FAVORITES_KEY => "常用收藏",
                     EXTERNAL_TOOLS_KEY => "外部绿色工具",
@@ -1332,9 +1723,90 @@ pub fn import_config_bundle(store: &Store, raw_json: &str) -> AppResult<ConfigIm
                     crate::core::ip_guard::IP_GUARD_CONFIG_KEY => "IP 变更监控规则",
                     _ => allowed,
                 };
-                imported_keys.push(label.into());
+                kv_present_keys.insert(allowed);
+                kv_writes.push((allowed, serialized, label));
             }
         }
+    }
+
+    let mut imported_keys = Vec::new();
+    let profiles_count = parsed_profiles.as_ref().map(|v| v.len()).unwrap_or(0);
+
+    // Apply all writes atomically in a single SQLite transaction.
+    store.with_transaction(|tx| {
+        let now = Utc::now().to_rfc3339();
+        if let Some(ref settings_json) = parsed_settings {
+            tx.execute(
+                r#"
+                INSERT INTO kv_store(key, value_json, updated_at)
+                VALUES (?1, ?2, ?3)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_at = excluded.updated_at
+                "#,
+                rusqlite::params!["app_settings", settings_json, now],
+            )?;
+        }
+
+        if let Some(ref profiles) = parsed_profiles {
+            if replace_existing {
+                tx.execute("DELETE FROM profiles", [])?;
+            }
+            for prof in profiles {
+                let mut p = prof.clone();
+                if p.id.trim().is_empty() {
+                    p.id = format!("custom_{}", Uuid::new_v4().simple());
+                }
+                p.builtin = false;
+                p.updated_at = Some(now.clone());
+                let actions_json = serde_json::to_string(&p)?;
+                tx.execute(
+                    r#"
+                    INSERT INTO profiles(id, name, description, actions_json, created_at, updated_at)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name = excluded.name,
+                        description = excluded.description,
+                        actions_json = excluded.actions_json,
+                        updated_at = excluded.updated_at
+                    "#,
+                    rusqlite::params![p.id, p.name, p.description, actions_json, now],
+                )?;
+            }
+        }
+
+        if replace_existing && val.get("kv").is_some() {
+            for &allowed in BACKUP_KV_KEYS {
+                if !kv_present_keys.contains(allowed) {
+                    tx.execute("DELETE FROM kv_store WHERE key = ?1", rusqlite::params![allowed])?;
+                }
+            }
+        }
+
+        for &(key, ref val_json, _) in &kv_writes {
+            tx.execute(
+                r#"
+                INSERT INTO kv_store(key, value_json, updated_at)
+                VALUES (?1, ?2, ?3)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_at = excluded.updated_at
+                "#,
+                rusqlite::params![key, val_json, now],
+            )?;
+        }
+
+        Ok(())
+    })?;
+
+    if parsed_settings.is_some() {
+        imported_keys.push("应用设置".into());
+    }
+    if profiles_count > 0 {
+        imported_keys.push(format!("自定义场景 ({profiles_count})"));
+    }
+    for &(_, _, label) in &kv_writes {
+        imported_keys.push(label.into());
     }
 
     let message = format!("配置导入完成：{}", imported_keys.join("、"));
@@ -1343,6 +1815,10 @@ pub fn import_config_bundle(store: &Store, raw_json: &str) -> AppResult<ConfigIm
         profiles_count,
         message,
     })
+}
+
+pub fn import_config_bundle(store: &Store, raw_json: &str) -> AppResult<ConfigImportSummary> {
+    import_config_bundle_inner(store, raw_json, false)
 }
 
 pub struct ConfigImportAction;
@@ -1363,6 +1839,15 @@ impl ActionHandler for ConfigImportAction {
     fn read_state(&self, ctx: &ExecutionContext<'_>) -> AppResult<Value> {
         let cur = export_config_bundle(ctx.store)?;
         Ok(json!({ "bundleJson": cur }))
+    }
+
+    fn capture_snapshot(
+        &self,
+        _input: &Value,
+        _preview: &ActionPreview,
+        ctx: &ExecutionContext<'_>,
+    ) -> AppResult<Value> {
+        self.read_state(ctx)
     }
 
     fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
@@ -1406,7 +1891,7 @@ impl ActionHandler for ConfigImportAction {
             .get("bundleJson")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::RollbackUnavailable("快照缺少原配置内容".into()))?;
-        let summary = import_config_bundle(ctx.store, prev)?;
+        let summary = import_config_bundle_inner(ctx.store, prev, true)?;
         Ok(("已回滚至导入前的全部配置".into(), serde_json::to_value(summary)?, false))
     }
 }
@@ -1543,5 +2028,123 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn config_import_action_capture_snapshot_and_rollback_roundtrip() {
+        use crate::core::actions::ElevatedExecutor;
+        use crate::core::types::KeepAwakeMode;
+        use parking_lot::RwLock;
+
+        struct NoopElevated;
+        impl ElevatedExecutor for NoopElevated {
+            fn execute(&self, _cmd: ElevatedCommand) -> AppResult<Value> {
+                Err(AppError::ElevationRequired("test noop".into()))
+            }
+        }
+
+        let store = Store::open_in_memory().unwrap();
+        let mut orig_settings = store.get_settings().unwrap();
+        orig_settings.theme = "light".into();
+        store.save_settings(orig_settings).unwrap();
+        save_favorites(
+            &store,
+            vec![FavoriteItem {
+                id: "orig".into(),
+                route: "power".into(),
+                tab: None,
+                label: "原收藏".into(),
+                desc: "orig".into(),
+            }],
+        )
+        .unwrap();
+
+        // Build incoming bundle with different settings, profile, and favorites.
+        let src_store = Store::open_in_memory().unwrap();
+        let mut new_settings = src_store.get_settings().unwrap();
+        new_settings.theme = "dark".into();
+        src_store.save_settings(new_settings).unwrap();
+        save_favorites(
+            &src_store,
+            vec![FavoriteItem {
+                id: "new".into(),
+                route: "network".into(),
+                tab: None,
+                label: "新收藏".into(),
+                desc: "new".into(),
+            }],
+        )
+        .unwrap();
+        src_store
+            .upsert_custom_profile(SceneProfile {
+                id: "custom_imported".into(),
+                name: "导入场景".into(),
+                description: "d".into(),
+                badge: "自定义".into(),
+                icon: "sparkles".into(),
+                builtin: false,
+                power_plan: Some("balanced".into()),
+                keep_awake: None,
+                video_idle_secs: None,
+                standby_idle_secs: None,
+                windows_theme: None,
+                ecoqos_auto: None,
+                updated_at: None,
+            })
+            .unwrap();
+        let incoming_json = export_config_bundle(&src_store).unwrap();
+
+        let elevated = NoopElevated;
+        let keep_awake = RwLock::new(KeepAwakeMode::Off);
+        let pending_power = RwLock::new(None);
+        let ctx = ExecutionContext {
+            store: &store,
+            elevated: &elevated,
+            keep_awake: &keep_awake,
+            pending_power: &pending_power,
+        };
+
+        let input = json!({ "bundleJson": incoming_json });
+        let preview = ConfigImportAction.preview(&input, &ctx).unwrap();
+        let snap = ConfigImportAction
+            .capture_snapshot(&input, &preview, &ctx)
+            .unwrap();
+        assert!(snap.get("bundleJson").and_then(Value::as_str).is_some());
+
+        // Atomic failure check: valid settings + bad customProfiles must NOT modify settings!
+        let mut bad_settings = store.get_settings().unwrap();
+        bad_settings.theme = "dark".into();
+        let bad_bundle = json!({
+            "schema": "windeck-config-v1",
+            "settings": bad_settings,
+            "customProfiles": [ { "bad": 123 } ]
+        })
+        .to_string();
+        assert!(import_config_bundle(&store, &bad_bundle).is_err());
+        assert_eq!(store.get_settings().unwrap().theme, "light");
+
+        // Apply valid bundle then rollback using captured snapshot.
+        ConfigImportAction.apply(&input, &ctx).unwrap();
+        assert_eq!(store.get_settings().unwrap().theme, "dark");
+        assert_eq!(list_favorites(&store)[0].id, "new");
+        assert_eq!(store.list_custom_profiles().unwrap().len(), 1);
+
+        ConfigImportAction.rollback(&snap, &ctx).unwrap();
+        assert_eq!(store.get_settings().unwrap().theme, "light");
+        assert_eq!(list_favorites(&store)[0].id, "orig");
+        assert!(store.list_custom_profiles().unwrap().is_empty());
+    }
+
+    #[test]
+    fn protected_window_classes_and_kill_guards() {
+        assert!(is_protected_window_class("Shell_TrayWnd"));
+        assert!(is_protected_window_class("progman"));
+        assert!(is_protected_window_class("WorkerW"));
+        assert!(!is_protected_window_class("Notepad"));
+
+        assert!(verify_kill_target(0, &json!({})).is_err());
+        assert!(verify_kill_target(4, &json!({})).is_err());
+        assert!(verify_kill_target(std::process::id(), &json!({})).is_err());
+        assert!(verify_kill_target(99999, &json!({ "appType": "系统服务", "serviceName": "Spooler" })).is_err());
     }
 }

@@ -41,6 +41,7 @@ pub fn maybe_run_scheduled_action_from_args() -> Option<i32> {
     let mut guard_procs = Vec::<String>::new();
     let mut defer_mins = 0u32;
     let mut force = false;
+    let mut explicit_db_path: Option<std::path::PathBuf> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -72,6 +73,12 @@ pub fn maybe_run_scheduled_action_from_args() -> Option<i32> {
                     .min(240);
                 i += 2;
             }
+            "--db-path" => {
+                if let Some(p) = args.get(i + 1).filter(|s| !s.trim().is_empty()) {
+                    explicit_db_path = Some(std::path::PathBuf::from(p.trim()));
+                }
+                i += 2;
+            }
             "--force" => {
                 force = true;
                 i += 1;
@@ -85,18 +92,25 @@ pub fn maybe_run_scheduled_action_from_args() -> Option<i32> {
     };
 
     // Optional audit log write into the shared SQLite DB.
-    let db_path = std::env::var("LOCALAPPDATA")
-        .map(|l| {
+    // Never write a stray audit DB into `System32\config\systemprofile` when running as SYSTEM.
+    let db_path = explicit_db_path.or_else(|| {
+        std::env::var("LOCALAPPDATA").ok().and_then(|l| {
+            let lower = l.to_ascii_lowercase();
+            if lower.contains(r"\system32\config\systemprofile")
+                || lower.contains(r"\syswow64\config\systemprofile")
+            {
+                return None;
+            }
             let base = std::path::PathBuf::from(l);
             let new_db = base.join("WinDeck").join("windeck.db");
             let old_db = base.join("PCControl").join("pc_control.db");
             if new_db.exists() || !old_db.exists() {
-                new_db
+                Some(new_db)
             } else {
-                old_db
+                Some(old_db)
             }
         })
-        .ok();
+    });
     let log_event = |status: &str, summary: &str| {
         if let Some(ref p) = db_path {
             if let Ok(store) = Store::open(p) {
@@ -126,24 +140,47 @@ pub fn maybe_run_scheduled_action_from_args() -> Option<i32> {
     let running = find_running_guard_processes(&guard_procs);
     if !running.is_empty() {
         let joined = running.join(", ");
-        if defer_mins > 0 && matches!(kind, ScheduledActionKind::Shutdown | ScheduledActionKind::Restart) {
-            let mode = if kind == ScheduledActionKind::Shutdown {
-                "shutdown"
-            } else {
-                "restart"
-            };
-            let _ = execute_shutdown_op(mode, defer_mins * 60, force);
+        if defer_mins > 0 {
+            // Safe in-process guard-defer loop: NEVER schedule an unguarded `shutdown /s /t N /f`.
+            // Poll every 15s up to `defer_mins` minutes and re-verify guard processes before acting.
             log_event(
                 "noop",
-                &format!("检测到守护进程 ({joined}) 运行中，已自动顺延 {defer_mins} 分钟"),
+                &format!(
+                    "检测到守护进程 ({joined}) 运行中，开始等待最多 {defer_mins} 分钟并在执行前复检"
+                ),
             );
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_secs(defer_mins as u64 * 60);
+            loop {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let sleep_for = (deadline - now).min(std::time::Duration::from_secs(15));
+                std::thread::sleep(sleep_for);
+                if find_running_guard_processes(&guard_procs).is_empty() {
+                    break;
+                }
+            }
+            let still_running = find_running_guard_processes(&guard_procs);
+            if !still_running.is_empty() {
+                let still_joined = still_running.join(", ");
+                log_event(
+                    "noop",
+                    &format!(
+                        "等待顺延 {defer_mins} 分钟后守护进程 ({still_joined}) 仍在运行，已安全跳过本次{}",
+                        kind.label()
+                    ),
+                );
+                return Some(0);
+            }
         } else {
             log_event(
                 "noop",
                 &format!("检测到守护进程 ({joined}) 运行中，已跳过本次{}", kind.label()),
             );
+            return Some(0);
         }
-        return Some(0);
     }
 
     let res = match kind {
@@ -254,6 +291,10 @@ pub fn execute_shutdown_op(mode: &str, delay_secs: u32, force: bool) -> AppResul
     };
     if force && matches!(mode, "shutdown" | "restart" | "restart_uefi" | "restart_recovery") {
         args.push("/f");
+    }
+    if matches!(mode, "restart_uefi" | "restart_recovery") {
+        // Cancel any prior pending timer AFTER elevation has been approved (never before UAC).
+        let _ = run_hidden_oem("shutdown.exe", &["/a"]);
     }
     let out = run_hidden_oem("shutdown.exe", &args)?;
     if out.code != 0 {
@@ -495,24 +536,14 @@ fn validate_hhmm(s: &str) -> AppResult<(u32, u32)> {
     Ok((h, m))
 }
 
-fn validate_date_ymd(s: &str) -> AppResult<String> {
+pub(crate) fn validate_date_ymd(s: &str) -> AppResult<String> {
     let t = s.trim();
     let parts: Vec<&str> = t.split('-').collect();
     if parts.len() != 3 || parts[0].len() != 4 || parts[1].len() != 2 || parts[2].len() != 2 {
         return Err(AppError::InvalidInput("日期格式须为 YYYY-MM-DD".into()));
     }
-    let _y: u32 = parts[0]
-        .parse()
-        .map_err(|_| AppError::InvalidInput("无效年份".into()))?;
-    let mo: u32 = parts[1]
-        .parse()
-        .map_err(|_| AppError::InvalidInput("无效月份".into()))?;
-    let d: u32 = parts[2]
-        .parse()
-        .map_err(|_| AppError::InvalidInput("无效日期".into()))?;
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
-        return Err(AppError::InvalidInput("日期数值非法".into()));
-    }
+    chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d")
+        .map_err(|_| AppError::InvalidInput(format!("非法公历日期: {t}")))?;
     Ok(t.to_string())
 }
 
@@ -623,14 +654,14 @@ pub fn build_managed_task_xml(
 
     let clean_guards: Vec<String> = guard_procs
         .iter()
-        .map(|g| g.trim().replace('"', ""))
+        .map(|g| g.trim().replace('"', "").trim_end_matches('\\').to_string())
         .filter(|g| !g.is_empty() && !g.chars().any(char::is_control))
         .collect();
 
+    let safe_name_arg = name.replace('"', "").trim_end_matches('\\').to_string();
     let mut args = format!(
-        "{SCHEDULE_FLAG} --action {} --name \"{}\"",
+        "{SCHEDULE_FLAG} --action {} --name \"{safe_name_arg}\"",
         kind.as_str(),
-        name.replace('"', "")
     );
     if !clean_guards.is_empty() {
         args.push_str(&format!(" --guard \"{}\"", clean_guards.join(",")));
@@ -640,6 +671,20 @@ pub fn build_managed_task_xml(
     }
     if force {
         args.push_str(" --force");
+    }
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let lower = local_app.to_ascii_lowercase();
+        if !lower.contains(r"\system32\config\systemprofile")
+            && !lower.contains(r"\syswow64\config\systemprofile")
+        {
+            let db_p = std::path::PathBuf::from(local_app)
+                .join("WinDeck")
+                .join("windeck.db");
+            let db_str = db_p.to_string_lossy().replace('"', "");
+            if !db_str.is_empty() && !db_str.ends_with('\\') {
+                args.push_str(&format!(" --db-path \"{db_str}\""));
+            }
+        }
     }
 
     let effective_wake = wake_to_run || kind == ScheduledActionKind::WakeOnly;
@@ -676,6 +721,36 @@ pub fn build_managed_task_xml(
         desc.push_str(" | 唤醒睡眠/休眠");
     }
 
+    // Interactive desktop actions (DisplayOff) MUST run in the user's interactive desktop session
+    // via InteractiveToken (running as S-1-5-18 in Session 0 cannot broadcast WM_SYSCOMMAND to desktop).
+    let principal_block = if kind == ScheduledActionKind::DisplayOff {
+        let user_id = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+            (Ok(dom), Ok(u)) if !dom.is_empty() => format!("{dom}\\{u}"),
+            (_, Ok(u)) => u,
+            _ => String::new(),
+        };
+        let user_xml = if user_id.is_empty() {
+            String::new()
+        } else {
+            format!("\n      <UserId>{}</UserId>", xml_escape(&user_id))
+        };
+        format!(
+            r#"    <Principal id="Author">{user_xml}
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>"#
+        )
+    } else {
+        r#"    <Principal id="Author">
+      <UserId>S-1-5-18</UserId>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>"#
+            .to_string()
+    };
+
+    // Allow enough execution time when in-process guard-defer loop is enabled.
+    let exec_limit_mins = defer_mins.min(240).saturating_add(5);
+
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -687,10 +762,7 @@ pub fn build_managed_task_xml(
 {trigger_xml}
   </Triggers>
   <Principals>
-    <Principal id="Author">
-      <UserId>S-1-5-18</UserId>
-      <RunLevel>HighestAvailable</RunLevel>
-    </Principal>
+{principal_block}
   </Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
@@ -705,7 +777,7 @@ pub fn build_managed_task_xml(
     <Hidden>false</Hidden>
     <RunOnlyIfIdle>{run_if_idle}</RunOnlyIfIdle>
     <WakeToRun>{effective_wake}</WakeToRun>
-    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <ExecutionTimeLimit>PT{exec_limit_mins}M</ExecutionTimeLimit>
     <Priority>7</Priority>
   </Settings>
   <Actions Context="Author">
@@ -902,7 +974,7 @@ impl ActionHandler for InstantPowerExecAction {
                 } else {
                     "restart_recovery"
                 };
-                let _ = execute_shutdown_op("cancel", 0, false);
+                // Cancel happens inside elevated ShutdownOp after UAC approval (never before UAC).
                 let res = ctx.elevated.execute(ElevatedCommand::ShutdownOp {
                     mode: mode.into(),
                     delay_secs,
@@ -973,6 +1045,7 @@ impl ActionHandler for ScheduleTaskCreateAction {
             .and_then(Value::as_str)
             .unwrap_or("daily");
         let full_path = format!("{MANAGED_FOLDER}{name}");
+        let prev_xml = crate::core::startup::try_export_existing_task_xml(&full_path, None);
 
         Ok(ActionPreview {
             action_id: self.spec().id,
@@ -980,10 +1053,35 @@ impl ActionHandler for ScheduleTaskCreateAction {
             summary: format!("{} · {trigger_kind} {time_hhmm}", kind.label()),
             requires_elevation: true,
             risk: RiskLevel::Elevated,
-            before: json!({ "taskPath": full_path, "name": name, "existed": false }),
+            before: json!({
+                "taskPath": full_path,
+                "name": name,
+                "existed": prev_xml.is_some(),
+                "prevXml": prev_xml,
+            }),
             after: input.clone(),
             changed: true,
         })
+    }
+
+    fn capture_snapshot(
+        &self,
+        _input: &Value,
+        preview: &ActionPreview,
+        ctx: &ExecutionContext<'_>,
+    ) -> AppResult<Value> {
+        let mut snap = preview.before.clone();
+        if snap.get("prevXml").and_then(Value::as_str).is_none() {
+            if let Some(tp) = snap.get("taskPath").and_then(Value::as_str) {
+                if let Some(xml) =
+                    crate::core::startup::try_export_existing_task_xml(tp, Some(ctx.elevated))
+                {
+                    snap["existed"] = json!(true);
+                    snap["prevXml"] = json!(xml);
+                }
+            }
+        }
+        Ok(snap)
     }
 
     fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
@@ -1087,6 +1185,24 @@ impl ActionHandler for ScheduleTaskCreateAction {
             .get("taskPath")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::RollbackUnavailable("快照缺少 taskPath".into()))?;
+        let existed = snapshot
+            .get("existed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if existed {
+            if let Some(prev_xml) = snapshot.get("prevXml").and_then(Value::as_str) {
+                ctx.elevated.execute(ElevatedCommand::ScheduledTaskOp {
+                    op: "register_xml".into(),
+                    task_path: tp.into(),
+                    xml_content: Some(prev_xml.to_string()),
+                })?;
+                return Ok((
+                    format!("已还原原有定时任务 {tp}"),
+                    json!({ "restored": tp }),
+                    true,
+                ));
+            }
+        }
         ctx.elevated.execute(ElevatedCommand::ScheduledTaskOp {
             op: "delete".into(),
             task_path: tp.into(),
@@ -1119,7 +1235,7 @@ impl ActionHandler for ScheduleTaskToggleAction {
         Ok(json!({}))
     }
 
-    fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
+    fn preview(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
         let name = validate_safe_name(
             input
                 .get("name")
@@ -1132,15 +1248,20 @@ impl ActionHandler for ScheduleTaskToggleAction {
             .and_then(Value::as_bool)
             .ok_or_else(|| AppError::InvalidInput("缺少 enabled".into()))?;
         let full_path = format!("{MANAGED_FOLDER}{name}");
+        let prev_enabled = crate::core::startup::query_scheduled_task_enabled(
+            &full_path,
+            Some(ctx.elevated),
+        )
+        .unwrap_or(!enabled);
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: format!("{}定时任务：{name}", if enabled { "启用" } else { "禁用" }),
             summary: format!("{}「{name}」", if enabled { "启用" } else { "禁用" }),
             requires_elevation: true,
             risk: RiskLevel::Elevated,
-            before: json!({ "name": name, "taskPath": full_path, "enabled": !enabled }),
+            before: json!({ "name": name, "taskPath": full_path, "enabled": prev_enabled }),
             after: json!({ "name": name, "taskPath": full_path, "enabled": enabled }),
-            changed: true,
+            changed: prev_enabled != enabled,
         })
     }
 
@@ -1223,10 +1344,7 @@ impl ActionHandler for ScheduleTaskDeleteAction {
             64,
         )?;
         let full_path = format!("{MANAGED_FOLDER}{name}");
-        let xml = run_hidden_oem("schtasks.exe", &["/Query", "/TN", &full_path, "/XML"])
-            .ok()
-            .filter(|o| o.code == 0)
-            .map(|o| o.stdout);
+        let xml = crate::core::startup::try_export_existing_task_xml(&full_path, None);
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: format!("删除定时任务：{name}"),
@@ -1237,6 +1355,24 @@ impl ActionHandler for ScheduleTaskDeleteAction {
             after: json!({ "deleted": true, "taskPath": full_path }),
             changed: true,
         })
+    }
+
+    fn capture_snapshot(
+        &self,
+        _input: &Value,
+        preview: &ActionPreview,
+        ctx: &ExecutionContext<'_>,
+    ) -> AppResult<Value> {
+        let mut snap = preview.before.clone();
+        if snap.get("xml").and_then(Value::as_str).is_none() {
+            let tp = snap
+                .get("taskPath")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::InvalidInput("缺少 taskPath".into()))?;
+            let xml = crate::core::startup::export_scheduled_task_xml(tp, ctx.elevated)?;
+            snap["xml"] = json!(xml);
+        }
+        Ok(snap)
     }
 
     fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
@@ -1455,5 +1591,54 @@ mod tests {
         assert!(validate_hhmm("bad").is_err());
         assert!(validate_date_ymd("2026-12-08").is_ok());
         assert!(validate_date_ymd("2026-13-01").is_err());
+        // Real calendar validation (reject invalid dates like Feb 31, non-leap Feb 29, Apr 31)
+        assert!(validate_date_ymd("2026-02-31").is_err());
+        assert!(validate_date_ymd("2025-02-29").is_err());
+        assert!(validate_date_ymd("2026-04-31").is_err());
+        assert!(validate_date_ymd("2024-02-29").is_ok());
+        assert!(validate_date_ymd("2028-02-29").is_ok());
+    }
+
+    #[test]
+    fn display_off_task_uses_interactive_token_not_system() {
+        let xml = build_managed_task_xml(
+            "NightScreenOff",
+            ScheduledActionKind::DisplayOff,
+            "daily",
+            "23:00",
+            None,
+            &[],
+            false,
+            0,
+            &[],
+            0,
+            false,
+            r"C:\Tools\windeck.exe",
+        )
+        .unwrap();
+        assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
+        assert!(!xml.contains("<UserId>S-1-5-18</UserId>"));
+    }
+
+    #[test]
+    fn guard_defer_extends_execution_time_limit_and_sanitizes_trailing_backslash() {
+        let xml = build_managed_task_xml(
+            "GuardShutdown",
+            ScheduledActionKind::Shutdown,
+            "daily",
+            "02:00",
+            None,
+            &[],
+            false,
+            0,
+            &[r"blender.exe\".into()],
+            45,
+            false,
+            r"C:\Tools\windeck.exe",
+        )
+        .unwrap();
+        assert!(xml.contains("<ExecutionTimeLimit>PT50M</ExecutionTimeLimit>"));
+        assert!(!xml.contains(r#"blender.exe\""#));
+        assert!(xml.contains("blender.exe"));
     }
 }

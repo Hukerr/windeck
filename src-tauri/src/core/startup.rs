@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::core::actions::{ActionHandler, ExecutionContext};
+use crate::core::actions::{ActionHandler, ElevatedExecutor, ExecutionContext};
 use crate::core::error::{AppError, AppResult};
 use crate::core::startup_meta::{enrich_startup_item, enrich_startup_item_with_name};
 use crate::core::types::{
@@ -116,6 +116,203 @@ pub fn validate_single_filename(name: &str) -> AppResult<String> {
     Ok(trimmed.to_string())
 }
 
+/// Critical Windows scheduled tasks that must never be disabled or deleted (case-insensitive).
+pub const PROTECTED_SCHEDULED_TASKS: &[&str] = &[
+    r"\microsoft\windows\textservicesframework\msctfmonitor",
+    r"\microsoft\windows\windows defender\windows defender scheduled scan",
+    r"\microsoft\windows\windows defender\windows defender verification",
+    r"\microsoft\windows\windows defender\windows defender cleanup",
+    r"\microsoft\windows\windows defender\windows defender cache maintenance",
+    r"\microsoft\windows\plug and play\device install group policy",
+    r"\microsoft\windows\shell\createobjecttask",
+    r"\microsoft\windows\registry\regidlebackup",
+    r"\microsoft\windows\time synchronization\synchronizetime",
+    r"\microsoft\windows\time synchronization\forcesynchronizetime",
+    r"\microsoft\windows\memorydiagnostic\processmemorydiagnosticevents",
+    r"\microsoft\windows\windowsupdate\scheduled start",
+    r"\microsoft\windows\systemrestore\sr",
+    r"\microsoft\windows\chkdsk\proactivescan",
+    r"\microsoft\windows\wininit\proxy",
+    r"\microsoft\windows\tpm\tpm-maintenance",
+    r"\microsoft\windows\tpm\tpm-hasc",
+    r"\microsoft\windows\license manager\tempsignedlicenseexchange",
+    r"\microsoft\windows\appxdeploymentclient\pre-staged app cleanup",
+    r"\microsoft\windows\languagecomponentsinstaller\installation",
+];
+
+pub fn is_microsoft_windows_task(task_path: &str) -> bool {
+    let lower = task_path.trim().to_ascii_lowercase();
+    lower.starts_with(r"\microsoft\windows\")
+}
+
+pub fn is_protected_scheduled_task(task_path: &str) -> bool {
+    let lower = task_path.trim().to_ascii_lowercase();
+    PROTECTED_SCHEDULED_TASKS.iter().any(|&p| p == lower)
+}
+
+/// Parses `<Settings>..<Enabled>true|false</Enabled>..</Settings>` from Task Scheduler XML,
+/// ignoring `<Enabled>` tags inside `<Triggers>` so multi-trigger tasks are never misclassified.
+pub fn parse_task_settings_enabled_from_xml(xml: &str) -> Option<bool> {
+    let lower = xml.to_ascii_lowercase();
+    let settings_start = lower.find("<settings>")?;
+    let rest = &lower[settings_start..];
+    let settings_end = rest.find("</settings>")?;
+    let block = &rest[..settings_end];
+    if let Some(pos) = block.find("<enabled>") {
+        let after = &block[pos + "<enabled>".len()..];
+        let close = after.find("</enabled>")?;
+        let val = after[..close].trim();
+        return match val {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        };
+    }
+    // Per Task Scheduler XML schema, `<Settings>` without explicit `<Enabled>` defaults to true.
+    Some(true)
+}
+
+#[cfg(windows)]
+fn query_task_enabled_com(task_path: &str) -> Option<bool> {
+    use windows::core::{BSTR, VARIANT};
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_MULTITHREADED,
+    };
+    use windows::Win32::System::TaskScheduler::{
+        ITaskFolder, ITaskService, TaskScheduler, TASK_STATE_DISABLED,
+    };
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let should_uninit = if hr.is_ok() {
+        true
+    } else if hr == RPC_E_CHANGED_MODE {
+        false
+    } else {
+        return None;
+    };
+    let _com = ComGuard(should_uninit);
+
+    let svc: ITaskService =
+        unsafe { CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    let empty = VARIANT::default();
+    unsafe { svc.Connect(&empty, &empty, &empty, &empty) }.ok()?;
+
+    let (folder_path, task_name) = match task_path.rsplit_once('\\') {
+        Some(("", name)) => (r"\", name),
+        Some((dir, name)) => (dir, name),
+        None => return None,
+    };
+    if task_name.is_empty() {
+        return None;
+    }
+    let folder: ITaskFolder = unsafe { svc.GetFolder(&BSTR::from(folder_path)) }.ok()?;
+    let task = unsafe { folder.GetTask(&BSTR::from(task_name)) }.ok()?;
+    let enabled_prop = unsafe { task.Enabled() }.ok()?.as_bool();
+    let state = unsafe { task.State() }.ok()?;
+    Some(enabled_prop && state != TASK_STATE_DISABLED)
+}
+
+/// Queries the real enabled state of a Windows Scheduled Task via COM `ITaskService`, falling back
+/// to un-elevated XML `<Settings><Enabled>` parse and finally elevated `export_xml` if needed.
+pub(crate) fn query_scheduled_task_enabled(
+    task_path: &str,
+    elevated: Option<&dyn ElevatedExecutor>,
+) -> AppResult<bool> {
+    let tn = validate_task_path(task_path)?;
+    #[cfg(windows)]
+    if let Some(en) = query_task_enabled_com(&tn) {
+        return Ok(en);
+    }
+    if let Ok(out) = run_hidden_oem("schtasks.exe", &["/Query", "/TN", &tn, "/XML"]) {
+        if out.code == 0 {
+            if let Some(en) = parse_task_settings_enabled_from_xml(&out.stdout) {
+                return Ok(en);
+            }
+        }
+    }
+    if let Some(exec) = elevated {
+        let val = exec.execute(ElevatedCommand::ScheduledTaskOp {
+            op: "export_xml".into(),
+            task_path: tn.clone(),
+            xml_content: None,
+        })?;
+        if let Some(xml) = val.get("xml").and_then(Value::as_str) {
+            if let Some(en) = parse_task_settings_enabled_from_xml(xml) {
+                return Ok(en);
+            }
+        }
+    }
+    Err(AppError::System(format!(
+        "无法读取计划任务 {tn} 的当前启用状态（可能需要管理员权限）"
+    )))
+}
+
+/// Checks if a scheduled task currently exists and returns its XML (trying un-elevated first,
+/// then elevated `export_xml`). Returns `Err` if the task exists or cannot be read.
+pub(crate) fn export_scheduled_task_xml(
+    task_path: &str,
+    elevated: &dyn ElevatedExecutor,
+) -> AppResult<String> {
+    let tn = validate_task_path(task_path)?;
+    if let Ok(out) = run_hidden_oem("schtasks.exe", &["/Query", "/TN", &tn, "/XML"]) {
+        if out.code == 0 && !out.stdout.trim().is_empty() {
+            return Ok(out.stdout);
+        }
+    }
+    let val = elevated.execute(ElevatedCommand::ScheduledTaskOp {
+        op: "export_xml".into(),
+        task_path: tn.clone(),
+        xml_content: None,
+    })?;
+    let xml = val
+        .get("xml")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            AppError::System(format!(
+                "无法导出计划任务 {tn} 的 XML 备份，已中止删除以保障可回滚"
+            ))
+        })?;
+    Ok(xml.to_string())
+}
+
+/// Best-effort read of an existing task's XML (returns `Ok(Some(xml))` if it exists, `Ok(None)` if not found).
+pub(crate) fn try_export_existing_task_xml(
+    task_path: &str,
+    elevated: Option<&dyn ElevatedExecutor>,
+) -> Option<String> {
+    let tn = validate_task_path(task_path).ok()?;
+    if let Ok(out) = run_hidden_oem("schtasks.exe", &["/Query", "/TN", &tn, "/XML"]) {
+        if out.code == 0 && !out.stdout.trim().is_empty() {
+            return Some(out.stdout);
+        }
+    }
+    if let Some(exec) = elevated {
+        if let Ok(val) = exec.execute(ElevatedCommand::ScheduledTaskOp {
+            op: "export_xml".into(),
+            task_path: tn,
+            xml_content: None,
+        }) {
+            if let Some(xml) = val.get("xml").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+            {
+                return Some(xml.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub fn validate_task_path(path: &str) -> AppResult<String> {
     let t = path.trim();
     if !t.starts_with('\\')
@@ -215,12 +412,12 @@ pub fn list_startup_items(include_system_tasks: bool) -> AppResult<StartupInvent
     {
         use crate::core::win_util::reg;
 
-        // 1-3. Registry Run, RunOnce & Explorer Policy Run (HKCU/HKLM, native & WOW6432Node)
+        // 1-3. Registry Run, RunOnce & Explorer Policy Run
+        // Note: HKCU\Software\Microsoft\Windows\CurrentVersion\Run is a shared (non-redirected)
+        // registry key on 64-bit Windows, so WOW6432Node scanning is strictly limited to HKLM.
         let reg_sources = [
             (StartupSource::HkcuRun, "HKCU\\...\\Run"),
             (StartupSource::HkcuRunOnce, "HKCU\\...\\RunOnce"),
-            (StartupSource::HkcuRunWow64, "HKCU\\WOW6432Node\\...\\Run"),
-            (StartupSource::HkcuRunOnceWow64, "HKCU\\WOW6432Node\\...\\RunOnce"),
             (StartupSource::HkcuPolicyRun, "HKCU\\...\\Policies\\Explorer\\Run"),
             (StartupSource::HklmRun, "HKLM\\...\\Run"),
             (StartupSource::HklmRunOnce, "HKLM\\...\\RunOnce"),
@@ -1024,8 +1221,9 @@ fn query_startup_tasks_com(include_system: bool) -> Option<(Vec<PsStartupTask>, 
         } else {
             format!(r"{folder_path_raw}\")
         };
-        let is_sys_folder = folder_path.starts_with(r"\Microsoft\Windows\")
-            || folder_path.starts_with(r"\Microsoft\Office\");
+        let fp_lower = folder_path.to_ascii_lowercase();
+        let is_sys_folder = fp_lower.starts_with(r"\microsoft\windows\")
+            || fp_lower.starts_with(r"\microsoft\office\");
 
         if let Ok(tasks) = unsafe { folder.GetTasks(0) } {
             let count = unsafe { tasks.Count() }.unwrap_or(0);
@@ -1244,8 +1442,9 @@ fn scan_startup_scheduled_tasks(include_system: bool) -> (Vec<StartupItem>, usiz
 
     let mut items = Vec::with_capacity(parsed.len());
     for t in parsed {
-        let is_sys = t.task_path.starts_with(r"\Microsoft\Windows\")
-            || t.task_path.starts_with(r"\Microsoft\Office\");
+        let tp_lower = t.task_path.to_ascii_lowercase();
+        let is_sys = tp_lower.starts_with(r"\microsoft\windows\")
+            || tp_lower.starts_with(r"\microsoft\office\");
         if is_sys && !include_system {
             hidden += 1;
             continue;
@@ -1288,14 +1487,27 @@ fn scan_startup_scheduled_tasks(include_system: bool) -> (Vec<StartupItem>, usiz
             author.as_deref(),
         );
 
+        let is_protected = is_protected_scheduled_task(&full_path);
         items.push(StartupItem {
             id: format!("scheduled_task:{full_path}"),
             name: t.task_name.clone(),
             display_name: meta.display_name,
-            friendly_desc: meta.friendly_desc,
+            friendly_desc: if is_protected {
+                "Windows 核心系统计划任务（已加锁保护，禁止禁用或删除，防止输入法/安全等核心功能失效）。".into()
+            } else {
+                meta.friendly_desc
+            },
             category: meta.category,
-            advice: meta.advice,
-            advice_label: meta.advice_label,
+            advice: if is_protected {
+                "recommend_keep".into()
+            } else {
+                meta.advice
+            },
+            advice_label: if is_protected {
+                "核心保护".into()
+            } else {
+                meta.advice_label
+            },
             source: StartupSource::ScheduledTask,
             source_label: source_label(StartupSource::ScheduledTask).to_string(),
             command,
@@ -1309,8 +1521,8 @@ fn scan_startup_scheduled_tasks(include_system: bool) -> (Vec<StartupItem>, usiz
             delay: t.delay,
             run_elevated,
             is_system_task: is_sys,
-            can_toggle: true,
-            can_delete: !is_sys,
+            can_toggle: !is_protected,
+            can_delete: !is_sys && !is_protected,
             raw_key: full_path,
             raw_name: t.task_name,
         });
@@ -1338,6 +1550,11 @@ pub fn execute_schtasks_op(
             Ok(json!({ "taskPath": tn, "enabled": true }))
         }
         "disable" => {
+            if is_protected_scheduled_task(&tn) {
+                return Err(AppError::InvalidInput(format!(
+                    "计划任务「{tn}」属于 Windows 核心系统任务，已加锁保护禁止禁用"
+                )));
+            }
             let out = run_hidden_oem("schtasks.exe", &["/Change", "/TN", &tn, "/DISABLE"])?;
             if out.code != 0 {
                 return Err(AppError::System(format!(
@@ -1348,6 +1565,11 @@ pub fn execute_schtasks_op(
             Ok(json!({ "taskPath": tn, "enabled": false }))
         }
         "delete" => {
+            if is_protected_scheduled_task(&tn) || is_microsoft_windows_task(&tn) {
+                return Err(AppError::InvalidInput(format!(
+                    "计划任务「{tn}」属于微软系统核心任务，禁止删除"
+                )));
+            }
             let out = run_hidden_oem("schtasks.exe", &["/Delete", "/TN", &tn, "/F"])?;
             if out.code != 0 {
                 return Err(AppError::System(format!(
@@ -1466,7 +1688,7 @@ pub fn build_logon_startup_task_xml(
     </LogonTrigger>
   </Triggers>
   <Principals>
-    <Principal id="Author">
+    <Principal id="Author">{user_xml}
       <LogonType>InteractiveToken</LogonType>
       <RunLevel>{run_level}</RunLevel>
     </Principal>
@@ -1527,7 +1749,12 @@ impl StartupToggleAction {
     }
 
     #[cfg(windows)]
-    fn read_item_snapshot(src: StartupSource, raw_key: &str, raw_name: &str) -> AppResult<(bool, Value)> {
+    fn read_item_snapshot(
+        src: StartupSource,
+        raw_key: &str,
+        raw_name: &str,
+        elevated: Option<&dyn ElevatedExecutor>,
+    ) -> AppResult<(bool, Value)> {
         use crate::core::win_util::reg;
         match src {
             StartupSource::HkcuRun
@@ -1596,12 +1823,7 @@ impl StartupToggleAction {
             }
             StartupSource::ScheduledTask => {
                 let tn = validate_task_path(raw_key)?;
-                let out = run_hidden_oem("schtasks.exe", &["/Query", "/TN", &tn, "/XML"])?;
-                let cur_enabled = if out.code == 0 {
-                    !out.stdout.contains("<Enabled>false</Enabled>")
-                } else {
-                    true
-                };
+                let cur_enabled = query_scheduled_task_enabled(&tn, elevated)?;
                 Ok((
                     cur_enabled,
                     json!({
@@ -1634,12 +1856,24 @@ impl ActionHandler for StartupToggleAction {
         Ok(json!({}))
     }
 
-    fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
+    fn preview(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
         let (src, raw_key, raw_name, target_enabled) = Self::parse_input(input)?;
+        if src == StartupSource::ScheduledTask
+            && !target_enabled
+            && is_protected_scheduled_task(&raw_key)
+        {
+            return Err(AppError::InvalidInput(format!(
+                "计划任务「{raw_key}」属于 Windows 核心系统任务，已加锁保护禁止禁用"
+            )));
+        }
         #[cfg(windows)]
-        let (cur_enabled, before) = Self::read_item_snapshot(src, &raw_key, &raw_name)?;
+        let (cur_enabled, before) =
+            Self::read_item_snapshot(src, &raw_key, &raw_name, Some(ctx.elevated))?;
         #[cfg(not(windows))]
-        let (cur_enabled, before) = (false, json!({}));
+        let (cur_enabled, before) = {
+            let _ = ctx;
+            (false, json!({}))
+        };
 
         let needs_elev = matches!(
             src,
@@ -1737,6 +1971,11 @@ impl ActionHandler for StartupToggleAction {
                 }
                 StartupSource::ScheduledTask => {
                     let tn = validate_task_path(&raw_key)?;
+                    if !target_enabled && is_protected_scheduled_task(&tn) {
+                        return Err(AppError::InvalidInput(format!(
+                            "计划任务「{tn}」属于 Windows 核心系统任务，已加锁保护禁止禁用"
+                        )));
+                    }
                     let op = if target_enabled { "enable" } else { "disable" };
                     ctx.elevated.execute(ElevatedCommand::ScheduledTaskOp {
                         op: op.into(),
@@ -1965,6 +2204,59 @@ impl ActionHandler for StartupAddAction {
         };
         let needs_elev = effective_target != "hkcu_run";
         let task_path = format!(r"\PCControl\Startup\{name}");
+
+        #[cfg(windows)]
+        let before = {
+            use crate::core::win_util::reg;
+            match effective_target {
+                "hkcu_run" => {
+                    let prev = reg::read_string(RegHive::Hkcu, RUN_SUBKEY, &name, false);
+                    let prev_app = reg::read_binary(RegHive::Hkcu, APPROVED_RUN, &name, false)
+                        .map(|b| bytes_to_hex(&b));
+                    json!({
+                        "existed": prev.is_some(),
+                        "target": effective_target,
+                        "name": name,
+                        "taskPath": task_path,
+                        "prevValue": prev.as_ref().map(|(v, _)| v.clone()),
+                        "prevExpandSz": prev.as_ref().map(|(_, e)| *e).unwrap_or(false),
+                        "prevApprovedHex": prev_app,
+                    })
+                }
+                "hklm_run" => {
+                    let prev = reg::read_string(RegHive::Hklm, RUN_SUBKEY, &name, false);
+                    let prev_app = reg::read_binary(RegHive::Hklm, APPROVED_RUN, &name, false)
+                        .map(|b| bytes_to_hex(&b));
+                    json!({
+                        "existed": prev.is_some(),
+                        "target": effective_target,
+                        "name": name,
+                        "taskPath": task_path,
+                        "prevValue": prev.as_ref().map(|(v, _)| v.clone()),
+                        "prevExpandSz": prev.as_ref().map(|(_, e)| *e).unwrap_or(false),
+                        "prevApprovedHex": prev_app,
+                    })
+                }
+                _ => {
+                    let prev_xml = try_export_existing_task_xml(&task_path, None);
+                    json!({
+                        "existed": prev_xml.is_some(),
+                        "target": effective_target,
+                        "name": name,
+                        "taskPath": task_path,
+                        "prevXml": prev_xml,
+                    })
+                }
+            }
+        };
+        #[cfg(not(windows))]
+        let before = json!({
+            "existed": false,
+            "target": effective_target,
+            "name": name,
+            "taskPath": task_path,
+        });
+
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: format!("新增自启动：{name}"),
@@ -1975,12 +2267,7 @@ impl ActionHandler for StartupAddAction {
             } else {
                 RiskLevel::Safe
             },
-            before: json!({
-                "existed": false,
-                "target": effective_target,
-                "name": name,
-                "taskPath": task_path,
-            }),
+            before,
             after: json!({
                 "target": effective_target,
                 "name": name,
@@ -1992,6 +2279,26 @@ impl ActionHandler for StartupAddAction {
             }),
             changed: true,
         })
+    }
+
+    fn capture_snapshot(
+        &self,
+        _input: &Value,
+        preview: &ActionPreview,
+        ctx: &ExecutionContext<'_>,
+    ) -> AppResult<Value> {
+        let mut snap = preview.before.clone();
+        if snap.get("target").and_then(Value::as_str) == Some("scheduled_task")
+            && snap.get("prevXml").and_then(Value::as_str).is_none()
+        {
+            if let Some(tp) = snap.get("taskPath").and_then(Value::as_str) {
+                if let Some(xml) = try_export_existing_task_xml(tp, Some(ctx.elevated)) {
+                    snap["existed"] = json!(true);
+                    snap["prevXml"] = json!(xml);
+                }
+            }
+        }
+        Ok(snap)
     }
 
     fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
@@ -2026,6 +2333,12 @@ impl ActionHandler for StartupAddAction {
                         value: Some(cmd.clone()),
                         is_expand_sz: false,
                     })?;
+                    // Clear any stale disabled entry in HKLM StartupApproved\Run so the new item runs cleanly.
+                    let _ = ctx.elevated.execute(ElevatedCommand::SetHklmStartupApproved {
+                        subkey: APPROVED_RUN.into(),
+                        value_name: name.clone(),
+                        bytes_hex: None,
+                    });
                     Ok((
                         format!("已添加「{name}」到所有用户自启动 (HKLM Run)"),
                         json!({ "target": "hklm_run", "name": name, "command": cmd }),
@@ -2081,38 +2394,108 @@ impl ActionHandler for StartupAddAction {
             .get("name")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::RollbackUnavailable("快照缺少 name".into()))?;
+        let existed = snapshot
+            .get("existed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
 
         #[cfg(windows)]
         {
             use crate::core::win_util::reg;
             match target {
                 "hkcu_run" => {
-                    reg::delete_value(RegHive::Hkcu, RUN_SUBKEY, name, false)?;
-                    Ok((
-                        format!("已撤销新增的自启动项「{name}」"),
-                        json!({ "removed": name }),
-                        false,
-                    ))
+                    if existed {
+                        if let Some(prev_val) = snapshot.get("prevValue").and_then(Value::as_str) {
+                            let prev_exp = snapshot
+                                .get("prevExpandSz")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            reg::write_string(RegHive::Hkcu, RUN_SUBKEY, name, prev_val, prev_exp, false)?;
+                        }
+                        if let Some(hex) = snapshot.get("prevApprovedHex").and_then(Value::as_str) {
+                            let _ = reg::write_binary(
+                                RegHive::Hkcu,
+                                APPROVED_RUN,
+                                name,
+                                &hex_to_bytes(hex)?,
+                                false,
+                            );
+                        }
+                        Ok((
+                            format!("已还原原有自启动项「{name}」"),
+                            json!({ "restored": name }),
+                            false,
+                        ))
+                    } else {
+                        reg::delete_value(RegHive::Hkcu, RUN_SUBKEY, name, false)?;
+                        Ok((
+                            format!("已撤销新增的自启动项「{name}」"),
+                            json!({ "removed": name }),
+                            false,
+                        ))
+                    }
                 }
                 "hklm_run" => {
-                    ctx.elevated.execute(ElevatedCommand::SetHklmRunValue {
-                        subkey: RUN_SUBKEY.into(),
-                        wow64_32: false,
-                        value_name: name.into(),
-                        value: None,
-                        is_expand_sz: false,
-                    })?;
-                    Ok((
-                        format!("已撤销新增的系统自启动项「{name}」"),
-                        json!({ "removed": name }),
-                        true,
-                    ))
+                    if existed {
+                        if let Some(prev_val) = snapshot.get("prevValue").and_then(Value::as_str) {
+                            let prev_exp = snapshot
+                                .get("prevExpandSz")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            ctx.elevated.execute(ElevatedCommand::SetHklmRunValue {
+                                subkey: RUN_SUBKEY.into(),
+                                wow64_32: false,
+                                value_name: name.into(),
+                                value: Some(prev_val.to_string()),
+                                is_expand_sz: prev_exp,
+                            })?;
+                        }
+                        if let Some(hex) = snapshot.get("prevApprovedHex").and_then(Value::as_str) {
+                            let _ = ctx.elevated.execute(ElevatedCommand::SetHklmStartupApproved {
+                                subkey: APPROVED_RUN.into(),
+                                value_name: name.into(),
+                                bytes_hex: Some(hex.to_string()),
+                            });
+                        }
+                        Ok((
+                            format!("已还原原有系统自启动项「{name}」"),
+                            json!({ "restored": name }),
+                            true,
+                        ))
+                    } else {
+                        ctx.elevated.execute(ElevatedCommand::SetHklmRunValue {
+                            subkey: RUN_SUBKEY.into(),
+                            wow64_32: false,
+                            value_name: name.into(),
+                            value: None,
+                            is_expand_sz: false,
+                        })?;
+                        Ok((
+                            format!("已撤销新增的系统自启动项「{name}」"),
+                            json!({ "removed": name }),
+                            true,
+                        ))
+                    }
                 }
                 "scheduled_task" => {
                     let tp = snapshot
                         .get("taskPath")
                         .and_then(Value::as_str)
                         .ok_or_else(|| AppError::RollbackUnavailable("缺少 taskPath".into()))?;
+                    if existed {
+                        if let Some(xml) = snapshot.get("prevXml").and_then(Value::as_str) {
+                            ctx.elevated.execute(ElevatedCommand::ScheduledTaskOp {
+                                op: "register_xml".into(),
+                                task_path: tp.into(),
+                                xml_content: Some(xml.to_string()),
+                            })?;
+                            return Ok((
+                                format!("已还原原有计划任务自启动「{name}」"),
+                                json!({ "restored": tp }),
+                                true,
+                            ));
+                        }
+                    }
                     ctx.elevated.execute(ElevatedCommand::ScheduledTaskOp {
                         op: "delete".into(),
                         task_path: tp.into(),
@@ -2129,7 +2512,7 @@ impl ActionHandler for StartupAddAction {
         }
         #[cfg(not(windows))]
         {
-            let _ = (ctx, target, name);
+            let _ = (ctx, target, name, existed);
             Err(AppError::System("仅支持 Windows".into()))
         }
     }
@@ -2218,11 +2601,10 @@ impl ActionHandler for StartupRemoveAction {
                 })
             } else if src == StartupSource::ScheduledTask {
                 let tn = validate_task_path(&raw_key)?;
-                if tn.starts_with(r"\Microsoft\Windows\") {
+                if is_microsoft_windows_task(&tn) || is_protected_scheduled_task(&tn) {
                     return Err(AppError::InvalidInput("禁止直接删除微软核心系统计划任务，请使用禁用".into()));
                 }
-                let out = run_hidden_oem("schtasks.exe", &["/Query", "/TN", &tn, "/XML"])?;
-                let xml = if out.code == 0 { Some(out.stdout) } else { None };
+                let xml = try_export_existing_task_xml(&tn, None);
                 json!({
                     "source": "scheduled_task",
                     "rawKey": tn,
@@ -2257,6 +2639,27 @@ impl ActionHandler for StartupRemoveAction {
             after: json!({ "deleted": true, "rawName": raw_name }),
             changed: true,
         })
+    }
+
+    fn capture_snapshot(
+        &self,
+        _input: &Value,
+        preview: &ActionPreview,
+        ctx: &ExecutionContext<'_>,
+    ) -> AppResult<Value> {
+        let mut snap = preview.before.clone();
+        if snap.get("source").and_then(Value::as_str) == Some("scheduled_task")
+            && snap.get("xml").and_then(Value::as_str).is_none()
+        {
+            let tn = snap
+                .get("rawKey")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::InvalidInput("缺少计划任务路径".into()))?;
+            // Capture XML via elevated export_xml before deletion; abort if backup fails.
+            let xml = export_scheduled_task_xml(tn, ctx.elevated)?;
+            snap["xml"] = json!(xml);
+        }
+        Ok(snap)
     }
 
     fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
@@ -2311,7 +2714,7 @@ impl ActionHandler for StartupRemoveAction {
                 ))
             } else if src == StartupSource::ScheduledTask {
                 let tn = validate_task_path(&raw_key)?;
-                if tn.starts_with(r"\Microsoft\Windows\") {
+                if is_microsoft_windows_task(&tn) || is_protected_scheduled_task(&tn) {
                     return Err(AppError::InvalidInput("禁止删除微软核心系统计划任务".into()));
                 }
                 ctx.elevated.execute(ElevatedCommand::ScheduledTaskOp {
@@ -2514,6 +2917,57 @@ mod tests {
         assert!(xml.contains("A &amp; B &lt;test&gt;"));
         assert!(xml.contains("<Delay>PT30S</Delay>"));
         assert!(xml.contains("<RunLevel>HighestAvailable</RunLevel>"));
+    }
+
+    #[test]
+    fn protected_scheduled_tasks_and_xml_settings_parser() {
+        assert!(is_protected_scheduled_task(
+            r"\Microsoft\Windows\TextServicesFramework\MsCtfMonitor"
+        ));
+        assert!(is_protected_scheduled_task(
+            r"\microsoft\windows\textservicesframework\msctfmonitor"
+        ));
+        assert!(is_microsoft_windows_task(
+            r"\microsoft\windows\something\task"
+        ));
+        assert!(!is_protected_scheduled_task(r"\PCControl\Startup\MyApp"));
+        assert!(execute_schtasks_op(
+            "disable",
+            r"\Microsoft\Windows\TextServicesFramework\MsCtfMonitor",
+            None
+        )
+        .is_err());
+        assert!(execute_schtasks_op(
+            "delete",
+            r"\microsoft\windows\custom\task",
+            None
+        )
+        .is_err());
+
+        // Multi-trigger task where one trigger is disabled, but <Settings><Enabled> is true!
+        let xml_enabled_with_disabled_trigger = r#"<Task>
+          <Triggers>
+            <LogonTrigger><Enabled>false</Enabled></LogonTrigger>
+            <BootTrigger><Enabled>true</Enabled></BootTrigger>
+          </Triggers>
+          <Settings>
+            <Enabled>true</Enabled>
+          </Settings>
+        </Task>"#;
+        assert_eq!(
+            parse_task_settings_enabled_from_xml(xml_enabled_with_disabled_trigger),
+            Some(true)
+        );
+
+        let xml_disabled = r#"<Task>
+          <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+          <Settings><Enabled>false</Enabled></Settings>
+        </Task>"#;
+        assert_eq!(parse_task_settings_enabled_from_xml(xml_disabled), Some(false));
+
+        // Omitted <Enabled> inside <Settings> defaults to true per schema
+        let xml_default_enabled = r#"<Task><Settings><Hidden>false</Hidden></Settings></Task>"#;
+        assert_eq!(parse_task_settings_enabled_from_xml(xml_default_enabled), Some(true));
     }
 
     #[test]

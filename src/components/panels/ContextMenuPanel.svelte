@@ -219,7 +219,7 @@
   }
 
   async function deleteCustom(item: ContextMenuItem) {
-    if (!item.isCustom || busyId || batchBusy) return;
+    if (!item.isCustom || (item.kind !== 'shell' && item.kind !== 'shellnew') || busyId || batchBusy) return;
     busyId = item.id;
     try {
       const res = await api.executeAction('tweaks.context_menu.custom_delete', {
@@ -453,6 +453,7 @@
               type="button"
               onclick={() => void runBatchPreset('restore_all_hidden')}
               disabled={batchBusy || !appStore.inTauri}
+              title="仅恢复由 WinDeck 隐藏的右键项，不会改动系统默认隐藏或组策略屏蔽项"
               class="inline-flex items-center gap-1 rounded-lg border border-border bg-panel px-2.5 py-1 text-[11.5px] font-medium text-ink-muted hover:text-ink disabled:opacity-45 cursor-pointer"
             >
               <RotateCcw size={11.5} />
@@ -657,7 +658,7 @@
                   </button>
                 {/if}
 
-                {#if item.isCustom}
+                {#if item.isCustom && (item.kind === 'shell' || item.kind === 'shellnew')}
                   <button
                     type="button"
                     disabled={isBusy || !appStore.inTauri}
@@ -956,7 +957,7 @@
               {#if showAdvancedArgs}
                 <input
                   bind:value={customArgs}
-                  placeholder='默认文件/文件夹传 "%1"，空白处传 "%V"'
+                  placeholder='默认文件/文件夹传 "%1"，空白处传 "%V."'
                   class="mt-1.5 w-full rounded-lg border border-border bg-panel-alt px-3 py-1.5 font-mono text-[12px] text-ink outline-none focus:border-accent"
                 />
               {/if}

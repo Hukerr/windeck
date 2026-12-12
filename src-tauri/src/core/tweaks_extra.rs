@@ -1,14 +1,14 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
 use crate::core::actions::{ActionHandler, ExecutionContext};
 use crate::core::error::{AppError, AppResult};
 use crate::core::types::{ActionPreview, ActionSpec, ElevatedCommand, EnvVarEntry, RegHive, RiskLevel};
-use crate::core::win_util::{broadcast_setting_change, expand_env_vars, reg};
+use crate::core::win_util::{broadcast_setting_change, reg};
 
 const SYSTEM_ENV_KEY: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
-const PROTECTED_SYSTEM_VARS: &[&str] = &[
+pub const PROTECTED_SYSTEM_VARS: &[&str] = &[
     "PATH",
     "COMSPEC",
     "OS",
@@ -20,6 +20,100 @@ const PROTECTED_SYSTEM_VARS: &[&str] = &[
     "TEMP",
     "TMP",
 ];
+pub const PROTECTED_USER_VARS: &[&str] = &["TEMP", "TMP"];
+
+/// Returns `true` if `name` is a protected core Windows system environment variable.
+pub fn is_protected_system_var(name: &str) -> bool {
+    let clean = name.trim();
+    PROTECTED_SYSTEM_VARS
+        .iter()
+        .any(|&p| p.eq_ignore_ascii_case(clean))
+}
+
+/// Returns `true` if `name` is protected against deletion or emptying in user scope (`TEMP`/`TMP`).
+pub fn is_protected_user_var(name: &str) -> bool {
+    let clean = name.trim();
+    PROTECTED_USER_VARS
+        .iter()
+        .any(|&p| p.eq_ignore_ascii_case(clean))
+}
+
+/// Forces `REG_EXPAND_SZ` whenever the value contains `%` OR the variable name is a core expandable
+/// variable (`Path`, `TEMP`, `TMP`, `ComSpec`, `PSModulePath`), preventing silent downgrade to `REG_SZ`.
+pub fn resolve_env_expand_sz(name: &str, value: &str, requested: Option<bool>) -> bool {
+    let must_expand = value.contains('%')
+        || matches!(
+            name.trim().to_ascii_uppercase().as_str(),
+            "PATH" | "TEMP" | "TMP" | "COMSPEC" | "PSMODULEPATH"
+        );
+    must_expand || requested.unwrap_or(false)
+}
+
+/// Builds a fresh case-insensitive environment map from HKLM + HKCU registry (overlaid onto process env
+/// for dynamic OS variables like `SystemRoot`, `USERPROFILE`, `LOCALAPPDATA`, `SystemDrive`).
+pub(crate) fn read_fresh_env_map() -> HashMap<String, String> {
+    let mut map: HashMap<String, String> = HashMap::new();
+    for (k, v) in std::env::vars() {
+        map.insert(k.to_ascii_uppercase(), v);
+    }
+    #[cfg(windows)]
+    {
+        for r in reg::enum_string_values(RegHive::Hklm, SYSTEM_ENV_KEY, false) {
+            if !r.name.trim().is_empty() && !r.name.eq_ignore_ascii_case("Path") {
+                map.insert(r.name.to_ascii_uppercase(), r.value);
+            }
+        }
+        for r in reg::enum_string_values(RegHive::Hkcu, "Environment", false) {
+            if !r.name.trim().is_empty() && !r.name.eq_ignore_ascii_case("Path") {
+                map.insert(r.name.to_ascii_uppercase(), r.value);
+            }
+        }
+    }
+    map
+}
+
+/// Expands `%VAR%` references using a supplied case-insensitive map (up to 3 passes for nested refs).
+pub(crate) fn expand_env_vars_with_map(input: &str, env_map: &HashMap<String, String>) -> String {
+    let mut cur = input.to_string();
+    for _ in 0..3 {
+        if !cur.contains('%') {
+            break;
+        }
+        let mut next = String::with_capacity(cur.len());
+        let mut rest = cur.as_str();
+        let mut changed = false;
+        while let Some(start) = rest.find('%') {
+            next.push_str(&rest[..start]);
+            let after = &rest[start + 1..];
+            if let Some(end) = after.find('%') {
+                let var_name = &after[..end];
+                if !var_name.is_empty() {
+                    let key = var_name.to_ascii_uppercase();
+                    if let Some(val) = env_map.get(&key) {
+                        next.push_str(val);
+                        rest = &after[end + 1..];
+                        changed = true;
+                        continue;
+                    }
+                }
+                next.push('%');
+                next.push_str(var_name);
+                next.push('%');
+                rest = &after[end + 1..];
+            } else {
+                next.push('%');
+                next.push_str(after);
+                rest = "";
+            }
+        }
+        next.push_str(rest);
+        cur = next;
+        if !changed {
+            break;
+        }
+    }
+    cur
+}
 
 // ==================== Full Environment Variables Editor ====================
 
@@ -37,6 +131,7 @@ pub fn validate_env_name(name: &str) -> AppResult<String> {
 pub fn list_all_env_vars() -> AppResult<Vec<EnvVarEntry>> {
     let sys_raw = reg::enum_string_values(RegHive::Hklm, SYSTEM_ENV_KEY, false);
     let user_raw = reg::enum_string_values(RegHive::Hkcu, "Environment", false);
+    let env_map = read_fresh_env_map();
 
     let sys_names: HashSet<String> = sys_raw
         .iter()
@@ -51,7 +146,7 @@ pub fn list_all_env_vars() -> AppResult<Vec<EnvVarEntry>> {
         let overrides = sys_names.contains(&r.name.to_ascii_uppercase())
             && !r.name.eq_ignore_ascii_case("Path");
         out.push(EnvVarEntry {
-            expanded: expand_env_vars(&r.value),
+            expanded: expand_env_vars_with_map(&r.value, &env_map),
             name: r.name,
             value: r.value,
             is_expand_sz: r.is_expand_sz,
@@ -64,7 +159,7 @@ pub fn list_all_env_vars() -> AppResult<Vec<EnvVarEntry>> {
             continue;
         }
         out.push(EnvVarEntry {
-            expanded: expand_env_vars(&r.value),
+            expanded: expand_env_vars_with_map(&r.value, &env_map),
             name: r.name,
             value: r.value,
             is_expand_sz: r.is_expand_sz,
@@ -91,18 +186,21 @@ pub fn set_system_env_var_direct(
             if v.len() > 32767 {
                 return Err(AppError::InvalidInput("环境变量值超过 32767 字符上限".into()));
             }
-            if clean.eq_ignore_ascii_case("Path") && v.trim().is_empty() {
-                return Err(AppError::InvalidInput("禁止清空系统 PATH".into()));
+            if is_protected_system_var(&clean) && v.trim().is_empty() {
+                return Err(AppError::InvalidInput(format!(
+                    "系统核心环境变量 {clean} 受保护，禁止设为空值"
+                )));
             }
-            reg::write_string(RegHive::Hklm, SYSTEM_ENV_KEY, &clean, v, is_expand_sz, false)?;
+            if clean.eq_ignore_ascii_case("Path") {
+                crate::core::tweaks::validate_system_path_safe(v)?;
+            }
+            let effective_expand = resolve_env_expand_sz(&clean, v, Some(is_expand_sz));
+            reg::write_string(RegHive::Hklm, SYSTEM_ENV_KEY, &clean, v, effective_expand, false)?;
             broadcast_setting_change("Environment");
-            Ok(json!({ "scope": "system", "name": clean, "set": true }))
+            Ok(json!({ "scope": "system", "name": clean, "set": true, "isExpandSz": effective_expand }))
         }
         None => {
-            if PROTECTED_SYSTEM_VARS
-                .iter()
-                .any(|&p| p.eq_ignore_ascii_case(&clean))
-            {
+            if is_protected_system_var(&clean) {
                 return Err(AppError::InvalidInput(format!(
                     "系统核心环境变量 {clean} 受保护，禁止直接删除"
                 )));
@@ -145,6 +243,16 @@ impl ActionHandler for EnvVarSetAction {
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::InvalidInput("缺少变量名 name".into()))?,
         )?;
+        if scope == "system" && is_protected_system_var(&name) {
+            return Err(AppError::InvalidInput(format!(
+                "系统核心变量 {name} 受保护，禁止删除"
+            )));
+        }
+        if scope == "user" && is_protected_user_var(&name) {
+            return Err(AppError::InvalidInput(format!(
+                "用户核心临时目录变量 {name} 受保护，禁止删除"
+            )));
+        }
         let value = input
             .get("value")
             .and_then(Value::as_str)
@@ -152,10 +260,24 @@ impl ActionHandler for EnvVarSetAction {
         if value.len() > 32767 {
             return Err(AppError::InvalidInput("环境变量值超过 32767 字符上限".into()));
         }
-        let is_expand = input
-            .get("isExpandSz")
-            .and_then(Value::as_bool)
-            .unwrap_or_else(|| value.contains('%'));
+        if scope == "system" && is_protected_system_var(&name) && value.trim().is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "系统核心环境变量 {name} 受保护，禁止设为空值"
+            )));
+        }
+        if scope == "user" && is_protected_user_var(&name) && value.trim().is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "用户临时目录变量 {name} 受保护，禁止设为空值"
+            )));
+        }
+        if scope == "system" && name.eq_ignore_ascii_case("Path") {
+            crate::core::tweaks::validate_system_path_safe(value)?;
+        }
+        let is_expand = resolve_env_expand_sz(
+            &name,
+            value,
+            input.get("isExpandSz").and_then(Value::as_bool),
+        );
         let prev = if scope == "system" {
             reg::read_string(RegHive::Hklm, SYSTEM_ENV_KEY, &name, false)
         } else {
@@ -203,14 +325,41 @@ impl ActionHandler for EnvVarSetAction {
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::InvalidInput("缺少变量名 name".into()))?,
         )?;
+        if scope == "system" && is_protected_system_var(&name) {
+            return Err(AppError::InvalidInput(format!(
+                "系统核心变量 {name} 受保护，禁止删除"
+            )));
+        }
+        if scope == "user" && is_protected_user_var(&name) {
+            return Err(AppError::InvalidInput(format!(
+                "用户核心临时目录变量 {name} 受保护，禁止删除"
+            )));
+        }
         let value = input
             .get("value")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::InvalidInput("缺少变量值 value".into()))?;
-        let is_expand = input
-            .get("isExpandSz")
-            .and_then(Value::as_bool)
-            .unwrap_or_else(|| value.contains('%'));
+        if value.len() > 32767 {
+            return Err(AppError::InvalidInput("环境变量值超过 32767 字符上限".into()));
+        }
+        if scope == "system" && is_protected_system_var(&name) && value.trim().is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "系统核心环境变量 {name} 受保护，禁止设为空值"
+            )));
+        }
+        if scope == "user" && is_protected_user_var(&name) && value.trim().is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "用户临时目录变量 {name} 受保护，禁止设为空值"
+            )));
+        }
+        if scope == "system" && name.eq_ignore_ascii_case("Path") {
+            crate::core::tweaks::validate_system_path_safe(value)?;
+        }
+        let is_expand = resolve_env_expand_sz(
+            &name,
+            value,
+            input.get("isExpandSz").and_then(Value::as_bool),
+        );
 
         let used_elev = if scope == "system" {
             ctx.elevated.execute(ElevatedCommand::SetSystemEnvVar {
@@ -313,13 +462,24 @@ impl ActionHandler for EnvVarDeleteAction {
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::InvalidInput("缺少变量名 name".into()))?,
         )?;
-        if scope == "system"
-            && PROTECTED_SYSTEM_VARS
-                .iter()
-                .any(|&p| p.eq_ignore_ascii_case(&name))
-        {
+        if scope == "system" && is_protected_system_var(&name) {
             return Err(AppError::InvalidInput(format!(
                 "系统核心变量 {name} 受保护，禁止删除"
+            )));
+        }
+        if scope == "user" && is_protected_user_var(&name) {
+            return Err(AppError::InvalidInput(format!(
+                "用户核心临时目录变量 {name} 受保护，禁止删除"
+            )));
+        }
+        if scope == "system" && is_protected_system_var(&name) {
+            return Err(AppError::InvalidInput(format!(
+                "系统核心变量 {name} 受保护，禁止删除"
+            )));
+        }
+        if scope == "user" && is_protected_user_var(&name) {
+            return Err(AppError::InvalidInput(format!(
+                "用户核心临时目录变量 {name} 受保护，禁止删除"
             )));
         }
         let prev = if scope == "system" {
@@ -357,6 +517,16 @@ impl ActionHandler for EnvVarDeleteAction {
                 .and_then(Value::as_str)
                 .ok_or_else(|| AppError::InvalidInput("缺少变量名 name".into()))?,
         )?;
+        if scope == "system" && is_protected_system_var(&name) {
+            return Err(AppError::InvalidInput(format!(
+                "系统核心变量 {name} 受保护，禁止删除"
+            )));
+        }
+        if scope == "user" && is_protected_user_var(&name) {
+            return Err(AppError::InvalidInput(format!(
+                "用户核心临时目录变量 {name} 受保护，禁止删除"
+            )));
+        }
         let used_elev = if scope == "system" {
             ctx.elevated.execute(ElevatedCommand::SetSystemEnvVar {
                 name: name.clone(),
@@ -426,5 +596,40 @@ mod tests {
         assert_eq!(validate_env_name("JAVA_HOME").unwrap(), "JAVA_HOME");
         assert!(validate_env_name("").is_err());
         assert!(validate_env_name("A=B").is_err());
+    }
+
+    #[test]
+    fn enforces_reg_expand_sz_and_protects_core_env_vars() {
+        // Explicit `false` must still be upgraded to REG_EXPAND_SZ when value contains `%`
+        assert!(resolve_env_expand_sz("JAVA_BIN", r"%JAVA_HOME%\bin", Some(false)));
+        // Core expandable vars always force REG_EXPAND_SZ even without `%`
+        for k in ["Path", "PATH", "TEMP", "tmp", "ComSpec", "PSModulePath"] {
+            assert!(resolve_env_expand_sz(k, r"C:\Tools", Some(false)), "expected expand for {k}");
+        }
+        // Normal literal user var respects `false`
+        assert!(!resolve_env_expand_sz("MY_APP_FLAG", "1", Some(false)));
+        assert!(resolve_env_expand_sz("MY_APP_FLAG", "1", Some(true)));
+
+        // Protected system vars reject empty value and deletion
+        for k in PROTECTED_SYSTEM_VARS {
+            assert!(is_protected_system_var(k));
+            assert!(set_system_env_var_direct(k, Some(""), true).is_err());
+            assert!(set_system_env_var_direct(k, None, false).is_err());
+        }
+        // User-scope TEMP/TMP protected
+        assert!(is_protected_user_var("TEMP"));
+        assert!(is_protected_user_var("tmp"));
+        assert!(!is_protected_user_var("JAVA_HOME"));
+    }
+
+    #[test]
+    fn expands_nested_env_vars_from_fresh_map() {
+        let mut map = HashMap::new();
+        map.insert("JAVA_HOME".into(), r"D:\JDK\21".into());
+        map.insert("TOOLS_DIR".into(), r"%JAVA_HOME%\bin".into());
+        assert_eq!(
+            expand_env_vars_with_map(r"%TOOLS_DIR%\extra", &map),
+            r"D:\JDK\21\bin\extra"
+        );
     }
 }

@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
 use crate::core::actions::{ActionHandler, ExecutionContext};
 use crate::core::error::{AppError, AppResult};
+use crate::core::store::Store;
 use crate::core::types::{ActionPreview, ActionSpec, ContextMenuItem, ElevatedCommand, RegHive, RiskLevel};
 use crate::core::win_util::{self, reg};
 
@@ -64,6 +65,21 @@ const EXPLORER_SHELLNEW_CACHE_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\Discardable\PostSetup\ShellNew";
 const SHELLNEW_OFF_NAME: &str = "ShellNew.WinDeckOff";
 const CUSTOM_VERB_PREFIX: &str = "WinDeckCustom_";
+const MANAGED_HIDDEN_KV_KEY: &str = "context_menu_managed_hidden_v1";
+
+/// Essential Windows shell verbs locked against hiding / Shift-only / mutation so users
+/// cannot break folder double-click navigation, UAC elevation, or desktop settings.
+pub const PROTECTED_SHELL_VERBS: &[&str] = &[
+    "open",
+    "explore",
+    "opennewwindow",
+    "opennewtab",
+    "opennewprocess",
+    "runas",
+    "runasuser",
+    "display",
+    "personalize",
+];
 
 const BUILTIN_VERBS: &[&str] = &[
     "open",
@@ -453,6 +469,16 @@ pub fn is_valid_clsid(clsid: &str) -> bool {
     true
 }
 
+pub fn is_protected_shell_verb(subkey_or_verb: &str) -> bool {
+    let verb = subkey_or_verb
+        .rsplit('\\')
+        .next()
+        .unwrap_or(subkey_or_verb)
+        .trim()
+        .to_ascii_lowercase();
+    PROTECTED_SHELL_VERBS.iter().any(|&p| p == verb)
+}
+
 pub fn is_protected_clsid(clsid: &str) -> bool {
     let lower = clsid.trim().to_ascii_lowercase();
     PROTECTED_CLSIDS.iter().any(|&p| p == lower)
@@ -556,7 +582,7 @@ fn slugify_custom_key(label: &str) -> String {
 fn build_custom_command(exe_path: &str, custom_args: Option<&str>, target: &str) -> String {
     let exe = exe_path.trim().trim_matches('"');
     let default_arg = match target {
-        "background" | "desktop" => "\"%V\"",
+        "background" | "desktop" => "\"%V.\"",
         _ => "\"%1\"",
     };
     let args = custom_args
@@ -944,7 +970,9 @@ pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
                     String::new()
                 };
 
-                let recommended_hide = is_sys
+                let locked = !is_custom && is_protected_shell_verb(&verb);
+                let recommended_hide = !locked
+                    && is_sys
                     && RECOMMENDED_HIDE_VERBS
                         .iter()
                         .any(|b| b.eq_ignore_ascii_case(&verb));
@@ -955,7 +983,9 @@ pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
                     group_label: group_label.into(),
                     kind: "shell".into(),
                     label,
-                    friendly_desc: if is_custom {
+                    friendly_desc: if locked {
+                        format!("系统核心基础「{group_label}」操作（已加锁保护，防止破坏文件夹打开或桌面核心功能）。")
+                    } else if is_custom {
                         format!("你在 WinDeck 自定义添加的「{group_label}」右键菜单项，支持三态切换或删除。")
                     } else {
                         friendly_desc
@@ -973,7 +1003,7 @@ pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
                     is_system_builtin: is_sys,
                     recommended_hide,
                     is_custom,
-                    locked: false,
+                    locked,
                 });
             }
         }
@@ -1301,18 +1331,23 @@ pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
                 }
                 let fname = ent.file_name().to_string_lossy().into_owned();
                 let lower = fname.to_ascii_lowercase();
+                const OFF_SUFFIX: &str = ".pccontrol_off";
                 let (enabled, clean_name) = if lower.ends_with(".lnk.pccontrol_off") {
-                    (false, fname.trim_end_matches(".pccontrol_off").to_string())
+                    (false, fname[..fname.len() - OFF_SUFFIX.len()].to_string())
                 } else if lower.ends_with(".lnk") {
                     (true, fname.clone())
                 } else {
                     continue;
                 };
-                let label = clean_name
-                    .trim_end_matches(".lnk")
+                let stripped_lnk = if clean_name.to_ascii_lowercase().ends_with(".lnk") {
+                    &clean_name[..clean_name.len() - 4]
+                } else {
+                    clean_name.as_str()
+                };
+                let label = stripped_lnk
                     .split_once(" - ")
                     .map(|(_, r)| r.to_string())
-                    .unwrap_or_else(|| clean_name.clone());
+                    .unwrap_or_else(|| stripped_lnk.to_string());
                 items.push(ContextMenuItem {
                     id: format!("winx|{group_name}|{clean_name}"),
                     group: "winx".into(),
@@ -1352,6 +1387,88 @@ pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
 
 // ==================== Direct Privileged Primitives ====================
 
+fn move_file_replace(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if win_util::is_reparse_point_or_symlink(src) || win_util::is_reparse_point_or_symlink(dst) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "拒绝移动或覆盖符号链接/重解析点",
+        ));
+    }
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src_w = win_util::to_wide(&src.to_string_lossy());
+        let dst_w = win_util::to_wide(&dst.to_string_lossy());
+        unsafe {
+            MoveFileExW(
+                PCWSTR(src_w.as_ptr()),
+                PCWSTR(dst_w.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        }
+        .map_err(|e| std::io::Error::other(e.to_string()))
+    }
+    #[cfg(not(windows))]
+    {
+        if dst.exists() {
+            let _ = std::fs::remove_file(dst);
+        }
+        std::fs::rename(src, dst)
+    }
+}
+
+fn load_managed_hidden_map(store: &Store) -> BTreeMap<String, String> {
+    let Ok(Some(raw)) = store.get_kv(MANAGED_HIDDEN_KV_KEY) else {
+        return BTreeMap::new();
+    };
+    if let Ok(map) = serde_json::from_str::<BTreeMap<String, String>>(&raw) {
+        return map
+            .into_iter()
+            .map(|(k, v)| (k.to_ascii_lowercase(), v))
+            .collect();
+    }
+    if let Ok(vec) = serde_json::from_str::<Vec<String>>(&raw) {
+        return vec
+            .into_iter()
+            .map(|k| (k.to_ascii_lowercase(), "visible".to_string()))
+            .collect();
+    }
+    BTreeMap::new()
+}
+
+fn save_managed_hidden_map(store: &Store, map: &BTreeMap<String, String>) {
+    if let Ok(raw) = serde_json::to_string(map) {
+        let _ = store.set_kv(MANAGED_HIDDEN_KV_KEY, &raw);
+    }
+}
+
+fn record_managed_hidden(store: &Store, id: &str, prev_mode: &str, new_mode: &str) {
+    let key = id.to_ascii_lowercase();
+    let mut map = load_managed_hidden_map(store);
+    if new_mode == "hidden" {
+        let restore_to = if prev_mode == "shift" { "shift" } else { "visible" };
+        map.entry(key).or_insert_with(|| restore_to.to_string());
+    } else {
+        map.remove(&key);
+    }
+    save_managed_hidden_map(store, &map);
+}
+
+fn is_trusted_installer_write_error(err: &AppError) -> bool {
+    match err {
+        AppError::System(msg) => {
+            msg.contains("TrustedInstaller")
+                || msg.contains("UCPD")
+                || msg.contains("ERROR_ACCESS_DENIED")
+                || msg.contains("拒绝修改此项")
+        }
+        _ => false,
+    }
+}
+
 pub fn set_hklm_context_menu_direct(
     subkey: &str,
     enabled: bool,
@@ -1360,6 +1477,11 @@ pub fn set_hklm_context_menu_direct(
     if !is_allowed_context_menu_subkey(subkey) {
         return Err(AppError::InvalidInput(format!(
             "拒绝修改非右键菜单注册表键: {subkey}"
+        )));
+    }
+    if is_protected_shell_verb(subkey) {
+        return Err(AppError::InvalidInput(format!(
+            "该右键命令 ({subkey}) 为 Windows 核心基础操作，已加锁保护禁止隐藏或修改"
         )));
     }
     apply_shell_verb_mode_hive(RegHive::Hklm, subkey, enabled, extended)?;
@@ -1387,7 +1509,6 @@ pub fn set_hklm_clsid_blocked_direct(clsid: &str, blocked: bool) -> AppResult<Va
         )?;
     } else {
         reg::delete_value(RegHive::Hklm, SHELL_EXT_BLOCKED_KEY, clean, false)?;
-        let _ = reg::delete_value(RegHive::Hkcu, SHELL_EXT_BLOCKED_KEY, clean, false);
     }
     win_util::notify_shell_assoc_changed();
     Ok(json!({ "clsid": clean, "blocked": blocked }))
@@ -1429,15 +1550,54 @@ fn apply_shell_verb_mode_hive(
 fn apply_shellnew_toggle_hive(hive: RegHive, parent_subkey: &str, enabled: bool) -> AppResult<()> {
     let active_key = format!(r"{parent_subkey}\ShellNew");
     let off_key = format!(r"{parent_subkey}\{SHELLNEW_OFF_NAME}");
+    let has_active = reg::key_exists(hive, &active_key, false);
+    let has_off = reg::key_exists(hive, &off_key, false);
+
     if enabled {
-        if reg::key_exists(hive, &off_key, false) && !reg::key_exists(hive, &active_key, false) {
-            reg::rename_subkey(hive, parent_subkey, SHELLNEW_OFF_NAME, "ShellNew", false)?;
+        match (has_active, has_off) {
+            (false, true) => {
+                reg::rename_subkey(hive, parent_subkey, SHELLNEW_OFF_NAME, "ShellNew", false)?;
+            }
+            (true, true) => {
+                // Both ShellNew and ShellNew.WinDeckOff exist (e.g. after app update/repair).
+                if !has_shellnew_payload(hive, &active_key) && has_shellnew_payload(hive, &off_key) {
+                    reg::delete_tree(hive, &active_key)?;
+                    reg::rename_subkey(hive, parent_subkey, SHELLNEW_OFF_NAME, "ShellNew", false)?;
+                } else {
+                    reg::delete_tree(hive, &off_key)?;
+                }
+            }
+            (true, false) => {}
+            (false, false) => {
+                return Err(AppError::NotFound(format!(
+                    "未找到可恢复的 ShellNew 注册表项: {parent_subkey}"
+                )));
+            }
         }
-    } else if reg::key_exists(hive, &active_key, false) && !reg::key_exists(hive, &off_key, false) {
-        reg::rename_subkey(hive, parent_subkey, "ShellNew", SHELLNEW_OFF_NAME, false)?;
+    } else {
+        match (has_active, has_off) {
+            (true, false) => {
+                reg::rename_subkey(hive, parent_subkey, "ShellNew", SHELLNEW_OFF_NAME, false)?;
+            }
+            (true, true) => {
+                // Replace stale backup with the live ShellNew key so disabling actually takes effect.
+                reg::delete_tree(hive, &off_key)?;
+                reg::rename_subkey(hive, parent_subkey, "ShellNew", SHELLNEW_OFF_NAME, false)?;
+            }
+            (false, true) => {}
+            (false, false) => {
+                return Err(AppError::NotFound(format!(
+                    "未找到可隐藏的 ShellNew 注册表项: {parent_subkey}"
+                )));
+            }
+        }
     }
-    // Clear Explorer's cached ShellNew list so Windows refreshes the "New" submenu immediately
-    let _ = reg::delete_value(RegHive::Hkcu, EXPLORER_SHELLNEW_CACHE_KEY, "Classes", false);
+
+    // Only touch HKCU Explorer cache when running directly on HKCU (never inside elevated worker
+    // where HKCU may belong to a different admin account under Over-the-Shoulder UAC).
+    if hive == RegHive::Hkcu {
+        let _ = reg::delete_value(RegHive::Hkcu, EXPLORER_SHELLNEW_CACHE_KEY, "Classes", false);
+    }
     win_util::notify_shell_assoc_changed();
     Ok(())
 }
@@ -1520,6 +1680,11 @@ fn apply_context_menu_mode(
             if !is_allowed_context_menu_subkey(subkey) {
                 return Err(AppError::InvalidInput(format!("非法右键菜单键: {subkey}")));
             }
+            if is_protected_shell_verb(subkey) {
+                return Err(AppError::InvalidInput(format!(
+                    "该右键命令 ({subkey}) 为 Windows 核心基础操作，已加锁保护禁止隐藏或修改"
+                )));
+            }
             if scope == "HKLM" {
                 ctx.elevated.execute(ElevatedCommand::ContextMenuOp {
                     subkey: subkey.to_string(),
@@ -1548,6 +1713,12 @@ fn apply_context_menu_mode(
                     clsid: clsid.to_string(),
                     blocked,
                 })?;
+            // Clean up invoking user's HKCU Blocked mirror in the un-elevated main process
+            // (avoids Over-the-Shoulder UAC touching the wrong admin HKCU hive).
+            if !blocked {
+                let _ = reg::delete_value(RegHive::Hkcu, SHELL_EXT_BLOCKED_KEY, clsid, false);
+                win_util::notify_shell_assoc_changed();
+            }
             Ok(true)
         }
         Some("shellnew") if parts.len() == 3 => {
@@ -1565,6 +1736,9 @@ fn apply_context_menu_mode(
                         subkey: subkey.to_string(),
                         enabled: enable_flag,
                     })?;
+                // Clear invoking user's HKCU ShellNew cache in the un-elevated main process.
+                let _ = reg::delete_value(RegHive::Hkcu, EXPLORER_SHELLNEW_CACHE_KEY, "Classes", false);
+                win_util::notify_shell_assoc_changed();
                 Ok(true)
             } else {
                 apply_shellnew_toggle_hive(RegHive::Hkcu, subkey, enable_flag)?;
@@ -1580,13 +1754,13 @@ fn apply_context_menu_mode(
             let off_p = disabled_dir.join(&fname);
             if target_mode != "hidden" {
                 if off_p.exists() {
-                    std::fs::rename(&off_p, &active_p)
+                    move_file_replace(&off_p, &active_p)
                         .map_err(|e| AppError::System(format!("恢复 SendTo 项失败: {e}")))?;
                 }
             } else if active_p.exists() {
                 std::fs::create_dir_all(&disabled_dir)
                     .map_err(|e| AppError::System(format!("创建停用暂存目录失败: {e}")))?;
-                std::fs::rename(&active_p, &off_p)
+                move_file_replace(&active_p, &off_p)
                     .map_err(|e| AppError::System(format!("停用 SendTo 项失败: {e}")))?;
             }
             Ok(false)
@@ -1603,11 +1777,11 @@ fn apply_context_menu_mode(
             let off_p = gdir.join(format!("{fname}.pccontrol_off"));
             if target_mode != "hidden" {
                 if off_p.exists() {
-                    std::fs::rename(&off_p, &active_p)
+                    move_file_replace(&off_p, &active_p)
                         .map_err(|e| AppError::System(format!("恢复 WinX 项失败: {e}")))?;
                 }
             } else if active_p.exists() {
-                std::fs::rename(&active_p, &off_p)
+                move_file_replace(&active_p, &off_p)
                     .map_err(|e| AppError::System(format!("停用 WinX 项失败: {e}")))?;
             }
             Ok(false)
@@ -1668,6 +1842,22 @@ impl ActionHandler for ContextMenuToggleAction {
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::InvalidInput("缺少菜单项 id".into()))?;
         let target_mode = parse_target_mode(input)?;
+        let parts: Vec<&str> = id.splitn(3, '|').collect();
+        if parts.first().copied() == Some("reg") && parts.len() == 3 && is_protected_shell_verb(parts[2]) {
+            return Err(AppError::InvalidInput(format!(
+                "该右键命令 ({}) 为 Windows 核心基础操作，已加锁保护禁止隐藏或修改",
+                parts[2]
+            )));
+        }
+        if parts.first().copied() == Some("shellex")
+            && parts.len() == 2
+            && target_mode == "hidden"
+            && is_protected_clsid(parts[1])
+        {
+            return Err(AppError::InvalidInput(
+                "该扩展为 Windows 核心基础右键功能，已加锁保护禁止屏蔽".into(),
+            ));
+        }
         let label = input.get("label").and_then(Value::as_str).unwrap_or(id);
         let prev_mode = read_current_item_mode(id);
         let needs_elev = id_requires_elevation(id);
@@ -1694,7 +1884,9 @@ impl ActionHandler for ContextMenuToggleAction {
             .ok_or_else(|| AppError::InvalidInput("缺少菜单项 id".into()))?;
         let target_mode = parse_target_mode(input)?;
         let label = input.get("label").and_then(Value::as_str).unwrap_or(id);
+        let prev_mode = read_current_item_mode(id);
         let used_elev = apply_context_menu_mode(id, &target_mode, ctx)?;
+        record_managed_hidden(ctx.store, id, &prev_mode, &target_mode);
         let note = if id.starts_with("winx|") || id.starts_with("shellex|") {
             "（若旧窗口未刷新，点「刷新桌面」立即生效）"
         } else {
@@ -1728,7 +1920,9 @@ impl ActionHandler for ContextMenuToggleAction {
             })
             .ok_or_else(|| AppError::RollbackUnavailable("快照缺少先前状态".into()))?;
         let label = snapshot.get("label").and_then(Value::as_str).unwrap_or(id);
+        let cur_mode = read_current_item_mode(id);
         let used_elev = apply_context_menu_mode(id, &prev_mode, ctx)?;
+        record_managed_hidden(ctx.store, id, &cur_mode, &prev_mode);
         Ok((
             format!("已还原右键项「{label}」为{}", mode_label(&prev_mode)),
             snapshot.clone(),
@@ -1773,8 +1967,12 @@ fn parse_custom_add_input(input: &Value) -> AppResult<BuiltCustomEntry> {
                 label: "复制文件路径".into(),
                 verb_key: format!("{CUSTOM_VERB_PREFIX}copy_path"),
                 targets: vec!["file".into(), "folder".into()],
-                exe_path: r"C:\Windows\System32\cmd.exe".into(),
-                custom_args: Some(r#"/c echo|set /p="%1"|clip"#.into()),
+                exe_path: r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into(),
+                // Safe arg passing: target path sits after `#` so PowerShell never parses `%1`
+                // as shell syntax (blocks `& | ^ % $() ' ;` injection); trailing `.` prevents drive-root `\"` escaping.
+                custom_args: Some(
+                    r#"-NoProfile -WindowStyle Hidden -Command "$a=[Environment]::GetCommandLineArgs(); $p=$a[$a.Length-1]; if ($p.EndsWith('.')) { $p=$p.Substring(0,$p.Length-1) }; Set-Clipboard -Value $p; exit #" "%1.""#.into(),
+                ),
                 icon: r"imageres.dll,-5302".into(),
                 shift_only,
             }),
@@ -1794,7 +1992,9 @@ fn parse_custom_add_input(input: &Value) -> AppResult<BuiltCustomEntry> {
                 verb_key: format!("{CUSTOM_VERB_PREFIX}powershell"),
                 targets: vec!["folder".into(), "background".into()],
                 exe_path: r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into(),
-                custom_args: Some("-NoExit -Command \"Set-Location -LiteralPath '%V'\"".into()),
+                custom_args: Some(
+                    r#"-NoExit -Command "$a=[Environment]::GetCommandLineArgs(); $p=$a[$a.Length-1]; if ($p.EndsWith('.')) { $p=$p.Substring(0,$p.Length-1) }; Set-Location -LiteralPath $p #" "%V.""#.into(),
+                ),
                 icon: r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe,0".into(),
                 shift_only,
             }),
@@ -1887,6 +2087,70 @@ fn parse_custom_add_input(input: &Value) -> AppResult<BuiltCustomEntry> {
     })
 }
 
+fn snapshot_reg_string_values(hive: RegHive, subkey: &str) -> Vec<Value> {
+    reg::enum_string_values(hive, subkey, false)
+        .into_iter()
+        .map(|rv| {
+            json!({
+                "name": rv.name,
+                "value": rv.value,
+                "isExpandSz": rv.is_expand_sz,
+            })
+        })
+        .collect()
+}
+
+fn restore_reg_string_values(hive: RegHive, subkey: &str, values: &[Value]) -> AppResult<()> {
+    for v in values {
+        if let (Some(name), Some(val)) = (
+            v.get("name").and_then(Value::as_str),
+            v.get("value").and_then(Value::as_str),
+        ) {
+            let expand = v.get("isExpandSz").and_then(Value::as_bool).unwrap_or(false);
+            reg::write_string(hive, subkey, name, val, expand, false)?;
+        }
+    }
+    Ok(())
+}
+
+fn snapshot_hkcu_custom_verb(subkey: &str) -> Value {
+    let existed = reg::key_exists(RegHive::Hkcu, subkey, false);
+    if !existed {
+        return json!({ "subkey": subkey, "existed": false });
+    }
+    let root_vals = snapshot_reg_string_values(RegHive::Hkcu, subkey);
+    let cmd_key = format!("{subkey}\\command");
+    let cmd_vals = snapshot_reg_string_values(RegHive::Hkcu, &cmd_key);
+    json!({
+        "subkey": subkey,
+        "existed": true,
+        "rootValues": root_vals,
+        "commandValues": cmd_vals,
+    })
+}
+
+fn restore_hkcu_custom_verb(snap: &Value) -> AppResult<()> {
+    let Some(subkey) = snap.get("subkey").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if !is_custom_hkcu_subkey(subkey) {
+        return Ok(());
+    }
+    let _ = reg::delete_tree(RegHive::Hkcu, subkey);
+    if snap.get("existed").and_then(Value::as_bool).unwrap_or(false) {
+        if let Some(root_vals) = snap.get("rootValues").and_then(Value::as_array) {
+            restore_reg_string_values(RegHive::Hkcu, subkey, root_vals)?;
+        }
+        if let Some(cmd_vals) = snap.get("commandValues").and_then(Value::as_array) {
+            if !cmd_vals.is_empty() {
+                let cmd_key = format!("{subkey}\\command");
+                restore_reg_string_values(RegHive::Hkcu, &cmd_key, cmd_vals)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub struct ContextMenuCustomAddAction;
 
 impl ActionHandler for ContextMenuCustomAddAction {
@@ -1908,14 +2172,27 @@ impl ActionHandler for ContextMenuCustomAddAction {
 
     fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
         let built = parse_custom_add_input(input)?;
-        let created_keys: Vec<String> = if built.is_new_md {
-            vec![r"Software\Classes\.md\ShellNew".into()]
+        let (created_keys, prior_md, prior_keys) = if built.is_new_md {
+            let sn = r"Software\Classes\.md\ShellNew";
+            let existed = reg::key_exists(RegHive::Hkcu, sn, false);
+            let vals = if existed {
+                snapshot_reg_string_values(RegHive::Hkcu, sn)
+            } else {
+                Vec::new()
+            };
+            (
+                vec![sn.to_string()],
+                Some(json!({ "existed": existed, "values": vals })),
+                Vec::new(),
+            )
         } else {
-            built
+            let keys: Vec<String> = built
                 .targets
                 .iter()
                 .filter_map(|t| target_to_shell_base(t).map(|b| format!("{b}\\{}", built.verb_key)))
-                .collect()
+                .collect();
+            let priors: Vec<Value> = keys.iter().map(|k| snapshot_hkcu_custom_verb(k)).collect();
+            (keys, None, priors)
         };
         Ok(ActionPreview {
             action_id: self.spec().id,
@@ -1926,6 +2203,8 @@ impl ActionHandler for ContextMenuCustomAddAction {
             before: json!({
                 "isNewMd": built.is_new_md,
                 "createdKeys": created_keys,
+                "priorMd": prior_md,
+                "priorKeys": prior_keys,
                 "label": built.label,
             }),
             after: json!({
@@ -1941,8 +2220,24 @@ impl ActionHandler for ContextMenuCustomAddAction {
         let built = parse_custom_add_input(input)?;
         if built.is_new_md {
             let sn = r"Software\Classes\.md\ShellNew";
-            reg::write_string(RegHive::Hkcu, sn, "NullFile", "", false, false)?;
-            reg::write_string(RegHive::Hkcu, sn, "WinDeckCustom", "1", false, false)?;
+            let prior_existed = reg::key_exists(RegHive::Hkcu, sn, false);
+            let prior_vals = if prior_existed {
+                snapshot_reg_string_values(RegHive::Hkcu, sn)
+            } else {
+                Vec::new()
+            };
+            let write_res: AppResult<()> = (|| {
+                reg::write_string(RegHive::Hkcu, sn, "NullFile", "", false, false)?;
+                reg::write_string(RegHive::Hkcu, sn, "WinDeckCustom", "1", false, false)?;
+                Ok(())
+            })();
+            if let Err(err) = write_res {
+                let _ = reg::delete_tree(RegHive::Hkcu, sn);
+                if prior_existed {
+                    let _ = restore_reg_string_values(RegHive::Hkcu, sn, &prior_vals);
+                }
+                return Err(err);
+            }
             let _ = reg::delete_value(RegHive::Hkcu, EXPLORER_SHELLNEW_CACHE_KEY, "Classes", false);
             win_util::notify_shell_assoc_changed();
             return Ok((
@@ -1953,6 +2248,7 @@ impl ActionHandler for ContextMenuCustomAddAction {
         }
 
         let mut written = Vec::new();
+        let mut prior_snaps: Vec<Value> = Vec::new();
         for t in &built.targets {
             let Some(base) = target_to_shell_base(t) else {
                 continue;
@@ -1960,18 +2256,31 @@ impl ActionHandler for ContextMenuCustomAddAction {
             let subkey = format!("{base}\\{}", built.verb_key);
             let cmd_key = format!("{subkey}\\command");
             let cmd_str = build_custom_command(&built.exe_path, built.custom_args.as_deref(), t);
+            let prior = snapshot_hkcu_custom_verb(&subkey);
 
-            reg::write_string(RegHive::Hkcu, &subkey, "", &built.label, false, false)?;
-            reg::write_string(RegHive::Hkcu, &subkey, "MUIVerb", &built.label, false, false)?;
-            reg::write_string(RegHive::Hkcu, &subkey, "Icon", &built.icon, false, false)?;
-            reg::write_string(RegHive::Hkcu, &subkey, "WinDeckCustom", "1", false, false)?;
-            if built.shift_only {
-                reg::write_string(RegHive::Hkcu, &subkey, "Extended", "", false, false)?;
-            } else {
-                let _ = reg::delete_value(RegHive::Hkcu, &subkey, "Extended", false);
+            let step_res: AppResult<()> = (|| {
+                reg::write_string(RegHive::Hkcu, &subkey, "", &built.label, false, false)?;
+                reg::write_string(RegHive::Hkcu, &subkey, "MUIVerb", &built.label, false, false)?;
+                reg::write_string(RegHive::Hkcu, &subkey, "Icon", &built.icon, false, false)?;
+                reg::write_string(RegHive::Hkcu, &subkey, "WinDeckCustom", "1", false, false)?;
+                if built.shift_only {
+                    reg::write_string(RegHive::Hkcu, &subkey, "Extended", "", false, false)?;
+                } else {
+                    let _ = reg::delete_value(RegHive::Hkcu, &subkey, "Extended", false);
+                }
+                let _ = reg::delete_value(RegHive::Hkcu, &subkey, "LegacyDisable", false);
+                reg::write_string(RegHive::Hkcu, &cmd_key, "", &cmd_str, false, false)?;
+                Ok(())
+            })();
+
+            if let Err(err) = step_res {
+                let _ = restore_hkcu_custom_verb(&prior);
+                for prev_snap in prior_snaps.iter().rev() {
+                    let _ = restore_hkcu_custom_verb(prev_snap);
+                }
+                return Err(err);
             }
-            let _ = reg::delete_value(RegHive::Hkcu, &subkey, "LegacyDisable", false);
-            reg::write_string(RegHive::Hkcu, &cmd_key, "", &cmd_str, false, false)?;
+            prior_snaps.push(prior);
             written.push(subkey);
         }
         win_util::notify_shell_assoc_changed();
@@ -1996,10 +2305,27 @@ impl ActionHandler for ContextMenuCustomAddAction {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if is_new_md {
-            reg::delete_tree(RegHive::Hkcu, r"Software\Classes\.md\ShellNew")?;
+            let sn = r"Software\Classes\.md\ShellNew";
+            reg::delete_tree(RegHive::Hkcu, sn)?;
+            if let Some(prior_md) = snapshot.get("priorMd") {
+                if prior_md.get("existed").and_then(Value::as_bool).unwrap_or(false) {
+                    if let Some(vals) = prior_md.get("values").and_then(Value::as_array) {
+                        restore_reg_string_values(RegHive::Hkcu, sn, vals)?;
+                    }
+                }
+            }
             let _ = reg::delete_value(RegHive::Hkcu, EXPLORER_SHELLNEW_CACHE_KEY, "Classes", false);
             win_util::notify_shell_assoc_changed();
             return Ok((format!("已撤销添加「{label}」"), snapshot.clone(), false));
+        }
+        if let Some(prior_keys) = snapshot.get("priorKeys").and_then(Value::as_array) {
+            if !prior_keys.is_empty() {
+                for pk in prior_keys {
+                    restore_hkcu_custom_verb(pk)?;
+                }
+                win_util::notify_shell_assoc_changed();
+                return Ok((format!("已撤销添加自定义右键项「{label}」"), snapshot.clone(), false));
+            }
         }
         let keys = snapshot
             .get("createdKeys")
@@ -2018,6 +2344,27 @@ impl ActionHandler for ContextMenuCustomAddAction {
 }
 
 // ==================== Action 3: Delete User-Created Custom Entry ====================
+
+fn is_custom_hkcu_shellnew(parent_subkey: &str) -> Option<(String, bool)> {
+    if !is_allowed_shellnew_parent(parent_subkey) {
+        return None;
+    }
+    let active_key = format!(r"{parent_subkey}\ShellNew");
+    if reg::read_string(RegHive::Hkcu, &active_key, "WinDeckCustom", false)
+        .map(|(v, _)| v == "1")
+        .unwrap_or(false)
+    {
+        return Some((active_key, true));
+    }
+    let off_key = format!(r"{parent_subkey}\{SHELLNEW_OFF_NAME}");
+    if reg::read_string(RegHive::Hkcu, &off_key, "WinDeckCustom", false)
+        .map(|(v, _)| v == "1")
+        .unwrap_or(false)
+    {
+        return Some((off_key, false));
+    }
+    None
+}
 
 pub struct ContextMenuCustomDeleteAction;
 
@@ -2045,22 +2392,50 @@ impl ActionHandler for ContextMenuCustomDeleteAction {
             .ok_or_else(|| AppError::InvalidInput("缺少菜单项 id".into()))?;
         let label = input.get("label").and_then(Value::as_str).unwrap_or(id);
         let parts: Vec<&str> = id.splitn(3, '|').collect();
+
+        if parts.len() == 3 && parts[0] == "shellnew" && parts[1] == "HKCU" {
+            let parent = parts[2];
+            let Some((sn_key, was_enabled)) = is_custom_hkcu_shellnew(parent) else {
+                return Err(AppError::InvalidInput(
+                    "仅允许删除在 WinDeck 中创建的自定义新建菜单项（系统与第三方模板请使用“隐藏”）".into(),
+                ));
+            };
+            let values = snapshot_reg_string_values(RegHive::Hkcu, &sn_key);
+            return Ok(ActionPreview {
+                action_id: self.spec().id,
+                title: self.spec().title,
+                summary: format!("删除自定义新建菜单项「{label}」"),
+                requires_elevation: false,
+                risk: RiskLevel::Safe,
+                before: json!({
+                    "kind": "shellnew",
+                    "parentSubkey": parent,
+                    "wasEnabled": was_enabled,
+                    "label": label,
+                    "values": values,
+                }),
+                after: json!({ "deleted": sn_key }),
+                changed: true,
+            });
+        }
+
         if parts.len() != 3 || parts[0] != "reg" || parts[1] != "HKCU" || !is_custom_hkcu_subkey(parts[2]) {
             return Err(AppError::InvalidInput(
                 "仅允许删除在 WinDeck 中创建的自定义右键菜单项（系统与第三方项请使用“隐藏”）".into(),
             ));
         }
         let subkey = parts[2];
-        let cmd = reg::read_string(RegHive::Hkcu, &format!("{subkey}\\command"), "", false)
-            .map(|(v, _)| v)
-            .unwrap_or_default();
-        let icon = reg::read_string(RegHive::Hkcu, subkey, "Icon", false)
-            .map(|(v, _)| v)
-            .unwrap_or_default();
-        let mui = reg::read_string(RegHive::Hkcu, subkey, "MUIVerb", false)
-            .map(|(v, _)| v)
-            .unwrap_or_else(|| label.to_string());
+        let (cmd, cmd_expand) =
+            reg::read_string(RegHive::Hkcu, &format!("{subkey}\\command"), "", false)
+                .unwrap_or_else(|| (String::new(), false));
+        let (icon, icon_expand) = reg::read_string(RegHive::Hkcu, subkey, "Icon", false)
+            .unwrap_or_else(|| (String::new(), false));
+        let (mui, mui_expand) = reg::read_string(RegHive::Hkcu, subkey, "MUIVerb", false)
+            .unwrap_or_else(|| (label.to_string(), false));
+        let (def_val, def_expand) = reg::read_string(RegHive::Hkcu, subkey, "", false)
+            .unwrap_or_else(|| (mui.clone(), false));
         let extended = reg::value_exists(RegHive::Hkcu, subkey, "Extended", false);
+        let legacy_disable = reg::value_exists(RegHive::Hkcu, subkey, "LegacyDisable", false);
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
@@ -2068,11 +2443,18 @@ impl ActionHandler for ContextMenuCustomDeleteAction {
             requires_elevation: false,
             risk: RiskLevel::Safe,
             before: json!({
+                "kind": "shell",
                 "subkey": subkey,
                 "label": mui,
+                "muiExpandSz": mui_expand,
+                "defaultValue": def_val,
+                "defaultExpandSz": def_expand,
                 "command": cmd,
+                "commandExpandSz": cmd_expand,
                 "icon": icon,
+                "iconExpandSz": icon_expand,
                 "extended": extended,
+                "legacyDisable": legacy_disable,
             }),
             after: json!({ "deleted": subkey }),
             changed: reg::key_exists(RegHive::Hkcu, subkey, false),
@@ -2086,6 +2468,29 @@ impl ActionHandler for ContextMenuCustomDeleteAction {
             .ok_or_else(|| AppError::InvalidInput("缺少菜单项 id".into()))?;
         let label = input.get("label").and_then(Value::as_str).unwrap_or(id);
         let parts: Vec<&str> = id.splitn(3, '|').collect();
+
+        if parts.len() == 3 && parts[0] == "shellnew" && parts[1] == "HKCU" {
+            let parent = parts[2];
+            let Some((sn_key, _)) = is_custom_hkcu_shellnew(parent) else {
+                return Err(AppError::InvalidInput("仅允许删除 WinDeck 自定义新建菜单项".into()));
+            };
+            let active_key = format!(r"{parent}\ShellNew");
+            let off_key = format!(r"{parent}\{SHELLNEW_OFF_NAME}");
+            if reg::key_exists(RegHive::Hkcu, &active_key, false) {
+                reg::delete_tree(RegHive::Hkcu, &active_key)?;
+            }
+            if reg::key_exists(RegHive::Hkcu, &off_key, false) {
+                reg::delete_tree(RegHive::Hkcu, &off_key)?;
+            }
+            let _ = reg::delete_value(RegHive::Hkcu, EXPLORER_SHELLNEW_CACHE_KEY, "Classes", false);
+            win_util::notify_shell_assoc_changed();
+            return Ok((
+                format!("已删除自定义新建菜单项「{label}」"),
+                json!({ "deleted": sn_key }),
+                false,
+            ));
+        }
+
         if parts.len() != 3 || parts[0] != "reg" || parts[1] != "HKCU" || !is_custom_hkcu_subkey(parts[2]) {
             return Err(AppError::InvalidInput("仅允许删除 WinDeck 自定义右键项".into()));
         }
@@ -2103,6 +2508,34 @@ impl ActionHandler for ContextMenuCustomDeleteAction {
         snapshot: &Value,
         _ctx: &ExecutionContext<'_>,
     ) -> AppResult<(String, Value, bool)> {
+        if snapshot.get("kind").and_then(Value::as_str) == Some("shellnew") {
+            let parent = snapshot
+                .get("parentSubkey")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::RollbackUnavailable("快照缺少 ShellNew 路径".into()))?;
+            if !is_allowed_shellnew_parent(parent) {
+                return Err(AppError::RollbackUnavailable("快照 ShellNew 路径非法".into()));
+            }
+            let was_enabled = snapshot
+                .get("wasEnabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let target_key = if was_enabled {
+                format!(r"{parent}\ShellNew")
+            } else {
+                format!(r"{parent}\{SHELLNEW_OFF_NAME}")
+            };
+            let values = snapshot
+                .get("values")
+                .and_then(Value::as_array)
+                .ok_or_else(|| AppError::RollbackUnavailable("快照缺少 ShellNew 键值".into()))?;
+            restore_reg_string_values(RegHive::Hkcu, &target_key, values)?;
+            let _ = reg::delete_value(RegHive::Hkcu, EXPLORER_SHELLNEW_CACHE_KEY, "Classes", false);
+            win_util::notify_shell_assoc_changed();
+            let label = snapshot.get("label").and_then(Value::as_str).unwrap_or("自定义新建项");
+            return Ok((format!("已恢复自定义新建菜单项「{label}」"), snapshot.clone(), false));
+        }
+
         let subkey = snapshot
             .get("subkey")
             .and_then(Value::as_str)
@@ -2111,21 +2544,52 @@ impl ActionHandler for ContextMenuCustomDeleteAction {
             return Err(AppError::RollbackUnavailable("快照路径非法".into()));
         }
         let label = snapshot.get("label").and_then(Value::as_str).unwrap_or("自定义项");
+        let mui_expand = snapshot.get("muiExpandSz").and_then(Value::as_bool).unwrap_or(false);
+        let def_val = snapshot
+            .get("defaultValue")
+            .and_then(Value::as_str)
+            .unwrap_or(label);
+        let def_expand = snapshot
+            .get("defaultExpandSz")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let cmd = snapshot.get("command").and_then(Value::as_str).unwrap_or("");
+        let cmd_expand = snapshot
+            .get("commandExpandSz")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let icon = snapshot.get("icon").and_then(Value::as_str).unwrap_or("");
+        let icon_expand = snapshot
+            .get("iconExpandSz")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let extended = snapshot.get("extended").and_then(Value::as_bool).unwrap_or(false);
+        let legacy_disable = snapshot
+            .get("legacyDisable")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
 
-        reg::write_string(RegHive::Hkcu, subkey, "", label, false, false)?;
-        reg::write_string(RegHive::Hkcu, subkey, "MUIVerb", label, false, false)?;
+        reg::write_string(RegHive::Hkcu, subkey, "", def_val, def_expand, false)?;
+        reg::write_string(RegHive::Hkcu, subkey, "MUIVerb", label, mui_expand, false)?;
         if !icon.is_empty() {
-            reg::write_string(RegHive::Hkcu, subkey, "Icon", icon, false, false)?;
+            reg::write_string(RegHive::Hkcu, subkey, "Icon", icon, icon_expand, false)?;
         }
         reg::write_string(RegHive::Hkcu, subkey, "WinDeckCustom", "1", false, false)?;
         if extended {
             reg::write_string(RegHive::Hkcu, subkey, "Extended", "", false, false)?;
         }
+        if legacy_disable {
+            reg::write_string(RegHive::Hkcu, subkey, "LegacyDisable", "", false, false)?;
+        }
         if !cmd.is_empty() {
-            reg::write_string(RegHive::Hkcu, &format!("{subkey}\\command"), "", cmd, false, false)?;
+            reg::write_string(
+                RegHive::Hkcu,
+                &format!("{subkey}\\command"),
+                "",
+                cmd,
+                cmd_expand,
+                false,
+            )?;
         }
         win_util::notify_shell_assoc_changed();
         Ok((format!("已恢复自定义右键项「{label}」"), snapshot.clone(), false))
@@ -2142,7 +2606,7 @@ impl ActionHandler for ContextMenuBatchPresetAction {
             id: "tweaks.context_menu.batch_preset".into(),
             module: "system".into(),
             title: "右键菜单一键精简 / 恢复".into(),
-            description: "批量隐藏常见系统多余右键项（授予访问权限、包含到库、还原以前的版本等），或一键恢复全部已隐藏项，支持整体撤销".into(),
+            description: "批量隐藏常见系统多余右键项（授予访问权限、包含到库、还原以前的版本等），或一键恢复由 WinDeck 隐藏的项，支持整体撤销".into(),
             risk: RiskLevel::Elevated,
             requires_elevation: false,
             reversible: true,
@@ -2153,7 +2617,7 @@ impl ActionHandler for ContextMenuBatchPresetAction {
         Ok(json!({}))
     }
 
-    fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
+    fn preview(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
         let preset = input
             .get("preset")
             .and_then(Value::as_str)
@@ -2179,17 +2643,28 @@ impl ActionHandler for ContextMenuBatchPresetAction {
                 }
             }
             "restore_all_hidden" => {
+                // Only restore items previously hidden by WinDeck (tracked in kv_store) so we
+                // NEVER strip Windows-default LegacyDisable/Extended verbs or Group Policy COM blocks.
+                let managed = load_managed_hidden_map(ctx.store);
                 for item in all {
-                    if !item.enabled {
-                        if id_requires_elevation(&item.id) {
-                            needs_elev = true;
+                    if !item.enabled && !item.locked {
+                        let key_lower = item.id.to_ascii_lowercase();
+                        if let Some(restore_mode) = managed.get(&key_lower) {
+                            if id_requires_elevation(&item.id) {
+                                needs_elev = true;
+                            }
+                            let target_mode = if item.supports_shift && restore_mode == "shift" {
+                                "shift"
+                            } else {
+                                "visible"
+                            };
+                            ops.push(json!({
+                                "id": item.id,
+                                "label": item.label,
+                                "prevMode": item.mode,
+                                "targetMode": target_mode,
+                            }));
                         }
-                        ops.push(json!({
-                            "id": item.id,
-                            "label": item.label,
-                            "prevMode": item.mode,
-                            "targetMode": "visible",
-                        }));
                     }
                 }
             }
@@ -2201,7 +2676,7 @@ impl ActionHandler for ContextMenuBatchPresetAction {
         let summary = if preset == "clean_system_bloat" {
             format!("一键隐藏 {} 项常见系统多余右键项", ops.len())
         } else {
-            format!("一键恢复 {} 项已隐藏的右键菜单项", ops.len())
+            format!("一键恢复 {} 项由 WinDeck 隐藏的右键菜单项", ops.len())
         };
         let changed = !ops.is_empty();
         Ok(ActionPreview {
@@ -2230,30 +2705,75 @@ impl ActionHandler for ContextMenuBatchPresetAction {
             .unwrap_or_default();
         if ops.is_empty() {
             return Ok((
-                "没有需要处理的右键菜单项（已处于目标状态）".into(),
+                "没有需要处理的 WinDeck 托管右键菜单项（已处于目标状态）".into(),
                 json!({ "count": 0 }),
                 false,
             ));
         }
         let mut used_elev = false;
-        let mut applied = 0usize;
+        let mut applied_history: Vec<(String, String, String)> = Vec::new();
+        let mut skipped_protected: Vec<String> = Vec::new();
+
         for op in &ops {
             let Some(id) = op.get("id").and_then(Value::as_str) else {
                 continue;
             };
+            let label = op.get("label").and_then(Value::as_str).unwrap_or(id);
+            let prev_mode = op.get("prevMode").and_then(Value::as_str).unwrap_or("visible");
             let target = op.get("targetMode").and_then(Value::as_str).unwrap_or("hidden");
-            if apply_context_menu_mode(id, target, ctx)? {
-                used_elev = true;
+
+            match apply_context_menu_mode(id, target, ctx) {
+                Ok(elev) => {
+                    if elev {
+                        used_elev = true;
+                    }
+                    record_managed_hidden(ctx.store, id, prev_mode, target);
+                    applied_history.push((
+                        id.to_string(),
+                        prev_mode.to_string(),
+                        target.to_string(),
+                    ));
+                }
+                Err(err) if is_trusted_installer_write_error(&err) => {
+                    // Gracefully skip TrustedInstaller / UCPD read-only HKLM keys instead of aborting.
+                    skipped_protected.push(label.to_string());
+                }
+                Err(err) => {
+                    // Compensating rollback of every item mutated earlier in this batch!
+                    for (prev_id, orig_mode, cur_mode) in applied_history.iter().rev() {
+                        if apply_context_menu_mode(prev_id, orig_mode, ctx).is_ok() {
+                            record_managed_hidden(ctx.store, prev_id, cur_mode, orig_mode);
+                        }
+                    }
+                    return Err(err);
+                }
             }
-            applied += 1;
         }
+
+        let applied = applied_history.len();
+        if applied == 0 && !skipped_protected.is_empty() {
+            return Err(AppError::System(format!(
+                "目标右键项均受系统 TrustedInstaller/安全策略保护，无法修改：{}",
+                skipped_protected.join("、")
+            )));
+        }
+
         let preset = input.get("preset").and_then(Value::as_str).unwrap_or("");
-        let msg = if preset == "clean_system_bloat" {
-            format!("已一键隐藏 {applied} 项系统多余右键项（随时可恢复，点「刷新桌面」立即生效）")
+        let skip_note = if skipped_protected.is_empty() {
+            String::new()
         } else {
-            format!("已一键恢复 {applied} 项右键菜单项（点「刷新桌面」立即生效）")
+            format!("，已跳过 {} 项受系统保护的只读键", skipped_protected.len())
         };
-        Ok((msg, json!({ "applied": applied }), used_elev))
+        let msg = if preset == "clean_system_bloat" {
+            format!("已一键隐藏 {applied} 项系统多余右键项{skip_note}（随时可恢复，点「刷新桌面」立即生效）")
+        } else {
+            format!("已一键恢复 {applied} 项 WinDeck 隐藏的右键菜单项{skip_note}（点「刷新桌面」立即生效）")
+        };
+        Ok((
+            msg,
+            json!({ "applied": applied, "skippedProtected": skipped_protected }),
+            used_elev,
+        ))
     }
 
     fn rollback(
@@ -2267,15 +2787,29 @@ impl ActionHandler for ContextMenuBatchPresetAction {
             .ok_or_else(|| AppError::RollbackUnavailable("快照缺少批量操作明细".into()))?;
         let mut used_elev = false;
         let mut restored = 0usize;
-        for op in ops {
+        for op in ops.iter().rev() {
             let Some(id) = op.get("id").and_then(Value::as_str) else {
                 continue;
             };
             let prev = op.get("prevMode").and_then(Value::as_str).unwrap_or("visible");
-            if apply_context_menu_mode(id, prev, ctx)? {
-                used_elev = true;
+            let cur = read_current_item_mode(id);
+            if cur == prev {
+                record_managed_hidden(ctx.store, id, &cur, prev);
+                continue;
             }
-            restored += 1;
+            match apply_context_menu_mode(id, prev, ctx) {
+                Ok(elev) => {
+                    if elev {
+                        used_elev = true;
+                    }
+                    record_managed_hidden(ctx.store, id, &cur, prev);
+                    restored += 1;
+                }
+                Err(err) if is_trusted_installer_write_error(&err) => {
+                    // Key was never mutated or is protected by TrustedInstaller; skip cleanly.
+                }
+                Err(err) => return Err(err),
+            }
         }
         Ok((
             format!("已整体还原 {restored} 项右键菜单设置"),
@@ -2346,11 +2880,62 @@ mod tests {
         );
         assert_eq!(
             build_custom_command(r"C:\Tools\wt.exe", None, "background"),
-            "\"C:\\Tools\\wt.exe\" \"%V\""
+            "\"C:\\Tools\\wt.exe\" \"%V.\""
         );
         let slug = slugify_custom_key("用 VS Code 打开");
         assert!(slug.starts_with(CUSTOM_VERB_PREFIX));
         assert!(slug.is_ascii());
+    }
+
+    #[test]
+    fn protects_core_shell_verbs_against_mutation() {
+        for verb in PROTECTED_SHELL_VERBS {
+            let subkey = format!(r"Software\Classes\Folder\shell\{verb}");
+            assert!(is_protected_shell_verb(&subkey));
+            assert!(is_protected_shell_verb(&verb.to_ascii_uppercase()));
+            assert!(set_hklm_context_menu_direct(&subkey, false, None).is_err());
+            assert!(set_hklm_context_menu_direct(&subkey, true, Some(true)).is_err());
+        }
+        assert!(!is_protected_shell_verb(r"Software\Classes\*\shell\VSCode"));
+    }
+
+    #[test]
+    fn copy_path_and_powershell_presets_avoid_command_injection() {
+        let cp = parse_custom_add_input(&json!({ "presetTemplate": "copy_path" })).unwrap();
+        let cp_cmd = build_custom_command(&cp.exe_path, cp.custom_args.as_deref(), "file");
+        assert!(
+            !cp_cmd.to_ascii_lowercase().contains("cmd.exe"),
+            "copy_path must not invoke cmd.exe: {cp_cmd}"
+        );
+        assert!(!cp_cmd.contains("echo|set"));
+        assert!(cp_cmd.contains("Set-Clipboard"));
+        assert!(cp_cmd.contains("\"%1.\""));
+
+        let ps = parse_custom_add_input(&json!({ "presetTemplate": "powershell" })).unwrap();
+        let ps_cmd = build_custom_command(&ps.exe_path, ps.custom_args.as_deref(), "background");
+        assert!(
+            !ps_cmd.contains("'%V'"),
+            "powershell preset must not single-quote %V: {ps_cmd}"
+        );
+        assert!(ps_cmd.contains("Set-Location -LiteralPath"));
+        assert!(ps_cmd.contains("\"%V.\""));
+    }
+
+    #[test]
+    fn managed_hidden_tracking_only_records_windeck_items() {
+        let store = Store::open_in_memory().unwrap();
+        let id1 = r"reg|HKCU|Software\Classes\*\shell\CustomTest";
+        let id2 = "shellex|{f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}";
+        record_managed_hidden(&store, id1, "shift", "hidden");
+        record_managed_hidden(&store, id2, "visible", "hidden");
+        let map = load_managed_hidden_map(&store);
+        assert_eq!(map.get(&id1.to_ascii_lowercase()).map(String::as_str), Some("shift"));
+        assert_eq!(map.get(&id2.to_ascii_lowercase()).map(String::as_str), Some("visible"));
+
+        record_managed_hidden(&store, id1, "hidden", "shift");
+        let map2 = load_managed_hidden_map(&store);
+        assert!(!map2.contains_key(&id1.to_ascii_lowercase()));
+        assert!(map2.contains_key(&id2.to_ascii_lowercase()));
     }
 
     #[test]

@@ -316,12 +316,12 @@ pub fn list_system_fonts() -> AppResult<Vec<SystemFontEntry>> {
 pub fn clipboard_quick_action(mode: &str) -> AppResult<ClipboardActionResult> {
     #[cfg(windows)]
     {
-        use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
+        use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
         use windows::Win32::System::DataExchange::{
             CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
         };
         use windows::Win32::System::Memory::{
-            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+            GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
         };
         const CF_UNICODETEXT: u32 = 13;
 
@@ -355,7 +355,19 @@ pub fn clipboard_quick_action(mode: &str) -> AppResult<ClipboardActionResult> {
                     char_count: 0,
                 });
             };
-            let ptr = unsafe { GlobalLock(HGLOBAL(hdata.0)) } as *const u16;
+            let hglob = HGLOBAL(hdata.0);
+            let byte_size = unsafe { GlobalSize(hglob) };
+            if byte_size < 2 {
+                return Ok(ClipboardActionResult {
+                    ok: false,
+                    message: "当前剪贴板中没有有效文本内容".into(),
+                    char_count: 0,
+                });
+            }
+            const MAX_CHARS: usize = 2 * 1024 * 1024;
+            let max_u16 = (byte_size / 2).min(MAX_CHARS);
+
+            let ptr = unsafe { GlobalLock(hglob) } as *const u16;
             if ptr.is_null() {
                 return Ok(ClipboardActionResult {
                     ok: false,
@@ -364,33 +376,48 @@ pub fn clipboard_quick_action(mode: &str) -> AppResult<ClipboardActionResult> {
                 });
             }
             let mut len = 0usize;
-            const MAX_CHARS: usize = 2 * 1024 * 1024;
             unsafe {
-                while len < MAX_CHARS && *ptr.add(len) != 0 {
+                while len < max_u16 && *ptr.add(len) != 0 {
                     len += 1;
                 }
             }
             let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
             let text = String::from_utf16_lossy(slice);
             unsafe {
-                let _ = GlobalUnlock(HGLOBAL(hdata.0));
+                let _ = GlobalUnlock(hglob);
             }
             let char_count = text.chars().count();
             let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
             let bytes = wide.len() * 2;
 
-            unsafe { EmptyClipboard() }
-                .map_err(|e| AppError::System(format!("重置剪贴板失败: {e}")))?;
+            // Allocate and populate the replacement buffer BEFORE calling EmptyClipboard()
+            // so allocation/lock failures never wipe the user's existing clipboard contents.
             let hmem = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) }
                 .map_err(|e| AppError::System(format!("分配剪贴板内存失败: {e}")))?;
             let dst = unsafe { GlobalLock(hmem) } as *mut u16;
             if dst.is_null() {
+                unsafe {
+                    let _ = GlobalFree(hmem);
+                }
                 return Err(AppError::System("锁定剪贴板内存失败".into()));
             }
             unsafe {
                 std::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
                 let _ = GlobalUnlock(hmem);
-                let _ = SetClipboardData(CF_UNICODETEXT, HANDLE(hmem.0));
+            }
+
+            if let Err(e) = unsafe { EmptyClipboard() } {
+                unsafe {
+                    let _ = GlobalFree(hmem);
+                }
+                return Err(AppError::System(format!("重置剪贴板失败: {e}")));
+            }
+            if let Err(e) = unsafe { SetClipboardData(CF_UNICODETEXT, HANDLE(hmem.0)) } {
+                // Ownership only transfers to Windows on SetClipboardData success.
+                unsafe {
+                    let _ = GlobalFree(hmem);
+                }
+                return Err(AppError::System(format!("写入纯文本剪贴板失败: {e}")));
             }
             return Ok(ClipboardActionResult {
                 ok: true,

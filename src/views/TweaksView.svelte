@@ -252,10 +252,12 @@
     const seen = new Set<string>();
     const out: string[] = [];
     for (const line of pathLines) {
-      const norm = line.trim().replace(/[\\/]+$/, '').toLowerCase();
-      if (norm && !seen.has(norm)) {
-        seen.add(norm);
-        out.push(line.trim());
+      const trimmed = line.trim();
+      const ref = currentRefMap.get(line) ?? currentRefMap.get(trimmed);
+      const basis = (ref?.expanded || trimmed).replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+      if (basis && !seen.has(basis)) {
+        seen.add(basis);
+        out.push(trimmed);
       }
     }
     const removed = pathLines.length - out.length;
@@ -267,8 +269,13 @@
     if (!twData) return;
     const refList = pathScope === 'user' ? twData.userPath : twData.systemPath;
     const brokenSet = new Set(refList.filter((e) => !e.exists).map((e) => e.raw));
+    const isProtectedSysEntry = (raw: string) => {
+      if (pathScope !== 'system') return false;
+      const n = raw.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+      return n === '%systemroot%\\system32' || n === '%systemroot%' || n === '%windir%\\system32';
+    };
     const before = pathLines.length;
-    pathLines = pathLines.filter((l) => !brokenSet.has(l));
+    pathLines = pathLines.filter((l) => !brokenSet.has(l) || isProtectedSysEntry(l));
     const removed = before - pathLines.length;
     appStore.pushToast('info', removed > 0 ? `已移除 ${removed} 条无效路径（记得点「保存 PATH」）` : '没有失效路径');
   }
@@ -345,10 +352,12 @@
   }
 
   let currentRefMap = $derived.by(() => {
-    const map = new Map<string, { exists: boolean; isDuplicate: boolean }>();
+    const map = new Map<string, { exists: boolean; isDuplicate: boolean; expanded: string }>();
     if (!twData) return map;
     const src = pathScope === 'user' ? twData.userPath : twData.systemPath;
-    for (const e of src) map.set(e.raw, { exists: e.exists, isDuplicate: e.isDuplicate });
+    for (const e of src) {
+      map.set(e.raw, { exists: e.exists, isDuplicate: e.isDuplicate, expanded: e.expanded });
+    }
     return map;
   });
 

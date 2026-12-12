@@ -75,11 +75,117 @@ pub fn validate_ntp_host(host: &str) -> AppResult<String> {
     Ok(clean)
 }
 
-fn read_current_ntp_server() -> String {
+fn read_current_ntp_server_raw() -> String {
     reg::read_string(RegHive::Hklm, W32TIME_PARAMS_KEY, "NtpServer", false)
-        .map(|(v, _)| v.split(',').next().unwrap_or(&v).trim().to_string())
+        .map(|(v, _)| v.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "time.windows.com".into())
+        .unwrap_or_else(|| "time.windows.com,0x9".into())
+}
+
+fn read_current_ntp_server() -> String {
+    read_current_ntp_server_raw()
+        .split_whitespace()
+        .next()
+        .unwrap_or("time.windows.com")
+        .split(',')
+        .next()
+        .unwrap_or("time.windows.com")
+        .trim()
+        .to_string()
+}
+
+fn read_w32time_sync_type() -> String {
+    reg::read_string(RegHive::Hklm, W32TIME_PARAMS_KEY, "Type", false)
+        .map(|(v, _)| v.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "NTP".into())
+}
+
+fn is_domain_nt5ds() -> bool {
+    read_w32time_sync_type().eq_ignore_ascii_case("NT5DS")
+}
+
+fn set_w32time_start_mode(mode: &str) -> AppResult<()> {
+    let sc_arg = match mode {
+        "auto" => "auto",
+        "delayed" => "delayed-auto",
+        "manual" | "demand" => "demand",
+        "disabled" => "disabled",
+        _ => "demand",
+    };
+    let out = win_util::run_hidden_oem("sc.exe", &["config", "w32time", "start=", sc_arg])?;
+    if out.code != 0 {
+        return Err(AppError::System(format!(
+            "修改 w32time 启动方式失败: {} {}",
+            out.stdout.trim(),
+            out.stderr.trim()
+        )));
+    }
+    Ok(())
+}
+
+fn ensure_w32time_started() -> AppResult<()> {
+    let out = win_util::run_hidden_oem("sc.exe", &["start", "w32time"])?;
+    // 1056 = service is already running
+    if out.code != 0 && !out.stdout.contains("1056") {
+        return Err(AppError::System(format!(
+            "启动 Windows 时间服务 (w32time) 失败: {} {}",
+            out.stdout.trim(),
+            out.stderr.trim()
+        )));
+    }
+    for _ in 0..24 {
+        if let Ok(Some(st)) = crate::core::services::query_service_state_native("w32time") {
+            if st.eq_ignore_ascii_case("running") {
+                return Ok(());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Err(AppError::System(
+        "启动 Windows 时间服务 (w32time) 后未进入运行状态".into(),
+    ))
+}
+
+fn stop_w32time_and_wait() -> AppResult<()> {
+    let out = win_util::run_hidden_oem("sc.exe", &["stop", "w32time"])?;
+    // 1062 = service has not been started, 1060 = does not exist
+    if out.code != 0 && !out.stdout.contains("1062") && !out.stdout.contains("1060") {
+        return Err(AppError::System(format!(
+            "停止 w32time 服务失败: {} {}",
+            out.stdout.trim(),
+            out.stderr.trim()
+        )));
+    }
+    for _ in 0..30 {
+        match crate::core::services::query_service_state_native("w32time") {
+            Ok(None) => return Ok(()),
+            Ok(Some(st)) if st.eq_ignore_ascii_case("stopped") => return Ok(()),
+            _ => std::thread::sleep(Duration::from_millis(200)),
+        }
+    }
+    Err(AppError::System("等待 w32time 停止超时".into()))
+}
+
+fn register_w32time_with_retry() -> AppResult<()> {
+    let mut last_err = String::new();
+    for attempt in 0..5 {
+        let reg_out = win_util::run_hidden_oem("w32tm.exe", &["/register"])?;
+        if reg_out.code == 0 {
+            return Ok(());
+        }
+        let combined = format!("{} {}", reg_out.stdout.trim(), reg_out.stderr.trim());
+        last_err = combined.clone();
+        // 1072 = ERROR_SERVICE_MARKED_FOR_DELETE (0x430) — retry with backoff while SCM releases handle
+        if combined.contains("1072") || combined.contains("0x80070430") {
+            std::thread::sleep(Duration::from_millis(500 * (attempt + 1) as u64));
+            continue;
+        }
+        break;
+    }
+    Err(AppError::System(format!(
+        "重新注册 w32time 服务失败: {last_err}"
+    )))
 }
 
 pub fn get_timesync_snapshot() -> AppResult<TimeSyncSnapshot> {
@@ -182,7 +288,8 @@ pub fn probe_single_ntp(host: &str, label: &str) -> NtpProbeResult {
         }
     };
 
-    let sock = match UdpSocket::bind("0.0.0.0:0") {
+    let bind_addr = if addr.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+    let sock = match UdpSocket::bind(bind_addr) {
         Ok(s) => s,
         Err(e) => {
             return NtpProbeResult {
@@ -244,6 +351,23 @@ pub fn probe_single_ntp(host: &str, label: &str) -> NtpProbeResult {
             rtt_ms: None,
             offset_ms: None,
             error: Some("NTP 响应包不完整".into()),
+        };
+    }
+
+    let mode = resp[0] & 0x07;
+    let stratum = resp[1];
+    if mode != 4 || stratum == 0 {
+        return NtpProbeResult {
+            host: clean,
+            label: label.to_string(),
+            reachable: false,
+            rtt_ms: None,
+            offset_ms: None,
+            error: Some(if stratum == 0 {
+                "NTP 服务器返回 Kiss-o'-Death (Stratum 0) 拒绝服务".into()
+            } else {
+                format!("NTP 响应模式异常 (mode={mode})")
+            }),
         };
     }
 
@@ -311,35 +435,121 @@ pub fn time_sync_op_direct(op: &str, server: Option<&str>) -> AppResult<Value> {
             let host = validate_ntp_host(
                 server.ok_or_else(|| AppError::InvalidInput("缺少 NTP 服务器地址".into()))?,
             )?;
-            let peer = format!("{host},0x9");
-            let _ = win_util::run_hidden_oem("sc.exe", &["config", "w32time", "start=", "auto"]);
-            let _ = win_util::run_hidden_oem("net.exe", &["start", "w32time"]);
-            let out = win_util::run_hidden_oem(
-                "w32tm.exe",
-                &[
-                    "/config",
-                    &format!("/manualpeerlist:{peer}"),
-                    "/syncfromflags:manual",
-                    "/reliable:YES",
-                    "/update",
-                ],
-            )?;
-            if out.code != 0 {
-                return Err(AppError::System(format!(
-                    "设置 NTP 服务器失败: {} {}",
-                    out.stdout.trim(),
-                    out.stderr.trim()
-                )));
+            if is_domain_nt5ds() {
+                return Err(AppError::InvalidInput(
+                    "检测到当前电脑使用域时间同步 (NT5DS)，为避免破坏域控 Kerberos 认证，已拒绝覆盖为手动 NTP 服务器"
+                        .into(),
+                ));
             }
-            let sync = win_util::run_hidden_oem("w32tm.exe", &["/resync", "/force"])?;
+            let orig_start_mode = crate::core::services::query_service_start_mode_reg("w32time");
+            let peer = format!("{host},0x9");
+
+            set_w32time_start_mode("auto")?;
+            let step_res: AppResult<Value> = (|| {
+                ensure_w32time_started()?;
+                let out = win_util::run_hidden_oem(
+                    "w32tm.exe",
+                    &[
+                        "/config",
+                        &format!("/manualpeerlist:{peer}"),
+                        "/syncfromflags:manual",
+                        "/update",
+                    ],
+                )?;
+                if out.code != 0 {
+                    return Err(AppError::System(format!(
+                        "设置 NTP 服务器失败: {} {}",
+                        out.stdout.trim(),
+                        out.stderr.trim()
+                    )));
+                }
+                let sync = win_util::run_hidden_oem("w32tm.exe", &["/resync", "/force"])?;
+                Ok(json!({
+                    "server": host,
+                    "synced": sync.code == 0,
+                    "detail": sync.stdout.trim()
+                }))
+            })();
+
+            if let Err(err) = step_res {
+                // Compensating rollback of w32time start mode if mid-way failure occurred.
+                let _ = set_w32time_start_mode(&orig_start_mode);
+                return Err(err);
+            }
+            step_res
+        }
+        "restore_snapshot" => {
+            let raw_json = server.ok_or_else(|| {
+                AppError::InvalidInput("缺少时间同步回滚快照".into())
+            })?;
+            let snap: Value = serde_json::from_str(raw_json)
+                .map_err(|e| AppError::InvalidInput(format!("时间同步快照格式非法: {e}")))?;
+            let orig_start_mode = snap
+                .get("startMode")
+                .and_then(Value::as_str)
+                .unwrap_or("manual");
+            let sync_type = snap.get("syncType").and_then(Value::as_str).unwrap_or("NTP");
+            let raw_peers = snap
+                .get("rawNtpServer")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    let h = snap
+                        .get("server")
+                        .and_then(Value::as_str)
+                        .and_then(|s| validate_ntp_host(s).ok())
+                        .unwrap_or_else(|| "time.windows.com".into());
+                    format!("{h},0x9")
+                });
+            // Sanitize peer list tokens (validate host portion of each whitespace-separated entry)
+            for token in raw_peers.split_whitespace() {
+                validate_ntp_host(token)?;
+            }
+
+            if orig_start_mode != "disabled" {
+                let _ = ensure_w32time_started();
+            }
+            if sync_type.eq_ignore_ascii_case("NT5DS") {
+                let out = win_util::run_hidden_oem(
+                    "w32tm.exe",
+                    &["/config", "/syncfromflags:domhier", "/update"],
+                )?;
+                if out.code != 0 {
+                    return Err(AppError::System(format!(
+                        "还原域时间同步 (NT5DS) 失败: {} {}",
+                        out.stdout.trim(),
+                        out.stderr.trim()
+                    )));
+                }
+            } else {
+                let out = win_util::run_hidden_oem(
+                    "w32tm.exe",
+                    &[
+                        "/config",
+                        &format!("/manualpeerlist:{raw_peers}"),
+                        "/syncfromflags:manual",
+                        "/update",
+                    ],
+                )?;
+                if out.code != 0 {
+                    return Err(AppError::System(format!(
+                        "还原原 NTP 服务器配置失败: {} {}",
+                        out.stdout.trim(),
+                        out.stderr.trim()
+                    )));
+                }
+            }
+            set_w32time_start_mode(orig_start_mode)?;
             Ok(json!({
-                "server": host,
-                "synced": sync.code == 0,
-                "detail": sync.stdout.trim()
+                "restored": true,
+                "rawNtpServer": raw_peers,
+                "syncType": sync_type,
+                "startMode": orig_start_mode,
             }))
         }
         "resync" => {
-            let _ = win_util::run_hidden_oem("net.exe", &["start", "w32time"]);
+            ensure_w32time_started()?;
             let out = win_util::run_hidden_oem("w32tm.exe", &["/resync", "/force"])?;
             if out.code != 0 {
                 return Err(AppError::System(format!(
@@ -351,29 +561,76 @@ pub fn time_sync_op_direct(op: &str, server: Option<&str>) -> AppResult<Value> {
             Ok(json!({ "ok": true, "detail": out.stdout.trim() }))
         }
         "repair" => {
-            let _ = win_util::run_hidden_oem("net.exe", &["stop", "w32time"]);
-            let _ = win_util::run_hidden_oem("w32tm.exe", &["/unregister"]);
-            let _ = win_util::run_hidden_oem("w32tm.exe", &["/register"]);
-            let _ = win_util::run_hidden_oem("sc.exe", &["config", "w32time", "start=", "auto"]);
-            let start = win_util::run_hidden_oem("net.exe", &["start", "w32time"])?;
+            let domain_mode = is_domain_nt5ds();
+            let svc_state = crate::core::services::query_service_state_native("w32time")?;
+
+            // Only register (and if broken, unregister + re-register) when W32Time is actually missing or fails to start.
+            if svc_state.is_none() {
+                register_w32time_with_retry()?;
+            } else {
+                // Service exists: ensure start mode is auto and try clean restart without risking /unregister 1072 deletion.
+                set_w32time_start_mode("auto")?;
+                if ensure_w32time_started().is_err() {
+                    stop_w32time_and_wait()?;
+                    let unreg = win_util::run_hidden_oem("w32tm.exe", &["/unregister"])?;
+                    if unreg.code != 0 {
+                        return Err(AppError::System(format!(
+                            "w32time 服务损坏且卸载重注册失败: {} {}",
+                            unreg.stdout.trim(),
+                            unreg.stderr.trim()
+                        )));
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                    register_w32time_with_retry()?;
+                }
+            }
+
+            set_w32time_start_mode("auto")?;
+            ensure_w32time_started()?;
+
             let host = server
                 .and_then(|s| validate_ntp_host(s).ok())
                 .unwrap_or_else(|| "ntp.aliyun.com".into());
-            let _ = win_util::run_hidden_oem(
-                "w32tm.exe",
-                &[
-                    "/config",
-                    &format!("/manualpeerlist:{host},0x9"),
-                    "/syncfromflags:manual",
-                    "/update",
-                ],
-            );
+
+            if domain_mode {
+                // Preserve Active Directory domain hierarchy sync (NT5DS).
+                let cfg_out = win_util::run_hidden_oem(
+                    "w32tm.exe",
+                    &["/config", "/syncfromflags:domhier", "/update"],
+                )?;
+                if cfg_out.code != 0 {
+                    return Err(AppError::System(format!(
+                        "刷新域时间配置失败: {} {}",
+                        cfg_out.stdout.trim(),
+                        cfg_out.stderr.trim()
+                    )));
+                }
+            } else {
+                let cfg_out = win_util::run_hidden_oem(
+                    "w32tm.exe",
+                    &[
+                        "/config",
+                        &format!("/manualpeerlist:{host},0x9"),
+                        "/syncfromflags:manual",
+                        "/update",
+                    ],
+                )?;
+                if cfg_out.code != 0 {
+                    return Err(AppError::System(format!(
+                        "配置 NTP 服务器失败: {} {}",
+                        cfg_out.stdout.trim(),
+                        cfg_out.stderr.trim()
+                    )));
+                }
+            }
+
             let sync = win_util::run_hidden_oem("w32tm.exe", &["/resync", "/force"])?;
             Ok(json!({
                 "repaired": true,
-                "started": start.code == 0 || start.stderr.contains("2182"),
+                "started": true,
                 "synced": sync.code == 0,
-                "server": host,
+                "domainPreserved": domain_mode,
+                "server": if domain_mode { "NT5DS (域控)".to_string() } else { host },
                 "detail": sync.stdout.trim()
             }))
         }
@@ -409,13 +666,21 @@ impl ActionHandler for NtpSetServerAction {
                 .ok_or_else(|| AppError::InvalidInput("缺少 server 参数".into()))?,
         )?;
         let cur = read_current_ntp_server();
+        let raw_peers = read_current_ntp_server_raw();
+        let sync_type = read_w32time_sync_type();
+        let start_mode = crate::core::services::query_service_start_mode_reg("w32time");
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
             summary: format!("将时间服务器从 {cur} 切换为 {host} 并立即校时"),
             requires_elevation: true,
             risk: RiskLevel::Elevated,
-            before: json!({ "server": cur }),
+            before: json!({
+                "server": cur,
+                "rawNtpServer": raw_peers,
+                "syncType": sync_type,
+                "startMode": start_mode,
+            }),
             after: json!({ "server": host }),
             changed: !cur.eq_ignore_ascii_case(&host),
         })
@@ -451,13 +716,21 @@ impl ActionHandler for NtpSetServerAction {
             .and_then(Value::as_str)
             .unwrap_or("time.windows.com")
             .to_string();
-        ctx.elevated.execute(ElevatedCommand::TimeSyncOp {
-            op: "set_server".into(),
-            server: Some(prev.clone()),
-        })?;
+        if snapshot.get("rawNtpServer").is_some() || snapshot.get("startMode").is_some() {
+            let snap_str = serde_json::to_string(snapshot)?;
+            ctx.elevated.execute(ElevatedCommand::TimeSyncOp {
+                op: "restore_snapshot".into(),
+                server: Some(snap_str),
+            })?;
+        } else {
+            ctx.elevated.execute(ElevatedCommand::TimeSyncOp {
+                op: "set_server".into(),
+                server: Some(prev.clone()),
+            })?;
+        }
         Ok((
             format!("已回滚时间服务器为 {prev}"),
-            json!({ "server": prev }),
+            snapshot.clone(),
             true,
         ))
     }

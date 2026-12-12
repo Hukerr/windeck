@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -20,11 +21,19 @@ const DEFAULT_WHITELIST: &[&str] = &[
     "dwm.exe",
     "audiodg.exe",
     "taskmgr.exe",
+    "shellhost.exe",
     "searchhost.exe",
     "startmenuexperiencehost.exe",
     "shellexperiencehost.exe",
     "textinputhost.exe",
     "ctfmon.exe",
+    "runtimebroker.exe",
+    "applicationframehost.exe",
+    "sihost.exe",
+    "taskhostw.exe",
+    "lockapp.exe",
+    "dllhost.exe",
+    "tabtip.exe",
     "obs64.exe",
     "obs32.exe",
     "cloudmusic.exe",
@@ -50,29 +59,168 @@ const DEFAULT_WHITELIST: &[&str] = &[
 
 struct EcoQosState {
     enabled: bool,
+    /// Monotonically incremented whenever auto-throttling is toggled or stopped,
+    /// serializing mid-flight worker passes against toggle-off / shutdown restores.
+    generation: u64,
     whitelist: Vec<String>,
-    /// PIDs currently set to EcoQoS by us (both manual & auto).
-    throttled_pids: HashSet<u32>,
-    /// Manually pinned PIDs (`pid -> true` stay throttled even if auto is off).
-    manual_pids: HashSet<u32>,
+    /// PIDs currently set to EcoQoS by us (`pid -> process create time`).
+    throttled_pids: HashMap<u32, Option<u64>>,
+    /// Manually pinned PIDs (`pid -> process create time`, stay throttled even if auto is off).
+    manual_pids: HashMap<u32, Option<u64>>,
     worker_started: bool,
 }
 
 static STATE: OnceLock<(Mutex<EcoQosState>, Condvar)> = OnceLock::new();
+/// Original Win32 priority class saved before throttling (`pid -> (create_time, priority_class)`).
+static ORIG_PRIORITIES: OnceLock<Mutex<HashMap<u32, (Option<u64>, u32)>>> = OnceLock::new();
 
 fn shared() -> &'static (Mutex<EcoQosState>, Condvar) {
     STATE.get_or_init(|| {
         (
             Mutex::new(EcoQosState {
                 enabled: false,
+                generation: 0,
                 whitelist: DEFAULT_WHITELIST.iter().map(|s| s.to_string()).collect(),
-                throttled_pids: HashSet::new(),
-                manual_pids: HashSet::new(),
+                throttled_pids: HashMap::new(),
+                manual_pids: HashMap::new(),
                 worker_started: false,
             }),
             Condvar::new(),
         )
     })
+}
+
+fn orig_priorities() -> &'static Mutex<HashMap<u32, (Option<u64>, u32)>> {
+    ORIG_PRIORITIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn live_process_image_name(pid: u32) -> Option<String> {
+    if let Some(path) = win_util::query_process_exe_path(pid) {
+        if let Some(name) = Path::new(&path).file_name().and_then(|s| s.to_str()) {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn live_process_image_name_checked(pid: u32) -> Option<String> {
+    if let Some(name) = live_process_image_name(pid) {
+        return Some(name);
+    }
+    win_util::list_processes_basic(false)
+        .into_iter()
+        .find(|p| p.pid == pid)
+        .map(|p| p.name)
+}
+
+fn same_process_identity(pid: u32, saved_ct: Option<u64>) -> bool {
+    match saved_ct {
+        Some(expected) => win_util::process_create_time(pid) == Some(expected),
+        None => true,
+    }
+}
+
+fn snapshot_process_parents() -> HashMap<u32, u32> {
+    #[cfg(windows)]
+    {
+        use std::mem::size_of;
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+
+        let mut map = HashMap::new();
+        let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+            return map;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if unsafe { Process32FirstW(snap, &mut entry) }.is_ok() {
+            loop {
+                map.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+                if unsafe { Process32NextW(snap, &mut entry) }.is_err() {
+                    break;
+                }
+            }
+        }
+        unsafe {
+            let _ = CloseHandle(snap);
+        }
+        map
+    }
+    #[cfg(not(windows))]
+    {
+        HashMap::new()
+    }
+}
+
+/// Computes the set of PIDs belonging to the foreground app family (the foreground PID,
+/// its child/descendant sub-processes, and same-image sibling processes such as browser
+/// GPU/renderer/audio helpers) so foreground UX never stutters.
+fn collect_foreground_family(
+    fg_pid: Option<u32>,
+    procs: &[win_util::ProcessBasicInfo],
+    ppid_map: &HashMap<u32, u32>,
+) -> HashSet<u32> {
+    let mut protected = HashSet::new();
+    let Some(fg) = fg_pid else {
+        return protected;
+    };
+    protected.insert(fg);
+
+    let fg_exe_lower: Option<String> = procs
+        .iter()
+        .find(|p| p.pid == fg)
+        .map(|p| p.name.to_ascii_lowercase())
+        .or_else(|| live_process_image_name(fg).map(|n| n.to_ascii_lowercase()));
+
+    // Protect same-executable sibling processes (e.g., Chrome/Edge/Electron/VSCode multi-process)
+    if let Some(ref fg_name) = fg_exe_lower {
+        for p in procs {
+            if p.name.eq_ignore_ascii_case(fg_name) {
+                protected.insert(p.pid);
+            }
+        }
+    }
+
+    // Protect direct parent if it shares the same exe (or is not a generic OS host)
+    if let Some(&parent) = ppid_map.get(&fg) {
+        if parent > 4 {
+            let parent_name = procs
+                .iter()
+                .find(|p| p.pid == parent)
+                .map(|p| p.name.to_ascii_lowercase());
+            if let Some(ref pn) = parent_name {
+                if !matches!(
+                    pn.as_str(),
+                    "explorer.exe" | "services.exe" | "svchost.exe" | "cmd.exe" | "powershell.exe" | "pwsh.exe"
+                ) {
+                    protected.insert(parent);
+                }
+            }
+        }
+    }
+
+    // Protect children / descendants of any process already in the foreground family (up to 4 levels)
+    for _ in 0..4 {
+        let mut added = false;
+        for (&pid, &ppid) in ppid_map {
+            if protected.contains(&ppid) && protected.insert(pid) {
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+
+    protected
 }
 
 pub fn load_whitelist(store: &Store) -> Vec<String> {
@@ -118,26 +266,67 @@ pub fn set_process_ecoqos_direct(pid: u32, enabled: bool) -> AppResult<()> {
     if pid <= 4 || pid == std::process::id() {
         return Err(AppError::InvalidInput("不能对系统核心或本程序自身应用节流".into()));
     }
+    if enabled {
+        if let Some(live_name) = live_process_image_name_checked(pid) {
+            if is_protected_process_name(&live_name) {
+                return Err(AppError::InvalidInput(format!(
+                    "受保护的系统关键进程 {live_name} (PID {pid}) 禁止节流"
+                )));
+            }
+        }
+    }
     #[cfg(windows)]
     {
         use std::ffi::c_void;
         use std::mem::size_of;
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::Threading::{
-            OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
-            IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            GetPriorityClass, OpenProcess, ProcessPowerThrottling, SetPriorityClass,
+            SetProcessInformation, IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+            PROCESS_CREATION_FLAGS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
             PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
-            PROCESS_SET_INFORMATION,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
         };
 
-        let handle = unsafe { OpenProcess(PROCESS_SET_INFORMATION, false, pid) }.map_err(|e| {
-            let code = e.code().0 as u32 & 0xFFFF;
-            if code == 5 {
-                AppError::ElevationRequired(format!("调整进程 PID {pid} 的效率模式需要管理员权限"))
-            } else {
-                AppError::System(format!("无法打开进程 PID {pid}: {e}"))
+        let (handle, can_query) = match unsafe {
+            OpenProcess(
+                PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                pid,
+            )
+        } {
+            Ok(h) => (h, true),
+            Err(_) => {
+                let h = unsafe { OpenProcess(PROCESS_SET_INFORMATION, false, pid) }.map_err(|e| {
+                    let code = e.code().0 as u32 & 0xFFFF;
+                    if code == 5 {
+                        AppError::ElevationRequired(format!("调整进程 PID {pid} 的效率模式需要管理员权限"))
+                    } else {
+                        AppError::System(format!("无法打开进程 PID {pid}: {e}"))
+                    }
+                })?;
+                (h, false)
             }
-        })?;
+        };
+
+        let proc_ct = win_util::process_create_time(pid);
+        if enabled && can_query {
+            let cur_prio = unsafe { GetPriorityClass(handle) };
+            if cur_prio != 0 {
+                if let Ok(mut map) = orig_priorities().lock() {
+                    if map.len() > 512 {
+                        map.retain(|&p, (ct, _)| same_process_identity(p, *ct));
+                    }
+                    let should_store = match map.get(&pid) {
+                        Some((saved_ct, _)) => *saved_ct != proc_ct,
+                        None => true,
+                    };
+                    if should_store {
+                        map.insert(pid, (proc_ct, cur_prio));
+                    }
+                }
+            }
+        }
 
         let state = PROCESS_POWER_THROTTLING_STATE {
             Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
@@ -165,7 +354,16 @@ pub fn set_process_ecoqos_direct(pid: u32, enabled: bool) -> AppResult<()> {
             let prio = if enabled {
                 IDLE_PRIORITY_CLASS
             } else {
-                NORMAL_PRIORITY_CLASS
+                let saved = orig_priorities()
+                    .lock()
+                    .ok()
+                    .and_then(|mut map| map.remove(&pid));
+                match saved {
+                    Some((saved_ct, orig)) if orig != 0 && (saved_ct.is_none() || saved_ct == proc_ct) => {
+                        PROCESS_CREATION_FLAGS(orig)
+                    }
+                    _ => NORMAL_PRIORITY_CLASS,
+                }
             };
             let _ = unsafe { SetPriorityClass(handle, prio) };
         }
@@ -221,7 +419,7 @@ fn ensure_worker_thread() {
     let _ = std::thread::Builder::new()
         .name("pccontrol-ecoqos".into())
         .spawn(move || loop {
-            let (enabled, whitelist, prev_throttled, manual) = {
+            let (enabled, my_gen, whitelist, prev_throttled, manual) = {
                 let mut g = match lock.lock() {
                     Ok(g) => g,
                     Err(_) => return,
@@ -235,6 +433,7 @@ fn ensure_worker_thread() {
                 }
                 (
                     g.enabled,
+                    g.generation,
                     g.whitelist.clone(),
                     g.throttled_pids.clone(),
                     g.manual_pids.clone(),
@@ -252,39 +451,70 @@ fn ensure_worker_thread() {
                 .map(|s| s.trim().to_ascii_lowercase())
                 .collect();
             let procs = win_util::list_processes_basic(false);
+            let ppid_map = snapshot_process_parents();
+            let fg_family = collect_foreground_family(fg, &procs, &ppid_map);
             let alive: HashSet<u32> = procs.iter().map(|p| p.pid).collect();
-            let mut next_throttled: HashSet<u32> = prev_throttled
+            let mut next_throttled: HashMap<u32, Option<u64>> = prev_throttled
                 .into_iter()
-                .filter(|pid| alive.contains(pid))
+                .filter(|(pid, ct)| alive.contains(pid) && same_process_identity(*pid, *ct))
                 .collect();
+            let mut newly_throttled: Vec<(u32, Option<u64>)> = Vec::new();
 
-            for p in procs {
+            for p in &procs {
                 if p.pid <= 4 || p.pid == self_pid {
                     continue;
                 }
                 let lower = p.name.to_ascii_lowercase();
-                let is_fg = fg == Some(p.pid);
+                let is_fg_family = fg_family.contains(&p.pid);
+                // Always enforce non-removable protected process list regardless of user whitelist.
                 let skip = is_protected_process_name(&lower) || wl_set.contains(&lower);
 
-                if is_fg || skip {
-                    if next_throttled.contains(&p.pid) && !manual.contains(&p.pid) {
-                        let _ = set_process_ecoqos_direct(p.pid, false);
-                        next_throttled.remove(&p.pid);
+                if is_fg_family || skip {
+                    if let Some(&saved_ct) = next_throttled.get(&p.pid) {
+                        if !manual.contains_key(&p.pid) {
+                            if same_process_identity(p.pid, saved_ct) {
+                                let _ = set_process_ecoqos_direct(p.pid, false);
+                            }
+                            next_throttled.remove(&p.pid);
+                        }
                     }
                     continue;
                 }
 
-                if !next_throttled.contains(&p.pid) && set_process_ecoqos_direct(p.pid, true).is_ok()
-                {
-                    next_throttled.insert(p.pid);
+                if !next_throttled.contains_key(&p.pid) {
+                    let ct = win_util::process_create_time(p.pid);
+                    if set_process_ecoqos_direct(p.pid, true).is_ok() {
+                        next_throttled.insert(p.pid, ct);
+                        newly_throttled.push((p.pid, ct));
+                    }
                 }
             }
 
-            if let Ok(mut g) = lock.lock() {
-                if g.enabled {
+            let stale_to_restore: Vec<(u32, Option<u64>)> = if let Ok(mut g) = lock.lock() {
+                if g.enabled && g.generation == my_gen {
+                    // Preserve any manually pinned processes updated concurrently during this pass.
+                    for (&mpid, &mct) in &g.manual_pids {
+                        next_throttled.entry(mpid).or_insert(mct);
+                    }
                     g.throttled_pids = next_throttled;
+                    let _ = cvar.wait_timeout(g, Duration::from_secs(2));
+                    Vec::new()
+                } else {
+                    // Auto mode was toggled off or stopped while this pass was mid-flight:
+                    // immediately undo any non-manual PIDs we just throttled.
+                    newly_throttled
+                        .into_iter()
+                        .filter(|(pid, _)| !g.manual_pids.contains_key(pid) && !g.throttled_pids.contains_key(pid))
+                        .collect()
                 }
-                let _ = cvar.wait_timeout(g, Duration::from_secs(2));
+            } else {
+                Vec::new()
+            };
+
+            for (pid, ct) in stale_to_restore {
+                if same_process_identity(pid, ct) {
+                    let _ = set_process_ecoqos_direct(pid, false);
+                }
             }
         });
 }
@@ -296,21 +526,22 @@ pub fn set_auto_enabled(store: &Store, enabled: bool) -> AppResult<usize> {
     ensure_worker_thread();
 
     let (lock, cvar) = shared();
-    let to_restore: Vec<u32> = {
+    let to_restore: Vec<(u32, Option<u64>)> = {
         let mut g = lock
             .lock()
             .map_err(|_| AppError::System("EcoQoS 状态锁异常".into()))?;
         g.whitelist = wl;
         g.enabled = enabled;
+        g.generation = g.generation.wrapping_add(1);
         if !enabled {
             let manual = g.manual_pids.clone();
-            let restore: Vec<u32> = g
+            let restore: Vec<(u32, Option<u64>)> = g
                 .throttled_pids
                 .iter()
-                .copied()
-                .filter(|pid| !manual.contains(pid))
+                .filter(|(pid, _)| !manual.contains_key(pid))
+                .map(|(&pid, &ct)| (pid, ct))
                 .collect();
-            g.throttled_pids.retain(|pid| manual.contains(pid));
+            g.throttled_pids.retain(|pid, _| manual.contains_key(pid));
             restore
         } else {
             Vec::new()
@@ -318,8 +549,8 @@ pub fn set_auto_enabled(store: &Store, enabled: bool) -> AppResult<usize> {
     };
 
     let mut restored_count = 0usize;
-    for pid in to_restore {
-        if set_process_ecoqos_direct(pid, false).is_ok() {
+    for (pid, saved_ct) in to_restore {
+        if same_process_identity(pid, saved_ct) && set_process_ecoqos_direct(pid, false).is_ok() {
             restored_count += 1;
         }
     }
@@ -327,6 +558,32 @@ pub fn set_auto_enabled(store: &Store, enabled: bool) -> AppResult<usize> {
     store.set_kv(ECOQOS_AUTO_KEY, if enabled { "true" } else { "false" })?;
     cvar.notify_all();
     Ok(restored_count)
+}
+
+/// Immediately stops background EcoQoS throttling and restores ALL processes throttled
+/// by WinDeck (both automatic and manually pinned). Intended for graceful application exit.
+pub fn stop_and_restore() -> usize {
+    let (lock, cvar) = shared();
+    let mut to_restore: HashMap<u32, Option<u64>> = HashMap::new();
+    if let Ok(mut g) = lock.lock() {
+        g.enabled = false;
+        g.generation = g.generation.wrapping_add(1);
+        for (pid, ct) in g.throttled_pids.drain() {
+            to_restore.insert(pid, ct);
+        }
+        for (pid, ct) in g.manual_pids.drain() {
+            to_restore.entry(pid).or_insert(ct);
+        }
+    }
+    cvar.notify_all();
+
+    let mut restored = 0usize;
+    for (pid, saved_ct) in to_restore {
+        if same_process_identity(pid, saved_ct) && set_process_ecoqos_direct(pid, false).is_ok() {
+            restored += 1;
+        }
+    }
+    restored
 }
 
 pub fn get_ecoqos_snapshot(store: &Store) -> AppResult<EcoQosSnapshot> {
@@ -341,7 +598,7 @@ pub fn get_ecoqos_snapshot(store: &Store) -> AppResult<EcoQosSnapshot> {
         let g = lock
             .lock()
             .map_err(|_| AppError::System("EcoQoS 状态锁异常".into()))?;
-        (g.enabled, g.throttled_pids.clone())
+        (g.enabled, g.throttled_pids.keys().copied().collect::<HashSet<u32>>())
     };
 
     let mut procs = win_util::list_processes_basic(false);
@@ -556,27 +813,47 @@ impl ActionHandler for EcoQosProcessSetAction {
             .get("enabled")
             .and_then(Value::as_bool)
             .ok_or_else(|| AppError::InvalidInput("缺少 enabled".into()))?;
-        let name = input
+        let caller_name = input
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or("进程")
             .to_string();
-        if is_protected_process_name(&name) || pid <= 4 {
-            return Err(AppError::InvalidInput(format!("受保护的系统进程 {name} 禁止手动节流")));
+        let live_name = live_process_image_name_checked(pid);
+        let display_name = live_name.clone().unwrap_or_else(|| caller_name.clone());
+        if pid <= 4
+            || pid == std::process::id()
+            || is_protected_process_name(&caller_name)
+            || live_name.as_deref().map(is_protected_process_name).unwrap_or(false)
+        {
+            return Err(AppError::InvalidInput(format!(
+                "受保护的系统进程 {display_name} (PID {pid}) 禁止手动节流"
+            )));
         }
+        let create_time = win_util::process_create_time(pid);
+        let (was_throttled, was_manual) = shared()
+            .0
+            .lock()
+            .map(|g| (g.throttled_pids.contains_key(&pid), g.manual_pids.contains_key(&pid)))
+            .unwrap_or((!enabled, false));
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
             summary: format!(
                 "{}进程 {} (PID {}) 的效率模式",
                 if enabled { "开启" } else { "关闭" },
-                name,
+                display_name,
                 pid
             ),
             requires_elevation: false,
             risk: RiskLevel::Safe,
-            before: json!({ "pid": pid, "name": name, "enabled": !enabled }),
-            after: json!({ "pid": pid, "name": name, "enabled": enabled }),
+            before: json!({
+                "pid": pid,
+                "name": display_name,
+                "enabled": was_throttled,
+                "wasManual": was_manual,
+                "createTime": create_time,
+            }),
+            after: json!({ "pid": pid, "name": display_name, "enabled": enabled }),
             changed: true,
         })
     }
@@ -590,15 +867,24 @@ impl ActionHandler for EcoQosProcessSetAction {
             .get("enabled")
             .and_then(Value::as_bool)
             .ok_or_else(|| AppError::InvalidInput("缺少 enabled".into()))?;
-        let name = input
+        let caller_name = input
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or("进程")
             .to_string();
-        if is_protected_process_name(&name) || pid <= 4 {
-            return Err(AppError::InvalidInput(format!("受保护的系统进程 {name} 禁止手动节流")));
+        let live_name = live_process_image_name_checked(pid);
+        let display_name = live_name.clone().unwrap_or_else(|| caller_name.clone());
+        if pid <= 4
+            || pid == std::process::id()
+            || is_protected_process_name(&caller_name)
+            || live_name.as_deref().map(is_protected_process_name).unwrap_or(false)
+        {
+            return Err(AppError::InvalidInput(format!(
+                "受保护的系统进程 {display_name} (PID {pid}) 禁止手动节流"
+            )));
         }
 
+        let proc_ct = win_util::process_create_time(pid);
         let used_elev = match set_process_ecoqos_direct(pid, enabled) {
             Ok(()) => false,
             Err(AppError::ElevationRequired(_)) => {
@@ -612,8 +898,8 @@ impl ActionHandler for EcoQosProcessSetAction {
         let (lock, _) = shared();
         if let Ok(mut g) = lock.lock() {
             if enabled {
-                g.throttled_pids.insert(pid);
-                g.manual_pids.insert(pid);
+                g.throttled_pids.insert(pid, proc_ct);
+                g.manual_pids.insert(pid, proc_ct);
             } else {
                 g.throttled_pids.remove(&pid);
                 g.manual_pids.remove(&pid);
@@ -624,10 +910,10 @@ impl ActionHandler for EcoQosProcessSetAction {
             format!(
                 "已{} {} (PID {}) 的效率模式",
                 if enabled { "开启" } else { "关闭" },
-                name,
+                display_name,
                 pid
             ),
-            json!({ "pid": pid, "name": name, "enabled": enabled }),
+            json!({ "pid": pid, "name": display_name, "enabled": enabled }),
             used_elev,
         ))
     }
@@ -641,10 +927,37 @@ impl ActionHandler for EcoQosProcessSetAction {
             .get("pid")
             .and_then(Value::as_u64)
             .ok_or_else(|| AppError::RollbackUnavailable("快照缺少 pid".into()))? as u32;
+        if pid <= 4 || pid == std::process::id() {
+            return Err(AppError::RollbackUnavailable("快照中的 PID 无效".into()));
+        }
         let prev = snapshot
             .get("enabled")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let was_manual = snapshot
+            .get("wasManual")
+            .and_then(Value::as_bool)
+            .unwrap_or(prev);
+        let saved_ct = snapshot.get("createTime").and_then(Value::as_u64);
+
+        if let Some(expected_ct) = saved_ct {
+            if win_util::process_create_time(pid) != Some(expected_ct) {
+                if let Ok(mut g) = shared().0.lock() {
+                    if g.throttled_pids.get(&pid).copied().flatten() == Some(expected_ct) {
+                        g.throttled_pids.remove(&pid);
+                    }
+                    if g.manual_pids.get(&pid).copied().flatten() == Some(expected_ct) {
+                        g.manual_pids.remove(&pid);
+                    }
+                }
+                return Ok((
+                    format!("原进程 PID {pid} 已退出或 PID 已被复用，已跳过效率模式回滚"),
+                    json!({ "pid": pid, "skipped": true }),
+                    false,
+                ));
+            }
+        }
+
         let used_elev = match set_process_ecoqos_direct(pid, prev) {
             Ok(()) => false,
             Err(AppError::ElevationRequired(_)) => {
@@ -654,10 +967,94 @@ impl ActionHandler for EcoQosProcessSetAction {
             }
             Err(e) => return Err(e),
         };
+
+        if let Ok(mut g) = shared().0.lock() {
+            if prev {
+                g.throttled_pids.insert(pid, saved_ct);
+                if was_manual {
+                    g.manual_pids.insert(pid, saved_ct);
+                } else {
+                    g.manual_pids.remove(&pid);
+                }
+            } else {
+                g.throttled_pids.remove(&pid);
+                g.manual_pids.remove(&pid);
+            }
+        }
+
         Ok((
             format!("已恢复 PID {pid} 效率模式为 {}", if prev { "开启" } else { "关闭" }),
             json!({ "pid": pid, "enabled": prev }),
             used_elev,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_process_ecoqos_rejects_system_and_self_pids() {
+        assert!(set_process_ecoqos_direct(0, true).is_err());
+        assert!(set_process_ecoqos_direct(4, true).is_err());
+        assert!(set_process_ecoqos_direct(std::process::id(), true).is_err());
+    }
+
+    #[test]
+    fn collect_foreground_family_protects_siblings_and_children() {
+        let procs = vec![
+            win_util::ProcessBasicInfo {
+                pid: 100,
+                name: "chrome.exe".into(),
+                working_set_bytes: 0,
+                private_bytes: 0,
+                exe_path: None,
+            },
+            win_util::ProcessBasicInfo {
+                pid: 101,
+                name: "chrome.exe".into(),
+                working_set_bytes: 0,
+                private_bytes: 0,
+                exe_path: None,
+            },
+            win_util::ProcessBasicInfo {
+                pid: 200,
+                name: "helper.exe".into(),
+                working_set_bytes: 0,
+                private_bytes: 0,
+                exe_path: None,
+            },
+            win_util::ProcessBasicInfo {
+                pid: 300,
+                name: "other.exe".into(),
+                working_set_bytes: 0,
+                private_bytes: 0,
+                exe_path: None,
+            },
+        ];
+        let mut ppids = HashMap::new();
+        ppids.insert(100, 50);
+        ppids.insert(101, 100);
+        ppids.insert(200, 101);
+        ppids.insert(300, 50);
+
+        let fam = collect_foreground_family(Some(100), &procs, &ppids);
+        assert!(fam.contains(&100));
+        assert!(fam.contains(&101));
+        assert!(fam.contains(&200));
+        assert!(!fam.contains(&300));
+    }
+
+    #[test]
+    fn stop_and_restore_disables_auto_state() {
+        {
+            let mut g = shared().0.lock().unwrap();
+            g.enabled = true;
+            g.throttled_pids.clear();
+            g.manual_pids.clear();
+        }
+        let _ = stop_and_restore();
+        assert!(!is_auto_enabled());
     }
 }

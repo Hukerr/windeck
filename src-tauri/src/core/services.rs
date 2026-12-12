@@ -8,8 +8,8 @@ use crate::core::types::{
 };
 use crate::core::win_util::{run_hidden_oem, run_powershell_utf8};
 
-/// Core Windows services that must never be stopped or disabled via PC Control.
-const PROTECTED_SERVICES: &[&str] = &[
+/// Core Windows services that must never be stopped or disabled via WinDeck.
+pub const PROTECTED_SERVICES: &[&str] = &[
     "rpcss",
     "rpceptmapper",
     "dcomlaunch",
@@ -57,6 +57,25 @@ const PROTECTED_SERVICES: &[&str] = &[
     "cbdhsvc",
     "themes",
     "uxsms",
+    // Critical Win11 UAC, MSIX/Store/Start, Windows Hello, Shell, Network & Storage services
+    "appinfo",
+    "appxsvc",
+    "clipsvc",
+    "tokenbroker",
+    "installservice",
+    "licensemanager",
+    "ngcsvc",
+    "ngcctnrsvc",
+    "seclogon",
+    "dispbrokerdesktopsvc",
+    "camsvc",
+    "eventsystem",
+    "sens",
+    "wlansvc",
+    "netman",
+    "dsmsvc",
+    "storsvc",
+    "wsearch",
 ];
 
 struct KnownServiceRule {
@@ -261,9 +280,9 @@ const KNOWN_SERVICE_RULES: &[KnownServiceRule] = &[
     },
     KnownServiceRule {
         needle: "wsearch",
-        desc: "Windows 文件内容搜索索引服务（用 Everything 可改手动）",
-        advice: "safe_to_manual",
-        label: "可改手动",
+        desc: "Windows 核心搜索索引服务（停止或禁用会导致 Win11 开始菜单与资源管理器搜索异常，已锁定保护）",
+        advice: "recommend_keep",
+        label: "系统保护",
     },
     KnownServiceRule {
         needle: "termservice",
@@ -282,6 +301,24 @@ const KNOWN_SERVICE_RULES: &[KnownServiceRule] = &[
         desc: "Windows 更新服务（建议通过「安全与更新」页暂停更新而非硬禁）",
         advice: "recommend_keep",
         label: "建议保留",
+    },
+    KnownServiceRule {
+        needle: "usosvc",
+        desc: "Windows 更新编排器系统服务（建议通过「安全与更新」页管理更新策略）",
+        advice: "recommend_keep",
+        label: "系统服务",
+    },
+    KnownServiceRule {
+        needle: "waasmedicsvc",
+        desc: "Windows 更新修复系统服务（保障更新组件完整）",
+        advice: "recommend_keep",
+        label: "系统服务",
+    },
+    KnownServiceRule {
+        needle: "uhssvc",
+        desc: "Microsoft Update Health 更新健康辅助系统服务",
+        advice: "recommend_keep",
+        label: "系统服务",
     },
 ];
 
@@ -329,6 +366,13 @@ fn is_microsoft_service(path_name: &str, name: &str) -> bool {
     if is_protected_service(name) {
         return true;
     }
+    let name_lower = name.trim().to_ascii_lowercase();
+    if matches!(
+        name_lower.as_str(),
+        "usosvc" | "waasmedicsvc" | "uhssvc" | "wuauserv" | "dosvc" | "bits"
+    ) {
+        return true;
+    }
     let lower = path_name.to_lowercase();
     if lower.is_empty() {
         return true;
@@ -350,6 +394,8 @@ fn is_microsoft_service(path_name: &str, name: &str) -> bool {
         && (lower.contains("nv")
             || lower.contains("igfx")
             || lower.contains("intel")
+            || lower.contains("amd")
+            || lower.contains("ati")
             || lower.contains("asus")
             || lower.contains("realtek")
             || lower.contains("oray")
@@ -384,7 +430,9 @@ fn classify_service(
         }
     }
 
-    if hay.contains("updater") || hay.contains("update") || display_name.contains("更新") {
+    if vendor_group != "microsoft"
+        && (hay.contains("updater") || hay.contains("update") || display_name.contains("更新"))
+    {
         return (
             "第三方软件后台自动更新服务，平时不用时可改为手动。".into(),
             "safe_to_manual".into(),
@@ -417,34 +465,107 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     }
 }
 
+/// Fast pure-Win32 SCM single-service live state query (`QueryServiceStatusEx`, zero child processes).
+#[cfg(windows)]
+pub(crate) fn query_service_state_native(name: &str) -> AppResult<Option<String>> {
+    use std::mem::{size_of, zeroed};
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
+        SC_STATUS_PROCESS_INFO, SERVICE_CONTINUE_PENDING, SERVICE_PAUSED, SERVICE_PAUSE_PENDING,
+        SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS_PROCESS,
+        SERVICE_STOPPED, SERVICE_STOP_PENDING,
+    };
+
+    let scm = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) }
+        .map_err(|e| AppError::System(format!("打开服务控制管理器失败: {e}")))?;
+    let name_w = crate::core::win_util::to_wide(name);
+    let svc = match unsafe { OpenServiceW(scm, PCWSTR(name_w.as_ptr()), SERVICE_QUERY_STATUS) } {
+        Ok(h) => h,
+        Err(e) => {
+            unsafe {
+                let _ = CloseServiceHandle(scm);
+            }
+            let code = e.code().0 as u32 & 0xFFFF;
+            if code == 1060 {
+                return Ok(None);
+            }
+            return Err(AppError::System(format!("打开服务 {name} 失败: {e}")));
+        }
+    };
+    let mut ssp: SERVICE_STATUS_PROCESS = unsafe { zeroed() };
+    let mut bytes_needed = 0u32;
+    let buf = unsafe {
+        std::slice::from_raw_parts_mut(
+            (&mut ssp as *mut SERVICE_STATUS_PROCESS).cast::<u8>(),
+            size_of::<SERVICE_STATUS_PROCESS>(),
+        )
+    };
+    let ok = unsafe {
+        QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, Some(buf), &mut bytes_needed)
+    };
+    unsafe {
+        let _ = CloseServiceHandle(svc);
+        let _ = CloseServiceHandle(scm);
+    }
+    ok.map_err(|e| AppError::System(format!("查询服务 {name} 状态失败: {e}")))?;
+    let state = match ssp.dwCurrentState {
+        SERVICE_RUNNING => "Running",
+        SERVICE_STOPPED => "Stopped",
+        SERVICE_PAUSED => "Paused",
+        SERVICE_START_PENDING => "Start Pending",
+        SERVICE_STOP_PENDING => "Stop Pending",
+        SERVICE_CONTINUE_PENDING => "Continue Pending",
+        SERVICE_PAUSE_PENDING => "Pause Pending",
+        _ => "Unknown",
+    };
+    Ok(Some(state.to_string()))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn query_service_state_native(_name: &str) -> AppResult<Option<String>> {
+    Ok(None)
+}
+
+pub(crate) fn query_service_start_mode_reg(name: &str) -> String {
+    #[cfg(windows)]
+    {
+        use crate::core::types::RegHive;
+        use crate::core::win_util::reg;
+        let subkey = format!(r"SYSTEM\CurrentControlSet\Services\{name}");
+        let start_dw = reg::read_dword(RegHive::Hklm, &subkey, "Start", false).unwrap_or(3);
+        let start_raw = match start_dw {
+            0 | 1 | 2 => "Auto",
+            3 => "Manual",
+            4 => "Disabled",
+            _ => "Manual",
+        };
+        let delayed =
+            reg::read_dword(RegHive::Hklm, &subkey, "DelayedAutostart", false).unwrap_or(0) != 0;
+        normalize_start_mode(start_raw, delayed)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        "manual".to_string()
+    }
+}
+
 fn query_single_service(name: &str) -> AppResult<Option<(String, String)>> {
     let clean = validate_service_name(name)?;
-    let script = format!(
-        "$s = Get-CimInstance Win32_Service -Filter \"Name='{}'\" -ErrorAction SilentlyContinue; \
-         if ($null -eq $s) {{ 'null' }} else {{ \
-           [pscustomobject]@{{ state = [string]$s.State; startMode = [string]$s.StartMode; delayed = [bool]$s.DelayedAutoStart }} | ConvertTo-Json -Compress \
-         }}",
-        clean.replace('\'', "''")
-    );
-    let out = run_powershell_utf8(&script)?;
-    if out.code != 0 {
-        return Err(AppError::System(format!(
-            "读取服务 {clean} 状态失败: {}",
-            out.stderr.trim()
-        )));
+    #[cfg(windows)]
+    {
+        let Some(state) = query_service_state_native(&clean)? else {
+            return Ok(None);
+        };
+        let mode = query_service_start_mode_reg(&clean);
+        Ok(Some((state, mode)))
     }
-    let trimmed = out.stdout.trim();
-    if trimmed.is_empty() || trimmed == "null" {
-        return Ok(None);
+    #[cfg(not(windows))]
+    {
+        let _ = clean;
+        Ok(None)
     }
-    let v: Value = serde_json::from_str(trimmed)
-        .map_err(|e| AppError::System(format!("解析服务状态失败: {e}")))?;
-    let state = v["state"].as_str().unwrap_or("Unknown").to_string();
-    let mode = normalize_start_mode(
-        v["startMode"].as_str().unwrap_or("manual"),
-        v["delayed"].as_bool().unwrap_or(false),
-    );
-    Ok(Some((state, mode)))
 }
 
 #[cfg(windows)]
@@ -840,19 +961,35 @@ pub fn service_op_direct(name: &str, op: &str, start_mode: Option<&str>) -> AppR
             Ok(json!({ "name": clean, "op": "stop" }))
         }
         "restart" => {
-            let _ = run_hidden_oem("sc.exe", &["stop", &clean]);
-            for _ in 0..16 {
-                std::thread::sleep(std::time::Duration::from_millis(250));
-                if let Ok(Some((st, _))) = query_single_service(&clean) {
+            let stop_out = run_hidden_oem("sc.exe", &["stop", &clean])?;
+            // 1062 = service has not been started
+            if stop_out.code != 0 && !stop_out.stdout.contains("1062") {
+                return Err(AppError::System(format!(
+                    "重启服务 {clean} 时停止阶段失败: {} {}",
+                    stop_out.stdout.trim(),
+                    stop_out.stderr.trim()
+                )));
+            }
+            // Poll via pure Win32 QueryServiceStatusEx (zero PowerShell processes spawned).
+            let mut stopped = false;
+            for _ in 0..32 {
+                if let Ok(Some(st)) = query_service_state_native(&clean) {
                     if st.eq_ignore_ascii_case("stopped") {
+                        stopped = true;
                         break;
                     }
                 }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            if !stopped {
+                return Err(AppError::System(format!(
+                    "重启服务 {clean} 超时：服务未在 8 秒内完全停止，已中止启动阶段"
+                )));
             }
             let out = run_hidden_oem("sc.exe", &["start", &clean])?;
             if out.code != 0 && !out.stdout.contains("1056") {
                 return Err(AppError::System(format!(
-                    "重启服务 {clean} 失败: {} {}",
+                    "服务 {clean} 已停止，但重新启动失败（当前可能处于停止状态）: {} {}",
                     out.stdout.trim(),
                     out.stderr.trim()
                 )));
@@ -990,7 +1127,10 @@ impl ActionHandler for ServiceControlAction {
                 .ok_or_else(|| AppError::RollbackUnavailable("快照缺少服务名".into()))?,
         )?;
         let prev_state = snapshot["state"].as_str().unwrap_or("Stopped");
-        let op = if prev_state.eq_ignore_ascii_case("running") {
+        let op = if prev_state.eq_ignore_ascii_case("running")
+            || prev_state.eq_ignore_ascii_case("paused")
+            || prev_state.eq_ignore_ascii_case("start pending")
+        {
             "start"
         } else {
             "stop"
@@ -1123,19 +1263,30 @@ impl ActionHandler for TaskToggleAction {
         Ok(json!({ "note": "per-task state captured on preview" }))
     }
 
-    fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
-        let full_path = input["fullPath"]
-            .as_str()
-            .ok_or_else(|| AppError::InvalidInput("缺少任务路径 fullPath".into()))?
-            .trim()
-            .to_string();
-        if !full_path.starts_with('\\') || full_path.contains("..") {
-            return Err(AppError::InvalidInput("非法计划任务路径".into()));
-        }
+    fn preview(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
+        let full_path = crate::core::startup::validate_task_path(
+            input["fullPath"]
+                .as_str()
+                .ok_or_else(|| AppError::InvalidInput("缺少任务路径 fullPath".into()))?,
+        )?;
         let enabled = input["enabled"]
             .as_bool()
             .ok_or_else(|| AppError::InvalidInput("缺少 enabled 参数".into()))?;
-        let prev_enabled = input["currentEnabled"].as_bool().unwrap_or(!enabled);
+        if !enabled && crate::core::startup::is_protected_scheduled_task(&full_path) {
+            return Err(AppError::InvalidInput(format!(
+                "计划任务「{full_path}」属于 Windows 核心系统任务，已加锁保护禁止禁用"
+            )));
+        }
+        let prev_enabled = match crate::core::startup::query_scheduled_task_enabled(
+            &full_path,
+            Some(ctx.elevated),
+        ) {
+            Ok(real) => real,
+            Err(err) => match input["currentEnabled"].as_bool() {
+                Some(hint) => hint,
+                None => return Err(err),
+            },
+        };
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
@@ -1149,8 +1300,15 @@ impl ActionHandler for TaskToggleAction {
     }
 
     fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let full_path = input["fullPath"].as_str().unwrap_or("").trim().to_string();
+        let full_path = crate::core::startup::validate_task_path(
+            input["fullPath"].as_str().unwrap_or(""),
+        )?;
         let enabled = input["enabled"].as_bool().unwrap_or(true);
+        if !enabled && crate::core::startup::is_protected_scheduled_task(&full_path) {
+            return Err(AppError::InvalidInput(format!(
+                "计划任务「{full_path}」属于 Windows 核心系统任务，已加锁保护禁止禁用"
+            )));
+        }
         ctx.elevated.execute(ElevatedCommand::ScheduledTaskOp {
             op: if enabled { "enable" } else { "disable" }.into(),
             task_path: full_path.clone(),
@@ -1255,7 +1413,45 @@ mod tests {
         assert!(is_protected_service("RpcSs"));
         assert!(is_protected_service("WinDefend"));
         assert!(is_protected_service("UserManager"));
+        // Newly hardened Win11 critical services (UAC, MSIX/Store, Hello, Search, Network, Storage)
+        for svc in [
+            "Appinfo",
+            "AppXSvc",
+            "ClipSVC",
+            "TokenBroker",
+            "InstallService",
+            "LicenseManager",
+            "NgcSvc",
+            "NgcCtnrSvc",
+            "seclogon",
+            "DispBrokerDesktopSvc",
+            "camsvc",
+            "EventSystem",
+            "SENS",
+            "WlanSvc",
+            "Netman",
+            "DsmSvc",
+            "StorSvc",
+            "WSearch",
+        ] {
+            assert!(is_protected_service(svc), "expected {svc} to be protected");
+            assert!(service_op_direct(svc, "stop", None).is_err());
+            assert!(service_op_direct(svc, "set_start_mode", Some("disabled")).is_err());
+        }
         assert!(!is_protected_service("Spooler"));
+    }
+
+    #[test]
+    fn microsoft_update_services_are_not_classified_as_third_party_updaters() {
+        for svc in ["UsoSvc", "WaaSMedicSvc", "uhssvc"] {
+            assert!(is_microsoft_service("", svc));
+            let (desc, advice, _) = classify_service(svc, "Update Service", "", "", "microsoft", false);
+            assert_eq!(advice, "recommend_keep", "unexpected advice for {svc}");
+            assert!(!desc.contains("第三方"), "misclassified {svc}: {desc}");
+        }
+        // Generic Microsoft update service also must not get 3rd-party updater label
+        let (desc, _, _) = classify_service("MsCustomUpdate", "Windows 更新测试", "", "", "microsoft", false);
+        assert!(!desc.contains("第三方"));
     }
 
     #[test]

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import {
     Download,
+    Lock,
     MousePointer2,
     Pencil,
     Plus,
@@ -11,7 +12,33 @@
   } from 'lucide-svelte';
   import { api, formatApiError } from '../../lib/api';
   import { appStore } from '../../lib/stores/app.svelte';
-  import type { ContextMenuItem, EnvVarEntry } from '../../lib/types';
+  import type { ContextMenuItem, ContextMenuMode, EnvVarEntry } from '../../lib/types';
+
+  const PROTECTED_SYSTEM_VARS = new Set([
+    'path',
+    'comspec',
+    'os',
+    'pathext',
+    'windir',
+    'systemroot',
+    'number_of_processors',
+    'processor_architecture',
+    'temp',
+    'tmp',
+  ]);
+  const PROTECTED_USER_VARS = new Set(['path', 'temp', 'tmp']);
+  const ALWAYS_EXPAND_VARS = new Set(['path', 'temp', 'tmp', 'comspec', 'psmodulepath']);
+
+  function isProtectedEnvVar(v: EnvVarEntry): boolean {
+    const lower = v.name.trim().toLowerCase();
+    return v.scope === 'system'
+      ? PROTECTED_SYSTEM_VARS.has(lower)
+      : PROTECTED_USER_VARS.has(lower);
+  }
+
+  function mustForceExpandSz(name: string, value: string): boolean {
+    return value.includes('%') || ALWAYS_EXPAND_VARS.has(name.trim().toLowerCase());
+  }
 
   interface Props {
     mode: 'env' | 'context';
@@ -31,6 +58,7 @@
   let formValue = $state('');
   let formExpand = $state(false);
   let formEditing = $state(false);
+  let forceExpand = $derived(mustForceExpandSz(formName, formValue));
   let busy = $state(false);
 
   // Context Menu Manager
@@ -107,11 +135,12 @@
   async function saveEnv() {
     busy = true;
     try {
+      const effectiveExpand = formExpand || mustForceExpandSz(formName, formValue);
       const res = await api.executeAction('tweaks.env.set', {
         scope: formScope,
         name: formName,
         value: formValue,
-        isExpandSz: formExpand,
+        isExpandSz: effectiveExpand,
       });
       appStore.pushToast('ok', res.message);
       showEnvForm = false;
@@ -166,13 +195,14 @@
     }
   }
 
-  async function toggleCtx(item: ContextMenuItem) {
+  async function setCtxMode(item: ContextMenuItem, targetMode: ContextMenuMode) {
+    if (item.locked || busy || item.mode === targetMode) return;
     busy = true;
     try {
       const res = await api.executeAction('tweaks.context_menu.toggle', {
         id: item.id,
         label: item.label,
-        enabled: !item.enabled,
+        mode: targetMode,
       });
       appStore.pushToast('ok', res.message);
       await Promise.all([loadCtx(), appStore.refreshElevation(), appStore.refreshAudits()]);
@@ -253,8 +283,14 @@
         ></textarea>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <label class="flex items-center gap-2 text-[12px] text-ink-muted cursor-pointer">
-            <input type="checkbox" bind:checked={formExpand} class="h-3.5 w-3.5 accent-accent" />
-            <span>可扩展字符串（REG_EXPAND_SZ，支持 %USERPROFILE% 等嵌套）</span>
+            <input
+              type="checkbox"
+              checked={formExpand || forceExpand}
+              disabled={forceExpand}
+              onchange={(e) => (formExpand = e.currentTarget.checked)}
+              class="h-3.5 w-3.5 accent-accent"
+            />
+            <span>可扩展字符串（REG_EXPAND_SZ，含 % 或系统路径变量自动强制启用）</span>
           </label>
           <div class="flex gap-2">
             <button
@@ -332,7 +368,7 @@
             >
               <Pencil size={13} />
             </button>
-            {#if v.name.toLowerCase() !== 'path'}
+            {#if !isProtectedEnvVar(v)}
               <button
                 type="button"
                 onclick={() => void deleteEnv(v)}
@@ -436,16 +472,59 @@
                 <div class="truncate font-mono text-[10.5px] text-ink-subtle">{item.command}</div>
               {/if}
             </div>
-            <button
-              type="button"
-              onclick={() => void toggleCtx(item)}
-              disabled={busy}
-              class="shrink-0 rounded-lg px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-40 {item.enabled
-                ? 'border border-border bg-surface text-ink-muted hover:border-danger/50 hover:text-danger'
-                : 'bg-accent text-white hover:opacity-90'}"
-            >
-              {item.enabled ? '禁用' : '恢复启用'}
-            </button>
+            {#if item.locked}
+              <span
+                title="系统核心基础右键项，已加锁防止误关"
+                class="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface px-2.5 py-1 text-[11px] text-ink-subtle ring-1 ring-border"
+              >
+                <Lock size={11} />
+                <span>核心保护</span>
+              </span>
+            {:else if item.supportsShift}
+              <div class="wd-seg inline-flex shrink-0 items-center rounded-lg p-0.5 text-[11px]" role="group" aria-label={`${item.label}显示模式`}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onclick={() => void setCtxMode(item, 'visible')}
+                  class="rounded-[6px] px-2 py-1 font-medium cursor-pointer disabled:opacity-45 {item.mode === 'visible'
+                    ? 'bg-ok text-white shadow-2xs'
+                    : 'text-ink-subtle hover:text-ink'}"
+                >
+                  显示
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onclick={() => void setCtxMode(item, 'shift')}
+                  class="rounded-[6px] px-2 py-1 font-medium cursor-pointer disabled:opacity-45 {item.mode === 'shift'
+                    ? 'bg-accent text-accent-ink shadow-2xs'
+                    : 'text-ink-subtle hover:text-ink'}"
+                >
+                  Shift+右键
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onclick={() => void setCtxMode(item, 'hidden')}
+                  class="rounded-[6px] px-2 py-1 font-medium cursor-pointer disabled:opacity-45 {item.mode === 'hidden'
+                    ? 'bg-danger/85 text-white shadow-2xs'
+                    : 'text-ink-subtle hover:text-ink'}"
+                >
+                  隐藏
+                </button>
+              </div>
+            {:else}
+              <button
+                type="button"
+                onclick={() => void setCtxMode(item, item.enabled ? 'hidden' : 'visible')}
+                disabled={busy}
+                class="shrink-0 rounded-lg px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-40 {item.enabled
+                  ? 'border border-border bg-surface text-ink-muted hover:border-danger/50 hover:text-danger'
+                  : 'bg-accent text-white hover:opacity-90'}"
+              >
+                {item.enabled ? '禁用' : '恢复启用'}
+              </button>
+            {/if}
           </div>
         {/each}
       </div>

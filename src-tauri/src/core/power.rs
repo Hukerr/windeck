@@ -40,7 +40,29 @@ pub const SUB_BUTTONS: &str = "4f971e89-eebd-4455-a8de-9e59040e7347";
 pub const SET_PBUTTONACTION: &str = "7648efa3-dd9c-4e3e-b566-50f929386280";
 pub const SET_SBUTTONACTION: &str = "96996bc0-ad50-47ec-923b-6f41874dd9eb";
 
+pub const BALANCED_SCHEME_GUID: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
+pub const HIGH_PERF_SCHEME_GUID: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+pub const POWER_SAVER_SCHEME_GUID: &str = "a1841308-3541-4fab-bc81-f71556f20b4a";
 pub const ULTIMATE_TEMPLATE_GUID: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+
+pub fn is_protected_scheme_guid(guid: &str) -> bool {
+    guid.eq_ignore_ascii_case(BALANCED_SCHEME_GUID)
+        || guid.eq_ignore_ascii_case(HIGH_PERF_SCHEME_GUID)
+        || guid.eq_ignore_ascii_case(POWER_SAVER_SCHEME_GUID)
+        || guid.eq_ignore_ascii_case(ULTIMATE_TEMPLATE_GUID)
+}
+
+pub(crate) fn validate_ac_cpu_bounds(min_pct: u64, max_pct: u64) -> AppResult<()> {
+    if min_pct > 100 || max_pct > 100 {
+        return Err(AppError::InvalidInput("处理器状态百分比必须在 0..=100 范围内".into()));
+    }
+    if min_pct > max_pct {
+        return Err(AppError::InvalidInput(format!(
+            "处理器最小状态 ({min_pct}%) 不能大于最大状态 ({max_pct}%)"
+        )));
+    }
+    Ok(())
+}
 
 pub fn is_valid_guid_str(s: &str) -> bool {
     let bytes = s.as_bytes();
@@ -215,19 +237,23 @@ mod win_pwr {
         Ok(plans)
     }
 
-    pub fn read_ac_u32(scheme: &GUID, subgroup: &str, setting: &str, default: u32) -> u32 {
+    pub fn read_ac_u32_checked(scheme: &GUID, subgroup: &str, setting: &str) -> Option<u32> {
         let (Ok(sg), Ok(st)) = (parse_guid(subgroup), parse_guid(setting)) else {
-            return default;
+            return None;
         };
         let mut val = 0u32;
         let err = unsafe {
             PowerReadACValueIndex(None, Some(scheme), Some(&sg), Some(&st), &mut val)
         };
         if err == ERROR_SUCCESS {
-            val
+            Some(val)
         } else {
-            default
+            None
         }
+    }
+
+    pub fn read_ac_u32(scheme: &GUID, subgroup: &str, setting: &str, default: u32) -> u32 {
+        read_ac_u32_checked(scheme, subgroup, setting).unwrap_or(default)
     }
 
     pub fn write_ac_u32(scheme_str: &str, subgroup: &str, setting: &str, val: u32) -> AppResult<()> {
@@ -263,6 +289,37 @@ pub fn set_active_scheme_direct(guid: &str) -> AppResult<()> {
     {
         let _ = guid;
         Err(AppError::System("仅支持 Windows".into()))
+    }
+}
+
+pub(crate) fn scheme_exists(guid: &str) -> bool {
+    if !is_valid_guid_str(guid) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        win_pwr::list_schemes()
+            .map(|plans| plans.iter().any(|p| p.guid.eq_ignore_ascii_case(guid)))
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub(crate) fn read_ac_timeouts_for_scheme(scheme_guid: &str) -> Option<(u32, u32)> {
+    #[cfg(windows)]
+    {
+        let g = win_pwr::parse_guid(scheme_guid).ok()?;
+        let vs = win_pwr::read_ac_u32_checked(&g, SUB_VIDEO, SET_VIDEOIDLE)?;
+        let ss = win_pwr::read_ac_u32_checked(&g, SUB_SLEEP, SET_STANDBYIDLE)?;
+        Some((vs, ss))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = scheme_guid;
+        None
     }
 }
 
@@ -376,6 +433,20 @@ pub fn query_power_requests_direct() -> AppResult<String> {
 }
 
 pub fn set_hibernate_direct(enabled: bool, mode: Option<&str>) -> AppResult<Value> {
+    let clean_mode = if enabled {
+        match mode {
+            Some("full") => Some("full"),
+            Some("reduced") => Some("reduced"),
+            Some(m) => return Err(AppError::InvalidInput(format!("不支持的休眠文件模式: {m}"))),
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    let prev_present = system_info::power_caps().hiber_file_present;
+    let prev_mode = read_hiber_file_mode();
+
     let flag = if enabled { "on" } else { "off" };
     let out = run_hidden_oem("powercfg.exe", &["/h", flag])?;
     if out.code != 0 {
@@ -385,27 +456,32 @@ pub fn set_hibernate_direct(enabled: bool, mode: Option<&str>) -> AppResult<Valu
             out.stdout.trim()
         )));
     }
-    if enabled {
-        if let Some(m) = mode {
-            let clean = match m {
-                "full" => "full",
-                "reduced" => "reduced",
-                _ => return Err(AppError::InvalidInput(format!("不支持的休眠文件模式: {m}"))),
-            };
-            let out2 = run_hidden_oem("powercfg.exe", &["/h", "/type", clean])?;
-            if out2.code != 0 {
-                return Err(AppError::System(format!(
-                    "设置休眠文件模式失败: {} {}",
-                    out2.stderr.trim(),
-                    out2.stdout.trim()
-                )));
+    if let Some(clean) = clean_mode {
+        let out2 = run_hidden_oem("powercfg.exe", &["/h", "/type", clean])?;
+        if out2.code != 0 {
+            // Compensating rollback so a failed `/h /type` doesn't leave hibernate unexpectedly changed.
+            if !prev_present {
+                let _ = run_hidden_oem("powercfg.exe", &["/h", "off"]);
+            } else if matches!(prev_mode.as_str(), "full" | "reduced") {
+                let _ = run_hidden_oem("powercfg.exe", &["/h", "/type", &prev_mode]);
             }
+            return Err(AppError::System(format!(
+                "设置休眠文件模式失败（已回滚至原休眠状态）: {} {}",
+                out2.stderr.trim(),
+                out2.stdout.trim()
+            )));
         }
     }
-    Ok(json!({ "enabled": enabled, "mode": mode }))
+    Ok(json!({ "enabled": enabled, "mode": clean_mode }))
 }
 
 pub fn set_fast_startup_direct(enabled: bool) -> AppResult<Value> {
+    if enabled && !system_info::power_caps().hiber_file_present {
+        return Err(AppError::InvalidInput(
+            "开启 Windows 快速启动需要先启用系统休眠 (hiberfil.sys)，请先开启休眠或精简休眠模式"
+                .into(),
+        ));
+    }
     #[cfg(windows)]
     {
         use crate::core::win_util::reg;
@@ -474,6 +550,19 @@ pub fn power_scheme_op_direct(op: &str, guid: &str) -> AppResult<Value> {
             Ok(json!({ "createdGuid": created_guid, "raw": out.stdout.trim() }))
         }
         "delete" => {
+            if is_protected_scheme_guid(guid) {
+                return Err(AppError::InvalidInput(
+                    "内置系统电源方案禁止删除".into(),
+                ));
+            }
+            #[cfg(windows)]
+            if let Ok(active) = win_pwr::get_active_scheme_guid() {
+                if win_pwr::format_guid(&active).eq_ignore_ascii_case(guid) {
+                    return Err(AppError::InvalidInput(
+                        "当前正在使用的活动电源方案禁止删除，请先切换至其他方案".into(),
+                    ));
+                }
+            }
             let out = run_hidden_oem("powercfg.exe", &["/delete", guid])?;
             if out.code != 0 {
                 return Err(AppError::System(format!(
@@ -550,7 +639,11 @@ pub fn get_power_state(keep_awake_mode: KeepAwakeMode) -> AppResult<PowerStateSn
     let has_ultimate_plan = plans.iter().any(|p| p.is_ultimate);
 
     let caps = system_info::power_caps();
-    let hiber_file_bytes = locked_file_size(r"C:\hiberfil.sys");
+    let sys_drive = std::env::var("SystemDrive")
+        .ok()
+        .filter(|s| s.len() == 2 && s.ends_with(':'))
+        .unwrap_or_else(|| "C:".into());
+    let hiber_file_bytes = locked_file_size(&format!(r"{sys_drive}\hiberfil.sys"));
     let hiber_file_mode = read_hiber_file_mode();
     let self_elevated = system_info::is_current_process_elevated();
 
@@ -769,7 +862,7 @@ impl ActionHandler for PowerUnlockUltimateAction {
             id: "power.scheme.unlock_ultimate".into(),
             module: "power".into(),
             title: "解锁「卓越性能」电源方案".into(),
-            description: "基于 Windows 内置模板 e9a42b02-... 复制出卓越性能方案，回滚时可删除".into(),
+            description: "基于 Windows 内置模板 e9a42b02-... 复制出卓越性能方案（不支持自动回滚，可在系统电源选项中管理）".into(),
             risk: RiskLevel::Elevated,
             requires_elevation: true,
             reversible: false,
@@ -880,6 +973,16 @@ impl ActionHandler for PowerAcSettingsSetAction {
     fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
         let (scheme, ac) = read_current_ac_settings()?;
         let cur = Self::current_map(&ac);
+        let eff_min = input
+            .get("cpuMinPct")
+            .and_then(Value::as_u64)
+            .unwrap_or(ac.cpu_min_pct as u64);
+        let eff_max = input
+            .get("cpuMaxPct")
+            .and_then(Value::as_u64)
+            .unwrap_or(ac.cpu_max_pct as u64);
+        validate_ac_cpu_bounds(eff_min, eff_max)?;
+
         let mut before_changed = serde_json::Map::new();
         let mut after_changed = serde_json::Map::new();
         let mut labels = Vec::new();
@@ -919,35 +1022,71 @@ impl ActionHandler for PowerAcSettingsSetAction {
     fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
         let (scheme, ac) = read_current_ac_settings()?;
         let cur = Self::current_map(&ac);
-        let mut applied = serde_json::Map::new();
-        let mut labels = Vec::new();
-        let mut used_elev = false;
+        let eff_min = input
+            .get("cpuMinPct")
+            .and_then(Value::as_u64)
+            .unwrap_or(ac.cpu_min_pct as u64);
+        let eff_max = input
+            .get("cpuMaxPct")
+            .and_then(Value::as_u64)
+            .unwrap_or(ac.cpu_max_pct as u64);
+        validate_ac_cpu_bounds(eff_min, eff_max)?;
 
+        // Validate all requested fields before mutating any setting.
+        let mut plan: Vec<(&'static str, &'static str, &'static str, &'static str, u32, u32)> =
+            Vec::new();
         for &(key, sg, st, label, max_v) in Self::field_defs() {
             let Some(raw) = input.get(key).and_then(Value::as_u64) else {
                 continue;
             };
             if raw > max_v as u64 {
-                return Err(AppError::InvalidInput(format!("{label} 超出允许范围")));
+                return Err(AppError::InvalidInput(format!("{label} 超出允许范围 (0..={max_v})")));
             }
             let next_v = raw as u32;
             let prev_v = cur.get(key).and_then(Value::as_u64).unwrap_or(0) as u32;
-            if prev_v == next_v {
-                continue;
+            if prev_v != next_v {
+                plan.push((key, sg, st, label, prev_v, next_v));
             }
-            match write_ac_setting_direct(&scheme, sg, st, next_v) {
-                Ok(()) => {}
+        }
+
+        let mut applied = serde_json::Map::new();
+        let mut applied_prev: Vec<(&'static str, &'static str, u32)> = Vec::new();
+        let mut labels = Vec::new();
+        let mut used_elev = false;
+
+        for (key, sg, st, label, prev_v, next_v) in plan {
+            let write_res = match write_ac_setting_direct(&scheme, sg, st, next_v) {
+                Ok(()) => Ok(()),
                 Err(AppError::ElevationRequired(_)) => {
-                    ctx.elevated.execute(ElevatedCommand::SetPowerAcValue {
-                        scheme_guid: scheme.clone(),
-                        subgroup_guid: sg.into(),
-                        setting_guid: st.into(),
-                        value: next_v,
-                    })?;
                     used_elev = true;
+                    ctx.elevated
+                        .execute(ElevatedCommand::SetPowerAcValue {
+                            scheme_guid: scheme.clone(),
+                            subgroup_guid: sg.into(),
+                            setting_guid: st.into(),
+                            value: next_v,
+                        })
+                        .map(|_| ())
                 }
-                Err(e) => return Err(e),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = write_res {
+                // Compensating rollback in reverse order for all earlier AC writes in this batch.
+                for (r_sg, r_st, r_prev) in applied_prev.into_iter().rev() {
+                    if let Err(AppError::ElevationRequired(_)) =
+                        write_ac_setting_direct(&scheme, r_sg, r_st, r_prev)
+                    {
+                        let _ = ctx.elevated.execute(ElevatedCommand::SetPowerAcValue {
+                            scheme_guid: scheme.clone(),
+                            subgroup_guid: r_sg.into(),
+                            setting_guid: r_st.into(),
+                            value: r_prev,
+                        });
+                    }
+                }
+                return Err(e);
             }
+            applied_prev.push((sg, st, prev_v));
             applied.insert(key.into(), json!(next_v));
             labels.push(format!("{label}: {prev_v} -> {next_v}"));
         }
@@ -1023,6 +1162,7 @@ impl ActionHandler for PowerHibernateSetAction {
         Ok(json!({
             "enabled": caps.hiber_file_present,
             "mode": read_hiber_file_mode(),
+            "fastStartupEnabled": caps.fast_startup_enabled,
         }))
     }
 
@@ -1109,10 +1249,17 @@ impl ActionHandler for PowerHibernateSetAction {
             .and_then(Value::as_str)
             .filter(|m| matches!(*m, "full" | "reduced"))
             .map(str::to_string);
+        let prev_fast_startup = snapshot
+            .get("fastStartupEnabled")
+            .and_then(Value::as_bool);
         let res = ctx.elevated.execute(ElevatedCommand::SetHibernate {
             enabled: prev_en,
             mode: if prev_en { prev_mode } else { None },
         })?;
+        if prev_en && prev_fast_startup == Some(true) {
+            ctx.elevated
+                .execute(ElevatedCommand::SetFastStartup { enabled: true })?;
+        }
         Ok((
             format!("已恢复休眠状态为：{}", if prev_en { "启用" } else { "关闭" }),
             res,
@@ -1146,6 +1293,12 @@ impl ActionHandler for PowerFastStartupSetAction {
             .get("enabled")
             .and_then(Value::as_bool)
             .ok_or_else(|| AppError::InvalidInput("缺少 enabled".into()))?;
+        if enabled && !system_info::power_caps().hiber_file_present {
+            return Err(AppError::InvalidInput(
+                "开启 Windows 快速启动需要先启用系统休眠 (hiberfil.sys)，请先开启休眠或精简休眠模式"
+                    .into(),
+            ));
+        }
         let before = self.read_state(ctx)?;
         let cur = before.get("enabled").and_then(Value::as_bool).unwrap_or(false);
         Ok(ActionPreview {
@@ -1165,6 +1318,12 @@ impl ActionHandler for PowerFastStartupSetAction {
             .get("enabled")
             .and_then(Value::as_bool)
             .ok_or_else(|| AppError::InvalidInput("缺少 enabled".into()))?;
+        if enabled && !system_info::power_caps().hiber_file_present {
+            return Err(AppError::InvalidInput(
+                "开启 Windows 快速启动需要先启用系统休眠 (hiberfil.sys)，请先开启休眠或精简休眠模式"
+                    .into(),
+            ));
+        }
         ctx.elevated
             .execute(ElevatedCommand::SetFastStartup { enabled })?;
         Ok((
@@ -1305,5 +1464,24 @@ mod tests {
     fn allowed_power_setting_rejects_unknown_guids() {
         assert!(is_allowed_power_setting(SUB_SLEEP, SET_RTCWAKE));
         assert!(!is_allowed_power_setting(SUB_SLEEP, "00000000-0000-0000-0000-000000000000"));
+    }
+
+    #[test]
+    fn protected_builtin_schemes_cannot_be_deleted() {
+        assert!(is_protected_scheme_guid(BALANCED_SCHEME_GUID));
+        assert!(is_protected_scheme_guid(HIGH_PERF_SCHEME_GUID));
+        assert!(is_protected_scheme_guid(POWER_SAVER_SCHEME_GUID));
+        assert!(is_protected_scheme_guid(ULTIMATE_TEMPLATE_GUID));
+        assert!(power_scheme_op_direct("delete", BALANCED_SCHEME_GUID).is_err());
+        assert!(power_scheme_op_direct("delete", HIGH_PERF_SCHEME_GUID).is_err());
+        assert!(power_scheme_op_direct("delete", POWER_SAVER_SCHEME_GUID).is_err());
+    }
+
+    #[test]
+    fn ac_cpu_bounds_reject_min_greater_than_max() {
+        assert!(validate_ac_cpu_bounds(5, 100).is_ok());
+        assert!(validate_ac_cpu_bounds(100, 100).is_ok());
+        assert!(validate_ac_cpu_bounds(80, 50).is_err());
+        assert!(validate_ac_cpu_bounds(0, 101).is_err());
     }
 }

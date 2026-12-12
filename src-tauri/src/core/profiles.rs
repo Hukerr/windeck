@@ -348,7 +348,8 @@ impl ActionHandler for ProfileApplyAction {
     }
     fn read_state(&self, ctx: &ExecutionContext<'_>) -> AppResult<Value> {
         let cur_awake = *ctx.keep_awake.read();
-        let pwr_snap = power::get_power_state(cur_awake).ok();
+        let cur_ac = power::read_current_ac_settings().ok();
+        let plan_name = power::get_active_plan_name();
         let app_tw = tweaks::read_appearance_tweaks();
         let last_id = ctx
             .store
@@ -357,10 +358,10 @@ impl ActionHandler for ProfileApplyAction {
             .flatten()
             .and_then(|s| serde_json::from_str::<String>(&s).ok());
         Ok(json!({
-            "planGuid": pwr_snap.as_ref().map(|s| s.active_plan_guid.clone()),
-            "planName": pwr_snap.as_ref().map(|s| s.active_plan_name.clone()),
-            "videoIdleSecs": pwr_snap.as_ref().map(|s| s.ac.video_idle_secs),
-            "standbyIdleSecs": pwr_snap.as_ref().map(|s| s.ac.standby_idle_secs),
+            "planGuid": cur_ac.as_ref().map(|(g, _)| g.clone()),
+            "planName": plan_name,
+            "videoIdleSecs": cur_ac.as_ref().map(|(_, ac)| ac.video_idle_secs),
+            "standbyIdleSecs": cur_ac.as_ref().map(|(_, ac)| ac.standby_idle_secs),
             "keepAwake": cur_awake.as_str(),
             "appLightTheme": app_tw.app_light_theme,
             "systemLightTheme": app_tw.system_light_theme,
@@ -376,6 +377,22 @@ impl ActionHandler for ProfileApplyAction {
             .into_iter()
             .find(|p| p.id == id)
             .ok_or_else(|| AppError::NotFound(format!("未找到场景方案: {id}")))?;
+        let mut before = self.read_state(ctx)?;
+        if let Some(ref hint) = profile.power_plan {
+            let target_guid = resolve_plan_guid(hint);
+            if power::scheme_exists(&target_guid) {
+                if let Some(obj) = before.as_object_mut() {
+                    obj.insert("targetPlanGuid".into(), json!(target_guid));
+                    if let Some((tvs, tss)) = power::read_ac_timeouts_for_scheme(&target_guid) {
+                        obj.insert("targetVideoIdleSecs".into(), json!(tvs));
+                        obj.insert("targetStandbyIdleSecs".into(), json!(tss));
+                    }
+                }
+            } else if let Some(obj) = before.as_object_mut() {
+                obj.insert("targetPlanGuid".into(), Value::Null);
+                obj.insert("targetPlanMissing".into(), json!(target_guid));
+            }
+        }
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
@@ -383,7 +400,7 @@ impl ActionHandler for ProfileApplyAction {
             risk: RiskLevel::Safe,
             requires_elevation: false,
             changed: true,
-            before: self.read_state(ctx)?,
+            before,
             after: serde_json::to_value(&profile)?,
         })
     }
@@ -396,13 +413,14 @@ impl ActionHandler for ProfileApplyAction {
         let mut used_elev = false;
         let mut steps = Vec::new();
 
-        // 1. Switch power scheme if requested.
-        let mut active_guid = power::get_power_state(*ctx.keep_awake.read())
-            .map(|s| s.active_plan_guid)
-            .unwrap_or_else(|_| GUID_BALANCED.into());
+        // 1. Switch power scheme if requested. Never silently overwrite Balanced timeouts
+        //    when the requested scheme does not exist on this PC (e.g. Modern Standby S0).
+        let (mut active_guid, _) = power::read_current_ac_settings()?;
+        let mut allow_timeout_write = true;
         if let Some(ref hint) = profile.power_plan {
             let target_guid = resolve_plan_guid(hint);
-            if power::set_active_scheme_direct(&target_guid).is_ok() {
+            if power::scheme_exists(&target_guid) {
+                power::set_active_scheme_direct(&target_guid)?;
                 active_guid = target_guid;
                 let lbl = match hint.as_str() {
                     "balanced" => "平衡",
@@ -411,6 +429,9 @@ impl ActionHandler for ProfileApplyAction {
                     _ => "自定义电源",
                 };
                 steps.push(format!("电源={lbl}"));
+            } else {
+                allow_timeout_write = false;
+                steps.push(format!("本机未安装目标电源方案({hint})，已跳过方案切换与超时覆写"));
             }
         }
 
@@ -421,9 +442,10 @@ impl ActionHandler for ProfileApplyAction {
             steps.push(format!("防休眠={}", mode.label()));
         }
 
-        // 3. Optional AC video / standby timeouts.
-        if let Some(vs) = profile.video_idle_secs {
-            if let Ok(e) = set_ac_value_maybe_elevated(ctx, &active_guid, SUB_VIDEO, SET_VIDEOIDLE, vs) {
+        // 3. Optional AC video / standby timeouts (only applied to the targeted scheme).
+        if allow_timeout_write {
+            if let Some(vs) = profile.video_idle_secs {
+                let e = set_ac_value_maybe_elevated(ctx, &active_guid, SUB_VIDEO, SET_VIDEOIDLE, vs)?;
                 used_elev |= e;
                 steps.push(if vs == 0 {
                     "从不息屏".into()
@@ -431,9 +453,8 @@ impl ActionHandler for ProfileApplyAction {
                     format!("{}分息屏", vs / 60)
                 });
             }
-        }
-        if let Some(ss) = profile.standby_idle_secs {
-            if let Ok(e) = set_ac_value_maybe_elevated(ctx, &active_guid, SUB_SLEEP, SET_STANDBYIDLE, ss) {
+            if let Some(ss) = profile.standby_idle_secs {
+                let e = set_ac_value_maybe_elevated(ctx, &active_guid, SUB_SLEEP, SET_STANDBYIDLE, ss)?;
                 used_elev |= e;
                 steps.push(if ss == 0 {
                     "从不睡眠".into()
@@ -446,19 +467,19 @@ impl ActionHandler for ProfileApplyAction {
         // 4. Optional Windows light/dark theme.
         if let Some(ref th) = profile.windows_theme {
             if th == "light" || th == "dark" {
-                let _ = tweaks::write_appearance_tweak("windowsThemeLight", th == "light");
+                tweaks::write_appearance_tweak("windowsThemeLight", th == "light")?;
                 steps.push(if th == "light" { "浅色主题".into() } else { "深色主题".into() });
             }
         }
 
         // 5. Optional Win11 EcoQoS background process throttling.
         if let Some(eco) = profile.ecoqos_auto {
-            if crate::core::ecoqos::set_auto_enabled(ctx.store, eco).is_ok() {
-                steps.push(if eco { "开启后台效率节流".into() } else { "关闭后台节流".into() });
-            }
+            crate::core::ecoqos::set_auto_enabled(ctx.store, eco)?;
+            steps.push(if eco { "开启后台效率节流".into() } else { "关闭后台节流".into() });
         }
 
-        let _ = ctx.store.set_kv(LAST_PROFILE_KV, &serde_json::to_string(&profile.id)?);
+        ctx.store
+            .set_kv(LAST_PROFILE_KV, &serde_json::to_string(&profile.id)?)?;
         let msg = if steps.is_empty() {
             format!("已应用「{}」场景", profile.name)
         } else {
@@ -468,16 +489,46 @@ impl ActionHandler for ProfileApplyAction {
     }
     fn rollback(&self, snap: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
         let mut used_elev = false;
-        if let Some(guid) = snap["planGuid"].as_str() {
-            let _ = power::set_active_scheme_direct(guid);
+        let mut errs: Vec<String> = Vec::new();
+        let orig_guid = snap["planGuid"].as_str();
+
+        // Restore the target scheme's original timeouts first when it differed from the original scheme.
+        if let Some(t_guid) = snap["targetPlanGuid"].as_str() {
+            let differs = orig_guid
+                .map(|g| !g.eq_ignore_ascii_case(t_guid))
+                .unwrap_or(true);
+            if differs && power::scheme_exists(t_guid) {
+                if let Some(vs) = snap["targetVideoIdleSecs"].as_u64() {
+                    match set_ac_value_maybe_elevated(ctx, t_guid, SUB_VIDEO, SET_VIDEOIDLE, vs as u32)
+                    {
+                        Ok(e) => used_elev |= e,
+                        Err(e) => errs.push(format!("恢复目标方案息屏超时失败: {e}")),
+                    }
+                }
+                if let Some(ss) = snap["targetStandbyIdleSecs"].as_u64() {
+                    match set_ac_value_maybe_elevated(ctx, t_guid, SUB_SLEEP, SET_STANDBYIDLE, ss as u32)
+                    {
+                        Ok(e) => used_elev |= e,
+                        Err(e) => errs.push(format!("恢复目标方案睡眠超时失败: {e}")),
+                    }
+                }
+            }
+        }
+
+        if let Some(guid) = orig_guid {
+            if let Err(e) = power::set_active_scheme_direct(guid) {
+                errs.push(format!("恢复原电源方案失败: {e}"));
+            }
             if let Some(vs) = snap["videoIdleSecs"].as_u64() {
-                if let Ok(e) = set_ac_value_maybe_elevated(ctx, guid, SUB_VIDEO, SET_VIDEOIDLE, vs as u32) {
-                    used_elev |= e;
+                match set_ac_value_maybe_elevated(ctx, guid, SUB_VIDEO, SET_VIDEOIDLE, vs as u32) {
+                    Ok(e) => used_elev |= e,
+                    Err(e) => errs.push(format!("恢复原息屏超时失败: {e}")),
                 }
             }
             if let Some(ss) = snap["standbyIdleSecs"].as_u64() {
-                if let Ok(e) = set_ac_value_maybe_elevated(ctx, guid, SUB_SLEEP, SET_STANDBYIDLE, ss as u32) {
-                    used_elev |= e;
+                match set_ac_value_maybe_elevated(ctx, guid, SUB_SLEEP, SET_STANDBYIDLE, ss as u32) {
+                    Ok(e) => used_elev |= e,
+                    Err(e) => errs.push(format!("恢复原睡眠超时失败: {e}")),
                 }
             }
         }
@@ -487,20 +538,36 @@ impl ActionHandler for ProfileApplyAction {
                 "system_and_display" => KeepAwakeMode::SystemAndDisplay,
                 _ => KeepAwakeMode::Off,
             };
-            let _ = system_info::apply_keep_awake(mode);
-            *ctx.keep_awake.write() = mode;
+            match system_info::apply_keep_awake(mode) {
+                Ok(()) => *ctx.keep_awake.write() = mode,
+                Err(e) => errs.push(format!("恢复防休眠状态失败: {e}")),
+            }
         }
         if let Some(al) = snap["appLightTheme"].as_bool() {
-            let _ = tweaks::write_appearance_tweak("appLightTheme", al);
+            if let Err(e) = tweaks::write_appearance_tweak("appLightTheme", al) {
+                errs.push(format!("恢复应用主题失败: {e}"));
+            }
         }
         if let Some(sl) = snap["systemLightTheme"].as_bool() {
-            let _ = tweaks::write_appearance_tweak("systemLightTheme", sl);
+            if let Err(e) = tweaks::write_appearance_tweak("systemLightTheme", sl) {
+                errs.push(format!("恢复系统主题失败: {e}"));
+            }
         }
         if let Some(prev_eco) = snap["ecoqosAuto"].as_bool() {
-            let _ = crate::core::ecoqos::set_auto_enabled(ctx.store, prev_eco);
+            if let Err(e) = crate::core::ecoqos::set_auto_enabled(ctx.store, prev_eco) {
+                errs.push(format!("恢复效率模式状态失败: {e}"));
+            }
         }
         if let Some(prev_id) = snap["lastProfileId"].as_str() {
-            let _ = ctx.store.set_kv(LAST_PROFILE_KV, &serde_json::to_string(prev_id)?);
+            if let Err(e) = ctx.store.set_kv(LAST_PROFILE_KV, &serde_json::to_string(prev_id)?) {
+                errs.push(format!("恢复最近场景记录失败: {e}"));
+            }
+        }
+        if !errs.is_empty() {
+            return Err(AppError::System(format!(
+                "场景回滚部分失败：{}",
+                errs.join("；")
+            )));
         }
         Ok(("已还原切换场景前的电源与防休眠状态".into(), snap.clone(), used_elev))
     }
@@ -575,14 +642,35 @@ impl ActionHandler for ProfileSaveAction {
         Ok((format!("已保存自定义场景「{name}」"), serde_json::to_value(saved)?, false))
     }
     fn rollback(&self, snap: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let cur = ctx.store.list_custom_profiles()?;
-        for p in cur {
-            let _ = ctx.store.delete_custom_profile(&p.id);
-        }
-        let prev: Vec<SceneProfile> = serde_json::from_value(snap["profiles"].clone())?;
-        for p in prev {
-            let _ = ctx.store.upsert_custom_profile(p);
-        }
+        // Parse & validate snapshot BEFORE deleting any existing custom profiles.
+        let prev_val = snap
+            .get("profiles")
+            .cloned()
+            .ok_or_else(|| AppError::RollbackUnavailable("快照缺少 profiles 字段".into()))?;
+        let prev: Vec<SceneProfile> = serde_json::from_value(prev_val)
+            .map_err(|e| AppError::RollbackUnavailable(format!("场景快照格式无效: {e}")))?;
+
+        ctx.store.with_transaction(|tx| {
+            tx.execute("DELETE FROM profiles", [])?;
+            let now = chrono::Utc::now().to_rfc3339();
+            for mut p in prev {
+                if p.id.trim().is_empty() {
+                    p.id = format!("custom_{}", uuid::Uuid::new_v4().simple());
+                }
+                p.builtin = false;
+                let updated = p.updated_at.clone().unwrap_or_else(|| now.clone());
+                p.updated_at = Some(updated.clone());
+                let actions_json = serde_json::to_string(&p)?;
+                tx.execute(
+                    r#"
+                    INSERT INTO profiles(id, name, description, actions_json, created_at, updated_at)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    "#,
+                    rusqlite::params![p.id, p.name, p.description, actions_json, updated, updated],
+                )?;
+            }
+            Ok(())
+        })?;
         Ok(("已还原自定义场景列表".into(), snap.clone(), false))
     }
 }
@@ -628,5 +716,64 @@ impl ActionHandler for ProfileDeleteAction {
     }
     fn rollback(&self, snap: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
         ProfileSaveAction.rollback(snap, ctx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::actions::ElevatedExecutor;
+    use parking_lot::RwLock;
+
+    struct NoopElevated;
+    impl ElevatedExecutor for NoopElevated {
+        fn execute(&self, _cmd: ElevatedCommand) -> AppResult<Value> {
+            Err(AppError::ElevationRequired("test noop".into()))
+        }
+    }
+
+    #[test]
+    fn profile_save_rollback_preserves_existing_on_corrupt_snapshot() {
+        let store = Store::open_in_memory().unwrap();
+        let saved = store
+            .upsert_custom_profile(SceneProfile {
+                id: "custom_keep".into(),
+                name: "保留场景".into(),
+                description: "desc".into(),
+                badge: "自定义".into(),
+                icon: "sparkles".into(),
+                builtin: false,
+                power_plan: Some("balanced".into()),
+                keep_awake: Some(KeepAwakeMode::Off),
+                video_idle_secs: Some(600),
+                standby_idle_secs: Some(1800),
+                windows_theme: None,
+                ecoqos_auto: None,
+                updated_at: None,
+            })
+            .unwrap();
+        assert_eq!(saved.id, "custom_keep");
+
+        let elevated = NoopElevated;
+        let keep_awake = RwLock::new(KeepAwakeMode::Off);
+        let pending_power = RwLock::new(None);
+        let ctx = ExecutionContext {
+            store: &store,
+            elevated: &elevated,
+            keep_awake: &keep_awake,
+            pending_power: &pending_power,
+        };
+
+        // Invalid snapshot must fail BEFORE deleting existing custom profiles.
+        let bad_snap = json!({ "profiles": "not-an-array" });
+        assert!(ProfileSaveAction.rollback(&bad_snap, &ctx).is_err());
+        let still_there = store.list_custom_profiles().unwrap();
+        assert_eq!(still_there.len(), 1);
+        assert_eq!(still_there[0].id, "custom_keep");
+
+        // Valid snapshot replaces profiles atomically.
+        let good_snap = json!({ "profiles": [] });
+        assert!(ProfileSaveAction.rollback(&good_snap, &ctx).is_ok());
+        assert!(store.list_custom_profiles().unwrap().is_empty());
     }
 }

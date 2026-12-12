@@ -56,6 +56,9 @@
   });
 
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
+  let fastStartupBlocked = $derived(
+    !!pwr && !pwr.caps.hiberFilePresent && !pwr.caps.fastStartupEnabled
+  );
 
   const timeoutPresets = [
     { secs: 0, label: '从不' },
@@ -862,6 +865,9 @@
               <div class="text-[13.5px] font-medium text-ink">快速开机</div>
               <div class="text-[12px] text-ink-subtle leading-relaxed">
                 让关机后的下次开机更快；如果你打算用手机或局域网<strong>远程开机（WOL）</strong>，建议关掉这项。
+                {#if fastStartupBlocked}
+                  <span class="block text-warn mt-0.5">需先开启上方“深度休眠功能”才能启用快速开机。</span>
+                {/if}
               </div>
             </div>
             <button
@@ -869,9 +875,10 @@
               role="switch"
               aria-checked={!!pwr.caps.fastStartupEnabled}
               aria-label="切换快速开机"
+              title={fastStartupBlocked ? '需先开启系统休眠，才能启用快速开机' : ''}
               onclick={() => void setFastStartup(!pwr!.caps.fastStartupEnabled)}
-              disabled={!!appStore.busyLabel}
-              class="relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 {pwr.caps.fastStartupEnabled
+              disabled={!!appStore.busyLabel || fastStartupBlocked}
+              class="relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 {pwr.caps.fastStartupEnabled
                 ? 'bg-accent'
                 : 'bg-border-strong'}"
             >
@@ -1233,6 +1240,11 @@
               min="0"
               max="100"
               bind:value={draft.cpuMinPct}
+              oninput={() => {
+                if (draft && draft.cpuMinPct > draft.cpuMaxPct) {
+                  draft.cpuMaxPct = draft.cpuMinPct;
+                }
+              }}
               class="w-full accent-accent"
             />
           </div>
@@ -1248,6 +1260,11 @@
               min="10"
               max="100"
               bind:value={draft.cpuMaxPct}
+              oninput={() => {
+                if (draft && draft.cpuMaxPct < draft.cpuMinPct) {
+                  draft.cpuMinPct = draft.cpuMaxPct;
+                }
+              }}
               class="w-full accent-accent"
             />
           </div>
@@ -1324,6 +1341,9 @@
               <div class="text-[13px] font-medium text-ink">Windows 快速启动 (Hiberboot)</div>
               <div class="text-[12px] text-ink-subtle">
                 关机时保存内核会话以加快开机；若需 <strong>S5 WOL 网络唤醒</strong>，建议关闭此项。
+                {#if fastStartupBlocked}
+                  <span class="block text-warn mt-0.5">需先启用上方系统休眠 (hiberfil.sys) 后才能开启快速启动。</span>
+                {/if}
               </div>
             </div>
             <button
@@ -1331,9 +1351,10 @@
               role="switch"
               aria-checked={!!pwr.caps.fastStartupEnabled}
               aria-label="切换 Windows 快速启动"
+              title={fastStartupBlocked ? '需先启用系统休眠 (hiberfil.sys) 后才能开启快速启动' : ''}
               onclick={() => void setFastStartup(!pwr!.caps.fastStartupEnabled)}
-              disabled={!!appStore.busyLabel}
-              class="relative mt-0.5 inline-flex h-5.5 w-10 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 {pwr.caps.fastStartupEnabled
+              disabled={!!appStore.busyLabel || fastStartupBlocked}
+              class="relative mt-0.5 inline-flex h-5.5 w-10 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 {pwr.caps.fastStartupEnabled
                 ? 'bg-accent'
                 : 'bg-border-strong'}"
             >

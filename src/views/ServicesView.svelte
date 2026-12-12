@@ -355,9 +355,7 @@
                       class="rounded-lg border border-border bg-surface px-2 py-1 text-[12px] text-ink outline-none focus:border-accent"
                     >
                       <option value="auto">开机自动</option>
-                      {#if !isSimple}
-                        <option value="delayed">延迟自动</option>
-                      {/if}
+                      <option value="delayed">延迟自动</option>
                       <option value="manual">按需手动</option>
                       <option value="disabled">已禁用</option>
                     </select>

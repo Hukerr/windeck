@@ -10,7 +10,7 @@ use crate::core::types::{
     StorageItem, SystemPerfTweaks, TweaksSnapshot, WslConfigData, WslDistro, WslSnapshot,
 };
 use crate::core::win_util::{
-    broadcast_setting_change, dir_size_limited, expand_env_vars, locked_file_size, run_hidden_oem,
+    broadcast_setting_change, dir_size_limited, locked_file_size, run_hidden_oem,
 };
 
 const CLASSIC_MENU_CLSID: &str =
@@ -50,7 +50,54 @@ const HVCI_KEY: &str =
 const SYSTEM_ENV_KEY: &str =
     r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
 
+fn normalize_path_for_compare(p: &str) -> String {
+    p.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+/// Validates that a System PATH string is non-empty, within 32767 chars, and retains
+/// `%SystemRoot%\system32` (or its expanded equivalent) so core Windows binaries keep working.
+pub fn validate_system_path_safe(value: &str) -> AppResult<()> {
+    if value.len() > 32767 {
+        return Err(AppError::InvalidInput("系统 PATH 长度不能超过 32767 字符".into()));
+    }
+    if value.trim().is_empty() {
+        return Err(AppError::InvalidInput("禁止将系统 PATH 清空".into()));
+    }
+    let env_map = crate::core::tweaks_extra::read_fresh_env_map();
+    let sys_root = env_map
+        .get("SYSTEMROOT")
+        .or_else(|| env_map.get("WINDIR"))
+        .cloned()
+        .unwrap_or_else(|| r"C:\Windows".to_string());
+    let expected_sys32 = normalize_path_for_compare(&format!(r"{sys_root}\system32"));
+
+    let has_system32 = value.split(';').any(|part| {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let raw_norm = normalize_path_for_compare(trimmed);
+        if raw_norm == r"%systemroot%\system32" || raw_norm == r"%windir%\system32" {
+            return true;
+        }
+        let expanded = crate::core::tweaks_extra::expand_env_vars_with_map(trimmed, &env_map);
+        normalize_path_for_compare(&expanded) == expected_sys32
+    });
+
+    if !has_system32 {
+        return Err(AppError::InvalidInput(
+            "安全保护：系统 PATH 必须保留 %SystemRoot%\\system32（否则将导致命令行与系统组件无法运行），已拒绝保存"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn parse_path_entries(raw_path: &str) -> Vec<PathEntry> {
+    let env_map = crate::core::tweaks_extra::read_fresh_env_map();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for part in raw_path.split(';') {
@@ -58,12 +105,15 @@ pub fn parse_path_entries(raw_path: &str) -> Vec<PathEntry> {
         if trimmed.is_empty() {
             continue;
         }
-        let expanded = expand_env_vars(trimmed);
-        let norm = expanded
-            .trim_end_matches(['\\', '/'])
-            .to_lowercase();
+        let expanded = crate::core::tweaks_extra::expand_env_vars_with_map(trimmed, &env_map);
+        let norm = normalize_path_for_compare(&expanded);
         let is_duplicate = !seen.insert(norm);
-        let exists = Path::new(&expanded).exists();
+        // Treat PermissionDenied as existing so restricted directories are not falsely flagged broken.
+        let exists = match std::fs::metadata(&expanded) {
+            Ok(_) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => true,
+            Err(_) => false,
+        };
         out.push(PathEntry {
             raw: trimmed.to_string(),
             expanded,
@@ -74,33 +124,28 @@ pub fn parse_path_entries(raw_path: &str) -> Vec<PathEntry> {
     out
 }
 
-fn read_raw_path(scope: &str) -> String {
+fn read_raw_path_opt(scope: &str) -> Option<String> {
     #[cfg(windows)]
     {
         use crate::core::win_util::reg;
         match scope {
-            "system" => reg::read_string(RegHive::Hklm, SYSTEM_ENV_KEY, "Path", false)
-                .map(|(s, _)| s)
-                .unwrap_or_default(),
-            _ => reg::read_string(RegHive::Hkcu, "Environment", "Path", false)
-                .map(|(s, _)| s)
-                .unwrap_or_default(),
+            "system" => reg::read_string(RegHive::Hklm, SYSTEM_ENV_KEY, "Path", false).map(|(s, _)| s),
+            _ => reg::read_string(RegHive::Hkcu, "Environment", "Path", false).map(|(s, _)| s),
         }
     }
     #[cfg(not(windows))]
     {
         let _ = scope;
-        String::new()
+        None
     }
 }
 
+fn read_raw_path(scope: &str) -> String {
+    read_raw_path_opt(scope).unwrap_or_default()
+}
+
 pub fn set_system_path_direct(value: &str) -> AppResult<Value> {
-    if value.len() > 32767 {
-        return Err(AppError::InvalidInput("系统 PATH 长度不能超过 32767 字符".into()));
-    }
-    if value.trim().is_empty() {
-        return Err(AppError::InvalidInput("禁止将系统 PATH 清空".into()));
-    }
+    validate_system_path_safe(value)?;
     #[cfg(windows)]
     {
         use crate::core::win_util::reg;
@@ -280,15 +325,32 @@ fn write_classic_terminal_menu(enabled: bool) -> AppResult<()> {
         }
         let icon = resolve_windows_terminal_icon();
         let cmd = build_classic_terminal_command();
+        let mut created: Vec<&str> = Vec::new();
         for &base in CLASSIC_TERMINAL_VERB_KEYS {
-            reg::write_string(RegHive::Hkcu, base, "", "在终端中打开", false, false)?;
-            reg::write_string(RegHive::Hkcu, base, "Icon", &icon, true, false)?;
-            let cmd_key = format!(r"{base}\command");
-            reg::write_string(RegHive::Hkcu, &cmd_key, "", &cmd, true, false)?;
+            let existed = reg::key_exists(RegHive::Hkcu, base, false);
+            let step: AppResult<()> = (|| {
+                reg::write_string(RegHive::Hkcu, base, "", "在终端中打开", false, false)?;
+                reg::write_string(RegHive::Hkcu, base, "Icon", &icon, true, false)?;
+                let cmd_key = format!(r"{base}\command");
+                reg::write_string(RegHive::Hkcu, &cmd_key, "", &cmd, true, false)?;
+                Ok(())
+            })();
+            if let Err(err) = step {
+                if !existed {
+                    let _ = reg::delete_tree(RegHive::Hkcu, base);
+                }
+                for prev in created.iter().rev() {
+                    let _ = reg::delete_tree(RegHive::Hkcu, prev);
+                }
+                return Err(err);
+            }
+            if !existed {
+                created.push(base);
+            }
         }
     } else {
         for &base in CLASSIC_TERMINAL_VERB_KEYS {
-            let _ = reg::delete_tree(RegHive::Hkcu, base);
+            reg::delete_tree(RegHive::Hkcu, base)?;
         }
     }
     unsafe {
@@ -298,35 +360,71 @@ fn write_classic_terminal_menu(enabled: bool) -> AppResult<()> {
     Ok(())
 }
 
-/// Safely restarts `explorer.exe` without ever launching an elevated desktop shell when WinDeck
-/// itself is running as Administrator: waits for Winlogon's `AutoRestartShell` to recreate the
-/// standard Medium-integrity `Shell_TrayWnd` first, and only falls back to spawning `explorer.exe`
-/// if no Explorer process returns within 3 seconds.
+/// Safely restarts `explorer.exe` strictly in the current Windows session and NEVER spawns an
+/// elevated High-IL Explorer shell:
+/// 1. Terminates only `explorer.exe` PIDs belonging to `current_session_id()` (protecting other users' sessions).
+/// 2. Waits up to 6 seconds for Winlogon `AutoRestartShell` to recreate Medium-IL `Shell_TrayWnd`.
+/// 3. Falls back to `win_util::launch_explorer_medium_il()` (never raw `Command::new("explorer.exe")`).
 pub fn restart_explorer_safely() -> AppResult<()> {
     #[cfg(windows)]
     {
         use std::collections::HashSet;
         use std::time::{Duration, Instant};
         use windows::core::PCWSTR;
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
         use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
 
+        let my_session = crate::core::win_util::current_session_id();
         let old_pids: HashSet<u32> = crate::core::win_util::list_processes_basic(false)
             .into_iter()
-            .filter(|p| p.name.eq_ignore_ascii_case("explorer.exe"))
+            .filter(|p| {
+                p.name.eq_ignore_ascii_case("explorer.exe")
+                    && match my_session {
+                        Some(sid) => crate::core::win_util::process_session_id(p.pid) == Some(sid),
+                        None => true,
+                    }
+            })
             .map(|p| p.pid)
             .collect();
 
-        let _ = run_hidden_oem("taskkill.exe", &["/F", "/IM", "explorer.exe"]);
+        for &pid in &old_pids {
+            if let Ok(h) = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) } {
+                unsafe {
+                    let _ = TerminateProcess(h, 1);
+                    let _ = CloseHandle(h);
+                }
+            }
+        }
+
+        let auto_restart = crate::core::win_util::reg::read_dword(
+            RegHive::Hklm,
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon",
+            "AutoRestartShell",
+            false,
+        )
+        .unwrap_or(1)
+            != 0;
+        let wait_ms = if auto_restart { 6_000 } else { 500 };
 
         let tray_cls = crate::core::win_util::to_wide("Shell_TrayWnd");
-        let deadline = Instant::now() + Duration::from_millis(3_000);
+        let deadline = Instant::now() + Duration::from_millis(wait_ms);
         let mut restarted = false;
 
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(150));
             let has_new_proc = crate::core::win_util::list_processes_basic(false)
                 .into_iter()
-                .any(|p| p.name.eq_ignore_ascii_case("explorer.exe") && !old_pids.contains(&p.pid));
+                .any(|p| {
+                    p.name.eq_ignore_ascii_case("explorer.exe")
+                        && !old_pids.contains(&p.pid)
+                        && match my_session {
+                            Some(sid) => {
+                                crate::core::win_util::process_session_id(p.pid) == Some(sid)
+                            }
+                            None => true,
+                        }
+                });
             let tray_ready = unsafe { FindWindowW(PCWSTR(tray_cls.as_ptr()), PCWSTR::null()) }
                 .is_ok_and(|h| !h.0.is_null());
             if has_new_proc && tray_ready {
@@ -336,8 +434,8 @@ pub fn restart_explorer_safely() -> AppResult<()> {
         }
 
         if !restarted {
-            // Only spawn manually when Winlogon AutoRestartShell is disabled.
-            let _ = std::process::Command::new("explorer.exe").spawn();
+            // Strictly launch at Medium IL even when WinDeck itself is elevated.
+            crate::core::win_util::launch_explorer_medium_il()?;
             std::thread::sleep(Duration::from_millis(400));
         }
         Ok(())
@@ -467,15 +565,19 @@ pub fn set_system_tweak_direct(key: &str, value: &Value) -> AppResult<Value> {
             .ok_or_else(|| AppError::InvalidInput("缺少 enabled 布尔值".into()))?;
         match key {
             "hagsEnabled" => {
-                let raw = if enabled { 2u32 } else { 1u32 };
-                reg::write_dword(RegHive::Hklm, GRAPHICS_DRIVERS_KEY, "HwSchMode", raw, false)?;
+                if value["delete"].as_bool().unwrap_or(false) {
+                    reg::delete_value(RegHive::Hklm, GRAPHICS_DRIVERS_KEY, "HwSchMode", false)?;
+                } else {
+                    let raw = if enabled { 2u32 } else { 1u32 };
+                    reg::write_dword(RegHive::Hklm, GRAPHICS_DRIVERS_KEY, "HwSchMode", raw, false)?;
+                }
                 Ok(json!({ "key": key, "enabled": enabled, "rebootRecommended": true }))
             }
             "mpoDisabled" => {
                 if enabled {
                     reg::write_dword(RegHive::Hklm, DWM_KEY, "OverlayTestMode", 5, false)?;
                 } else {
-                    let _ = reg::delete_value(RegHive::Hklm, DWM_KEY, "OverlayTestMode", false);
+                    reg::delete_value(RegHive::Hklm, DWM_KEY, "OverlayTestMode", false)?;
                 }
                 Ok(json!({ "key": key, "enabled": enabled, "rebootRecommended": true }))
             }
@@ -496,18 +598,37 @@ pub fn write_appearance_tweak(key: &str, enabled: bool) -> AppResult<&'static st
         let label = match key {
             "classicContextMenu" => {
                 if enabled {
+                    let prev_legacy = has_empty_inproc_override(CLASSIC_MENU_INPROC);
                     reg::write_string(RegHive::Hkcu, CLASSIC_MENU_INPROC, "", "", false, false)?;
-                    reg::write_string(
+                    if let Err(err) = reg::write_string(
                         RegHive::Hkcu,
                         CLASSIC_MENU_26H2_INPROC,
                         "",
                         "",
                         false,
                         false,
-                    )?;
+                    ) {
+                        if !prev_legacy {
+                            let _ = reg::delete_tree(RegHive::Hkcu, CLASSIC_MENU_CLSID);
+                        }
+                        return Err(err);
+                    }
                 } else {
+                    let prev_legacy = has_empty_inproc_override(CLASSIC_MENU_INPROC);
                     reg::delete_tree(RegHive::Hkcu, CLASSIC_MENU_CLSID)?;
-                    reg::delete_tree(RegHive::Hkcu, CLASSIC_MENU_26H2_CLSID)?;
+                    if let Err(err) = reg::delete_tree(RegHive::Hkcu, CLASSIC_MENU_26H2_CLSID) {
+                        if prev_legacy {
+                            let _ = reg::write_string(
+                                RegHive::Hkcu,
+                                CLASSIC_MENU_INPROC,
+                                "",
+                                "",
+                                false,
+                                false,
+                            );
+                        }
+                        return Err(err);
+                    }
                 }
                 "Win10 经典完整右键菜单（兼容 Win11 21H2–26H2 双引擎）"
             }
@@ -577,8 +698,26 @@ pub fn write_appearance_tweak(key: &str, enabled: bool) -> AppResult<&'static st
             }
             "windowsThemeLight" => {
                 let v = if enabled { 1 } else { 0 };
+                let prev_app = reg::read_dword(RegHive::Hkcu, PERSONALIZE_KEY, "AppsUseLightTheme", false);
                 reg::write_dword(RegHive::Hkcu, PERSONALIZE_KEY, "AppsUseLightTheme", v, false)?;
-                reg::write_dword(RegHive::Hkcu, PERSONALIZE_KEY, "SystemUsesLightTheme", v, false)?;
+                if let Err(err) = reg::write_dword(
+                    RegHive::Hkcu,
+                    PERSONALIZE_KEY,
+                    "SystemUsesLightTheme",
+                    v,
+                    false,
+                ) {
+                    if let Some(orig) = prev_app {
+                        let _ = reg::write_dword(
+                            RegHive::Hkcu,
+                            PERSONALIZE_KEY,
+                            "AppsUseLightTheme",
+                            orig,
+                            false,
+                        );
+                    }
+                    return Err(err);
+                }
                 broadcast_setting_change("ImmersiveColorSet");
                 "Windows 系统与应用主题"
             }
@@ -671,6 +810,14 @@ fn query_recycle_bin() -> (u64, u64) {
 }
 
 fn clean_dir_contents(dir: &Path) -> (u64, u64, u64) {
+    // Defense-in-depth entry guard: never touch empty, relative, drive-root, or symlink/junction directories.
+    if dir.as_os_str().is_empty()
+        || !dir.is_absolute()
+        || dir.parent().is_none()
+        || crate::core::win_util::is_reparse_point_or_symlink(dir)
+    {
+        return (0, 0, 0);
+    }
     let mut freed_bytes = 0u64;
     let mut removed = 0u64;
     let mut skipped = 0u64;
@@ -679,40 +826,30 @@ fn clean_dir_contents(dir: &Path) -> (u64, u64, u64) {
     };
     for entry in rd.flatten() {
         let p = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&p) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
+        if crate::core::win_util::is_reparse_point_or_symlink(&p) {
             skipped += 1;
             continue;
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if (meta.file_attributes() & 0x0400) != 0 {
-                skipped += 1;
-                continue;
-            }
-        }
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
         if meta.is_dir() {
-            let (sz, _) = dir_size_limited(&p, 6, 8000);
-            if std::fs::remove_dir_all(&p).is_ok() {
-                freed_bytes = freed_bytes.saturating_add(sz);
-                removed += 1;
+            let (sub_b, sub_r, sub_s) = clean_dir_contents(&p);
+            freed_bytes = freed_bytes.saturating_add(sub_b);
+            removed = removed.saturating_add(sub_r);
+            skipped = skipped.saturating_add(sub_s);
+            if std::fs::remove_dir(&p).is_ok() {
+                removed = removed.saturating_add(1);
             } else {
-                // Best-effort remove unlocked files inside nested folder.
-                let (sub_b, sub_r, sub_s) = clean_dir_contents(&p);
-                freed_bytes = freed_bytes.saturating_add(sub_b);
-                removed += sub_r;
-                skipped += sub_s + 1;
+                skipped = skipped.saturating_add(1);
             }
         } else {
             let sz = meta.len();
             if std::fs::remove_file(&p).is_ok() {
                 freed_bytes = freed_bytes.saturating_add(sz);
-                removed += 1;
+                removed = removed.saturating_add(1);
             } else {
-                skipped += 1;
+                skipped = skipped.saturating_add(1);
             }
         }
     }
@@ -728,13 +865,62 @@ pub fn clean_storage_target_direct(target: &str) -> AppResult<Value> {
             Ok(json!({ "target": target, "freedBytes": freed, "removed": removed, "skipped": skipped }))
         }
         "wu_cache" => {
-            let _ = run_hidden_oem("sc.exe", &["stop", "wuauserv"]);
-            std::thread::sleep(std::time::Duration::from_millis(400));
+            // Abort if TrustedInstaller is actively servicing updates.
+            if let Ok(Some(ti_state)) =
+                crate::core::services::query_service_state_native("TrustedInstaller")
+            {
+                if ti_state.eq_ignore_ascii_case("running")
+                    || ti_state.eq_ignore_ascii_case("start pending")
+                {
+                    return Err(AppError::System(
+                        "Windows 模块安装程序 (TrustedInstaller) 正在安装更新，为避免损坏系统更新，已中止清理缓存"
+                            .into(),
+                    ));
+                }
+            }
+
+            let orig_wu_state = crate::core::services::query_service_state_native("wuauserv")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "Stopped".to_string());
+            let was_running = orig_wu_state.eq_ignore_ascii_case("running")
+                || orig_wu_state.eq_ignore_ascii_case("start pending")
+                || orig_wu_state.eq_ignore_ascii_case("continue pending");
+
+            if was_running {
+                let stop_out = run_hidden_oem("sc.exe", &["stop", "wuauserv"])?;
+                if stop_out.code != 0 && !stop_out.stdout.contains("1062") {
+                    return Err(AppError::System(format!(
+                        "无法停止 Windows Update 服务 (wuauserv)，已中止清理缓存: {} {}",
+                        stop_out.stdout.trim(),
+                        stop_out.stderr.trim()
+                    )));
+                }
+                let mut stopped = false;
+                for _ in 0..32 {
+                    if let Ok(Some(st)) = crate::core::services::query_service_state_native("wuauserv") {
+                        if st.eq_ignore_ascii_case("stopped") {
+                            stopped = true;
+                            break;
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                if !stopped {
+                    return Err(AppError::System(
+                        "等待 Windows Update 服务 (wuauserv) 停止超时，已安全中止清理缓存".into(),
+                    ));
+                }
+            }
+
             let dir = PathBuf::from(&win_root)
                 .join("SoftwareDistribution")
                 .join("Download");
             let (freed, removed, skipped) = clean_dir_contents(&dir);
-            let _ = run_hidden_oem("sc.exe", &["start", "wuauserv"]);
+
+            if was_running {
+                let _ = run_hidden_oem("sc.exe", &["start", "wuauserv"]);
+            }
             Ok(json!({ "target": target, "freedBytes": freed, "removed": removed, "skipped": skipped }))
         }
         _ => {
@@ -762,8 +948,11 @@ fn inspect_storage() -> Vec<StorageItem> {
         .join("Download");
     let (wu_bytes, wu_files) = dir_size_limited(&wu_dl, 4, 10_000);
 
-    let pagefile_bytes = locked_file_size(r"C:\pagefile.sys").unwrap_or(0);
-    let hiber_bytes = locked_file_size(r"C:\hiberfil.sys").unwrap_or(0);
+    let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+    let pagefile_path = format!(r"{sys_drive}\pagefile.sys");
+    let hiber_path = format!(r"{sys_drive}\hiberfil.sys");
+    let pagefile_bytes = locked_file_size(&pagefile_path).unwrap_or(0);
+    let hiber_bytes = locked_file_size(&hiber_path).unwrap_or(0);
 
     vec![
         StorageItem {
@@ -814,7 +1003,7 @@ fn inspect_storage() -> Vec<StorageItem> {
             id: "pagefile".into(),
             label: "虚拟内存文件 (pagefile.sys)".into(),
             friendly_desc: "内存不够时 Windows 用来救急的交换文件，仅作体积展示，不建议手动关闭。".into(),
-            path: r"C:\pagefile.sys".into(),
+            path: pagefile_path,
             size_bytes: pagefile_bytes,
             file_count: if pagefile_bytes > 0 { 1 } else { 0 },
             can_clean: false,
@@ -825,7 +1014,7 @@ fn inspect_storage() -> Vec<StorageItem> {
             id: "hiberfil".into(),
             label: "深度休眠文件 (hiberfil.sys)".into(),
             friendly_desc: "如需释放这部分空间，请到左侧「电源与休眠唤醒」关闭深度休眠功能。".into(),
-            path: r"C:\hiberfil.sys".into(),
+            path: hiber_path,
             size_bytes: hiber_bytes,
             file_count: if hiber_bytes > 0 { 1 } else { 0 },
             can_clean: false,
@@ -835,9 +1024,104 @@ fn inspect_storage() -> Vec<StorageItem> {
     ]
 }
 
+fn wslconfig_path_checked() -> AppResult<PathBuf> {
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed).join(".wslconfig"));
+        }
+    }
+    if let (Ok(drive), Ok(path)) = (std::env::var("HOMEDRIVE"), std::env::var("HOMEPATH")) {
+        let combined = format!("{}{}", drive.trim(), path.trim());
+        if !combined.is_empty() {
+            return Ok(PathBuf::from(combined).join(".wslconfig"));
+        }
+    }
+    Err(AppError::System(
+        "无法定位当前用户目录 (USERPROFILE)，已拒绝读写 .wslconfig".into(),
+    ))
+}
+
 fn wslconfig_path() -> PathBuf {
-    let home = std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\Users\Default".into());
-    PathBuf::from(home).join(".wslconfig")
+    wslconfig_path_checked().unwrap_or_else(|_| PathBuf::from(".wslconfig"))
+}
+
+fn validate_wsl_size_value(raw: &str, allow_zero: bool, field_label: &str) -> AppResult<()> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Ok(());
+    }
+    if s.chars().any(|c| c.is_control()) {
+        return Err(AppError::InvalidInput(format!("{field_label} 包含非法控制字符")));
+    }
+    if allow_zero && s == "0" {
+        return Ok(());
+    }
+    let digits_end = s.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits_end == 0 {
+        return Err(AppError::InvalidInput(format!(
+            "{field_label} 格式非法（示例：8GB / 4096MB）: {s}"
+        )));
+    }
+    let num: u64 = s[..digits_end]
+        .parse()
+        .map_err(|_| AppError::InvalidInput(format!("{field_label} 数值超出范围: {s}")))?;
+    if num == 0 && !allow_zero {
+        return Err(AppError::InvalidInput(format!("{field_label} 必须大于 0")));
+    }
+    let unit = s[digits_end..].trim().to_ascii_uppercase();
+    if !matches!(unit.as_str(), "" | "B" | "KB" | "MB" | "GB" | "TB") {
+        return Err(AppError::InvalidInput(format!(
+            "{field_label} 单位非法（仅支持 B / KB / MB / GB / TB）: {s}"
+        )));
+    }
+    Ok(())
+}
+
+/// Strictly validates structured `.wslconfig` fields and blocks newline / control-char injection.
+pub fn validate_wslconfig(data: &WslConfigData) -> AppResult<()> {
+    for (val, lbl) in [
+        (&data.memory, "memory"),
+        (&data.processors, "processors"),
+        (&data.swap, "swap"),
+        (&data.networking_mode, "networkingMode"),
+        (&data.auto_memory_reclaim, "autoMemoryReclaim"),
+    ] {
+        if val
+            .chars()
+            .any(|c| c == '\r' || c == '\n' || c == '\0' || c.is_control())
+        {
+            return Err(AppError::InvalidInput(format!(
+                ".wslconfig 字段 {lbl} 不能包含换行或控制字符"
+            )));
+        }
+    }
+    validate_wsl_size_value(&data.memory, false, "memory (内存上限)")?;
+    validate_wsl_size_value(&data.swap, true, "swap (交换空间)")?;
+    let procs = data.processors.trim();
+    if !procs.is_empty() {
+        let n: u32 = procs.parse().map_err(|_| {
+            AppError::InvalidInput(format!("processors 必须为 1–256 的正整数: {procs}"))
+        })?;
+        if n == 0 || n > 256 {
+            return Err(AppError::InvalidInput("processors 必须在 1 到 256 之间".into()));
+        }
+    }
+    let net = data.networking_mode.trim().to_ascii_lowercase();
+    if !net.is_empty() && !matches!(net.as_str(), "nat" | "mirrored" | "none" | "virtioproxy") {
+        return Err(AppError::InvalidInput(format!(
+            "不支持的 networkingMode（仅支持 nat / mirrored / none / virtioproxy）: {}",
+            data.networking_mode
+        )));
+    }
+    let reclaim = data.auto_memory_reclaim.trim().to_ascii_lowercase();
+    if !reclaim.is_empty() && !matches!(reclaim.as_str(), "disabled" | "gradual" | "dropcache") {
+        return Err(AppError::InvalidInput(format!(
+            "不支持的 autoMemoryReclaim（仅支持 disabled / gradual / dropcache）: {}",
+            data.auto_memory_reclaim
+        )));
+    }
+    Ok(())
 }
 
 pub fn parse_wslconfig(raw: &str) -> WslConfigData {
@@ -884,38 +1168,201 @@ pub fn parse_wslconfig(raw: &str) -> WslConfigData {
     cfg
 }
 
-pub fn render_wslconfig(data: &WslConfigData) -> String {
-    let mut lines = vec![
-        "# Managed by WinDeck — 需执行 wsl --shutdown 后重启发行版生效".to_string(),
-        "[wsl2]".to_string(),
-    ];
-    if !data.memory.trim().is_empty() {
-        lines.push(format!("memory={}", data.memory.trim()));
-    }
-    if !data.processors.trim().is_empty() {
-        lines.push(format!("processors={}", data.processors.trim()));
-    }
-    if !data.swap.trim().is_empty() {
-        lines.push(format!("swap={}", data.swap.trim()));
-    }
-    if !data.networking_mode.trim().is_empty() {
-        lines.push(format!("networkingMode={}", data.networking_mode.trim()));
-    }
-    lines.push(format!("dnsTunneling={}", data.dns_tunneling));
-    lines.push(format!("guiApplications={}", data.gui_applications));
+/// INI-preserving patcher for `.wslconfig`: updates ONLY the managed keys in-place inside
+/// `[wsl2]` and `[experimental]`, preserving all unknown keys, other sections (`[boot]`, `[interop]`),
+/// blank lines, and comments verbatim.
+pub fn patch_wslconfig_preserving(existing: &str, data: &WslConfigData) -> AppResult<String> {
+    validate_wslconfig(data)?;
 
-    if data.auto_memory_reclaim != "disabled" || data.sparse_vhd {
-        lines.push(String::new());
-        lines.push("[experimental]".to_string());
-        if data.auto_memory_reclaim != "disabled" && !data.auto_memory_reclaim.is_empty() {
-            lines.push(format!("autoMemoryReclaim={}", data.auto_memory_reclaim));
+    let eol = if existing.contains('\n') && !existing.contains("\r\n") {
+        "\n"
+    } else {
+        "\r\n"
+    };
+
+    let non_empty = |s: &str| {
+        let t = s.trim();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
         }
-        if data.sparse_vhd {
-            lines.push("sparseVhd=true".to_string());
+    };
+    let net_mode = {
+        let t = data.networking_mode.trim().to_ascii_lowercase();
+        if t.is_empty() { None } else { Some(t) }
+    };
+    let reclaim_val = {
+        let t = data.auto_memory_reclaim.trim().to_ascii_lowercase();
+        if t.is_empty() || t == "disabled" {
+            None
+        } else {
+            Some(t)
+        }
+    };
+
+    let wsl2_specs: [(&str, &str, Option<String>); 6] = [
+        ("memory", "memory", non_empty(&data.memory)),
+        ("processors", "processors", non_empty(&data.processors)),
+        ("swap", "swap", non_empty(&data.swap)),
+        ("networkingmode", "networkingMode", net_mode),
+        ("dnstunneling", "dnsTunneling", Some(data.dns_tunneling.to_string())),
+        ("guiapplications", "guiApplications", Some(data.gui_applications.to_string())),
+    ];
+    let exp_specs: [(&str, &str, Option<String>); 2] = [
+        ("automemoryreclaim", "autoMemoryReclaim", reclaim_val),
+        (
+            "sparsevhd",
+            "sparseVhd",
+            if data.sparse_vhd { Some("true".to_string()) } else { None },
+        ),
+    ];
+
+    if existing.trim().is_empty() {
+        let mut lines = vec![
+            "# Managed by WinDeck — 需执行 wsl --shutdown 后重启发行版生效".to_string(),
+            "[wsl2]".to_string(),
+        ];
+        for (_, canon, val) in &wsl2_specs {
+            if let Some(v) = val {
+                lines.push(format!("{canon}={v}"));
+            }
+        }
+        if exp_specs.iter().any(|(_, _, v)| v.is_some()) {
+            lines.push(String::new());
+            lines.push("[experimental]".to_string());
+            for (_, canon, val) in &exp_specs {
+                if let Some(v) = val {
+                    lines.push(format!("{canon}={v}"));
+                }
+            }
+        }
+        lines.push(String::new());
+        return Ok(lines.join(eol));
+    }
+
+    let flush_missing = |out_lines: &mut Vec<String>,
+                         specs: &[(&str, &str, Option<String>)],
+                         patched: &mut HashSet<&str>| {
+        let mut to_insert = Vec::new();
+        for &(lk, canon, ref val) in specs {
+            if !patched.contains(lk) {
+                if let Some(v) = val {
+                    to_insert.push(format!("{canon}={v}"));
+                }
+                patched.insert(lk);
+            }
+        }
+        if to_insert.is_empty() {
+            return;
+        }
+        // Insert before any trailing blank separator lines at the end of the section.
+        let mut insert_at = out_lines.len();
+        while insert_at > 0 && out_lines[insert_at - 1].trim().is_empty() {
+            insert_at -= 1;
+        }
+        for (i, line) in to_insert.into_iter().enumerate() {
+            out_lines.insert(insert_at + i, line);
+        }
+    };
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut current_section = String::new();
+    let mut seen_wsl2 = false;
+    let mut seen_exp = false;
+    let mut patched_wsl2: HashSet<&str> = HashSet::new();
+    let mut patched_exp: HashSet<&str> = HashSet::new();
+
+    for raw_line in existing.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let trimmed = line.trim();
+
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if current_section == "wsl2" {
+                flush_missing(&mut out_lines, &wsl2_specs, &mut patched_wsl2);
+            } else if current_section == "experimental" {
+                flush_missing(&mut out_lines, &exp_specs, &mut patched_exp);
+            }
+            current_section = trimmed[1..trimmed.len() - 1].trim().to_ascii_lowercase();
+            if current_section == "wsl2" {
+                seen_wsl2 = true;
+            } else if current_section == "experimental" {
+                seen_exp = true;
+            }
+            out_lines.push(line.to_string());
+            continue;
+        }
+
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            out_lines.push(line.to_string());
+            continue;
+        }
+
+        if let Some((k, _)) = trimmed.split_once('=') {
+            let kl = k.trim().to_ascii_lowercase();
+            if current_section == "wsl2" {
+                if let Some(&(lk, canon, ref val)) = wsl2_specs.iter().find(|(lk, _, _)| *lk == kl) {
+                    if patched_wsl2.insert(lk) {
+                        if let Some(v) = val {
+                            out_lines.push(format!("{canon}={v}"));
+                        }
+                    }
+                    continue;
+                }
+            } else if current_section == "experimental" {
+                if let Some(&(lk, canon, ref val)) = exp_specs.iter().find(|(lk, _, _)| *lk == kl) {
+                    if patched_exp.insert(lk) {
+                        if let Some(v) = val {
+                            out_lines.push(format!("{canon}={v}"));
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
+
+        out_lines.push(line.to_string());
+    }
+
+    if current_section == "wsl2" {
+        flush_missing(&mut out_lines, &wsl2_specs, &mut patched_wsl2);
+    } else if current_section == "experimental" {
+        flush_missing(&mut out_lines, &exp_specs, &mut patched_exp);
+    }
+
+    if !seen_wsl2 {
+        if out_lines.last().is_some_and(|l| !l.trim().is_empty()) {
+            out_lines.push(String::new());
+        }
+        out_lines.push("[wsl2]".to_string());
+        for (_, canon, val) in &wsl2_specs {
+            if let Some(v) = val {
+                out_lines.push(format!("{canon}={v}"));
+            }
         }
     }
-    lines.push(String::new());
-    lines.join("\r\n")
+
+    if !seen_exp && exp_specs.iter().any(|(_, _, v)| v.is_some()) {
+        if out_lines.last().is_some_and(|l| !l.trim().is_empty()) {
+            out_lines.push(String::new());
+        }
+        out_lines.push("[experimental]".to_string());
+        for (_, canon, val) in &exp_specs {
+            if let Some(v) = val {
+                out_lines.push(format!("{canon}={v}"));
+            }
+        }
+    }
+
+    let mut result = out_lines.join(eol);
+    if !result.ends_with(eol) {
+        result.push_str(eol);
+    }
+    Ok(result)
+}
+
+pub fn render_wslconfig(data: &WslConfigData) -> String {
+    patch_wslconfig_preserving(&data.raw_content, data).unwrap_or_else(|_| data.raw_content.clone())
 }
 
 fn inspect_wsl() -> WslSnapshot {
@@ -1028,10 +1475,13 @@ impl ActionHandler for TweaksPathSetAction {
             return Err(AppError::InvalidInput("禁止清空系统 PATH".into()));
         }
         let next = entries.join(";");
-        if next.len() > 32767 {
+        if scope == "system" {
+            validate_system_path_safe(&next)?;
+        } else if next.len() > 32767 {
             return Err(AppError::InvalidInput("PATH 总长度不能超过 32767 字符".into()));
         }
-        let before = read_raw_path(scope);
+        let before_opt = read_raw_path_opt(scope);
+        let before = before_opt.clone().unwrap_or_default();
         let label = if scope == "system" { "系统 PATH" } else { "用户 PATH" };
         Ok(ActionPreview {
             action_id: self.spec().id,
@@ -1040,7 +1490,7 @@ impl ActionHandler for TweaksPathSetAction {
             risk: if scope == "system" { RiskLevel::High } else { RiskLevel::Elevated },
             requires_elevation: scope == "system",
             changed: before != next,
-            before: json!({ "scope": scope, "raw": before }),
+            before: json!({ "scope": scope, "raw": before, "existed": before_opt.is_some() }),
             after: json!({ "scope": scope, "raw": next, "count": entries.len() }),
         })
     }
@@ -1059,6 +1509,11 @@ impl ActionHandler for TweaksPathSetAction {
             })
             .unwrap_or_default();
         let next = entries.join(";");
+        if scope == "system" {
+            validate_system_path_safe(&next)?;
+        } else if next.len() > 32767 {
+            return Err(AppError::InvalidInput("PATH 总长度不能超过 32767 字符".into()));
+        }
         let used_elev = if scope == "system" {
             ctx.elevated.execute(ElevatedCommand::SetSystemPath { value: next.clone() })?;
             true
@@ -1080,6 +1535,7 @@ impl ActionHandler for TweaksPathSetAction {
     }
     fn rollback(&self, snap: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
         let scope = snap["scope"].as_str().unwrap_or("user");
+        let existed = snap["existed"].as_bool().unwrap_or(true);
         let raw = snap["raw"]
             .as_str()
             .ok_or_else(|| AppError::RollbackUnavailable("快照缺少原 PATH 内容".into()))?;
@@ -1092,7 +1548,11 @@ impl ActionHandler for TweaksPathSetAction {
             #[cfg(windows)]
             {
                 use crate::core::win_util::reg;
-                reg::write_string(RegHive::Hkcu, "Environment", "Path", raw, true, false)?;
+                if existed {
+                    reg::write_string(RegHive::Hkcu, "Environment", "Path", raw, true, false)?;
+                } else {
+                    reg::delete_value(RegHive::Hkcu, "Environment", "Path", false)?;
+                }
                 broadcast_setting_change("Environment");
             }
             false
@@ -1149,6 +1609,35 @@ impl ActionHandler for TweaksAppearanceSetAction {
             _ => return Err(AppError::InvalidInput(format!("不支持的外观项: {key}"))),
         };
         let force_repair = key == "classicContextMenu" && enabled && cur.classic_context_menu_partial;
+        let restart_explorer = input["restartExplorer"].as_bool().unwrap_or(false);
+        #[cfg(windows)]
+        let (legacy_overridden, modern_26h2_overridden, prev_pref_raw) = {
+            use crate::core::win_util::reg;
+            let pref_rel = match key {
+                "modernMenuDemoteTopBar" => Some("DemoteTopBar"),
+                "modernMenuMoveProperties" => Some("MoveProperties"),
+                "modernMenuShowMore" => Some("ShowMore"),
+                "modernMenuShowSendTo" => Some(r"verbs\sendto"),
+                _ => None,
+            };
+            let pref_raw = pref_rel.and_then(|rel| {
+                reg::read_dword(
+                    RegHive::Hkcu,
+                    &format!(r"{CONTEXT_MENU_PREFS_KEY}\{rel}"),
+                    "Enabled",
+                    false,
+                )
+            });
+            (
+                has_empty_inproc_override(CLASSIC_MENU_INPROC),
+                has_empty_inproc_override(CLASSIC_MENU_26H2_INPROC),
+                pref_raw,
+            )
+        };
+        #[cfg(not(windows))]
+        let (legacy_overridden, modern_26h2_overridden, prev_pref_raw): (bool, bool, Option<u32>) =
+            (false, false, None);
+
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
@@ -1156,7 +1645,16 @@ impl ActionHandler for TweaksAppearanceSetAction {
             risk: RiskLevel::Safe,
             requires_elevation: false,
             changed: prev != enabled || force_repair,
-            before: json!({ "key": key, "enabled": prev, "appLight": cur.app_light_theme, "sysLight": cur.system_light_theme }),
+            before: json!({
+                "key": key,
+                "enabled": prev,
+                "appLight": cur.app_light_theme,
+                "sysLight": cur.system_light_theme,
+                "legacyOverridden": legacy_overridden,
+                "modern26h2Overridden": modern_26h2_overridden,
+                "prevPrefRaw": prev_pref_raw,
+                "restartExplorer": restart_explorer,
+            }),
             after: json!({ "key": key, "enabled": enabled }),
         })
     }
@@ -1180,9 +1678,60 @@ impl ActionHandler for TweaksAppearanceSetAction {
     fn rollback(&self, snap: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
         let key = snap["key"].as_str().unwrap_or("");
         if key == "windowsThemeLight" {
-            let _ = write_appearance_tweak("appLightTheme", snap["appLight"].as_bool().unwrap_or(true));
-            let _ = write_appearance_tweak("systemLightTheme", snap["sysLight"].as_bool().unwrap_or(true));
+            let app_l = snap["appLight"].as_bool().unwrap_or(true);
+            let sys_l = snap["sysLight"].as_bool().unwrap_or(true);
+            write_appearance_tweak("appLightTheme", app_l)?;
+            write_appearance_tweak("systemLightTheme", sys_l)?;
             return Ok(("已还原 Windows 系统与应用主题".into(), snap.clone(), false));
+        }
+        #[cfg(windows)]
+        if key == "classicContextMenu" && snap.get("legacyOverridden").is_some() {
+            use crate::core::win_util::reg;
+            let prev_leg = snap["legacyOverridden"].as_bool().unwrap_or(false);
+            let prev_26h2 = snap["modern26h2Overridden"].as_bool().unwrap_or(false);
+            if prev_leg {
+                reg::write_string(RegHive::Hkcu, CLASSIC_MENU_INPROC, "", "", false, false)?;
+            } else {
+                reg::delete_tree(RegHive::Hkcu, CLASSIC_MENU_CLSID)?;
+            }
+            if prev_26h2 {
+                reg::write_string(RegHive::Hkcu, CLASSIC_MENU_26H2_INPROC, "", "", false, false)?;
+            } else {
+                reg::delete_tree(RegHive::Hkcu, CLASSIC_MENU_26H2_CLSID)?;
+            }
+            if snap["restartExplorer"].as_bool().unwrap_or(true) {
+                restart_explorer_safely()?;
+            }
+            return Ok((
+                "已还原右键菜单引擎配置并刷新桌面".into(),
+                snap.clone(),
+                false,
+            ));
+        }
+        #[cfg(windows)]
+        if matches!(
+            key,
+            "modernMenuDemoteTopBar"
+                | "modernMenuMoveProperties"
+                | "modernMenuShowMore"
+                | "modernMenuShowSendTo"
+        ) && snap.get("prevPrefRaw").is_some()
+        {
+            use crate::core::win_util::reg;
+            let rel = match key {
+                "modernMenuDemoteTopBar" => "DemoteTopBar",
+                "modernMenuMoveProperties" => "MoveProperties",
+                "modernMenuShowMore" => "ShowMore",
+                _ => r"verbs\sendto",
+            };
+            let subkey = format!(r"{CONTEXT_MENU_PREFS_KEY}\{rel}");
+            if let Some(raw) = snap["prevPrefRaw"].as_u64() {
+                reg::write_dword(RegHive::Hkcu, &subkey, "Enabled", raw as u32, false)?;
+            } else {
+                reg::delete_value(RegHive::Hkcu, &subkey, "Enabled", false)?;
+            }
+            broadcast_setting_change("ShellState");
+            return Ok((format!("已还原「{key}」"), snap.clone(), false));
         }
         let prev = snap["enabled"].as_bool().unwrap_or(false);
         let label = write_appearance_tweak(key, prev)?;
@@ -1219,6 +1768,17 @@ impl ActionHandler for TweaksPerfSetAction {
             "mpoDisabled" => (cur.mpo_disabled, "禁用多平面叠加 (MPO 防闪屏)"),
             _ => return Err(AppError::InvalidInput(format!("不支持的性能微调项: {key}"))),
         };
+        #[cfg(windows)]
+        let prev_existed = {
+            use crate::core::win_util::reg;
+            match key {
+                "hagsEnabled" => reg::read_dword(RegHive::Hklm, GRAPHICS_DRIVERS_KEY, "HwSchMode", false).is_some(),
+                "mpoDisabled" => reg::read_dword(RegHive::Hklm, DWM_KEY, "OverlayTestMode", false).is_some(),
+                _ => true,
+            }
+        };
+        #[cfg(not(windows))]
+        let prev_existed = true;
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
@@ -1226,7 +1786,7 @@ impl ActionHandler for TweaksPerfSetAction {
             risk: RiskLevel::Elevated,
             requires_elevation: true,
             changed: prev != enabled,
-            before: json!({ "key": key, "enabled": prev }),
+            before: json!({ "key": key, "enabled": prev, "existed": prev_existed }),
             after: json!({ "key": key, "enabled": enabled }),
         })
     }
@@ -1251,9 +1811,10 @@ impl ActionHandler for TweaksPerfSetAction {
     fn rollback(&self, snap: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
         let key = snap["key"].as_str().unwrap_or("");
         let prev = snap["enabled"].as_bool().unwrap_or(false);
+        let existed = snap["existed"].as_bool().unwrap_or(true);
         ctx.elevated.execute(ElevatedCommand::SetSystemTweak {
             key: key.into(),
-            value: json!({ "enabled": prev }),
+            value: json!({ "enabled": prev, "delete": !existed }),
         })?;
         Ok((format!("已还原 {key}（重启后生效）"), json!({ "key": key, "enabled": prev }), true))
     }
@@ -1350,13 +1911,18 @@ impl ActionHandler for TweaksStorageCleanAction {
                         SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
                     };
                     let (before_b, _) = query_recycle_bin();
-                    let _ = unsafe {
+                    if let Err(e) = unsafe {
                         SHEmptyRecycleBinW(
                             HWND::default(),
                             PCWSTR::null(),
                             SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
                         )
-                    };
+                    } {
+                        // Windows returns E_UNEXPECTED (0x8000FFFF) when the Recycle Bin is already empty.
+                        if (e.code().0 as u32) != 0x8000_FFFF {
+                            return Err(AppError::System(format!("清空回收站失败: {e}")));
+                        }
+                    }
                     let mb = before_b as f64 / (1024.0 * 1024.0);
                     Ok((
                         format!("已清空回收站（约释放 {mb:.1} MB）"),
@@ -1441,20 +2007,23 @@ impl ActionHandler for TweaksWslConfigSaveAction {
         }
     }
     fn read_state(&self, _ctx: &ExecutionContext<'_>) -> AppResult<Value> {
-        let p = wslconfig_path();
+        let p = wslconfig_path_checked()?;
         let existed = p.exists();
         let content = std::fs::read_to_string(&p).unwrap_or_default();
         Ok(json!({ "existed": existed, "content": content }))
     }
     fn preview(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
         let before = self.read_state(ctx)?;
+        let old = before["content"].as_str().unwrap_or("");
         let next = if let Some(raw) = input["rawContent"].as_str() {
+            if raw.len() > 256 * 1024 || raw.contains('\0') {
+                return Err(AppError::InvalidInput(".wslconfig 内容过大或包含非法 NUL 字符".into()));
+            }
             raw.to_string()
         } else {
             let cfg: WslConfigData = serde_json::from_value(input["config"].clone())?;
-            render_wslconfig(&cfg)
+            patch_wslconfig_preserving(old, &cfg)?
         };
-        let old = before["content"].as_str().unwrap_or("");
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
@@ -1467,26 +2036,30 @@ impl ActionHandler for TweaksWslConfigSaveAction {
         })
     }
     fn apply(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
+        let p = wslconfig_path_checked()?;
+        let existing = std::fs::read_to_string(&p).unwrap_or_default();
         let next = if let Some(raw) = input["rawContent"].as_str() {
+            if raw.len() > 256 * 1024 || raw.contains('\0') {
+                return Err(AppError::InvalidInput(".wslconfig 内容过大或包含非法 NUL 字符".into()));
+            }
             raw.to_string()
         } else {
             let cfg: WslConfigData = serde_json::from_value(input["config"].clone())?;
-            render_wslconfig(&cfg)
+            patch_wslconfig_preserving(&existing, &cfg)?
         };
-        let p = wslconfig_path();
         crate::core::win_util::atomic_write_str(&p, &next)?;
         Ok((
-            "已保存 .wslconfig（点击「关闭 WSL2 释放内存」后下次启动生效）".into(),
+            "已保存 .wslconfig（保留其余自定义配置；点击「关闭 WSL2 释放内存」后下次启动生效）".into(),
             json!({ "path": p.display().to_string(), "bytes": next.len() }),
             false,
         ))
     }
     fn rollback(&self, snap: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let p = wslconfig_path();
+        let p = wslconfig_path_checked()?;
         if snap["existed"].as_bool().unwrap_or(false) {
             let prev = snap["content"].as_str().unwrap_or("");
             crate::core::win_util::atomic_write_str(&p, prev)?;
-        } else if p.exists() {
+        } else if p.exists() && !crate::core::win_util::is_reparse_point_or_symlink(&p) {
             let _ = std::fs::remove_file(&p);
         }
         Ok(("已还原 .wslconfig 文件".into(), snap.clone(), false))
@@ -1538,5 +2111,88 @@ mod tests {
         let cmd = build_classic_terminal_command();
         assert!(cmd.contains("wt.exe"));
         assert!(cmd.contains(r#"-d "%V.""#));
+    }
+
+    #[test]
+    fn wslconfig_ini_patcher_preserves_unknown_keys_sections_and_comments() {
+        let existing = "\
+# Custom header comment
+[wsl2]
+# Keep my memory comment
+memory=4GB
+nestedVirtualization=true
+kernel=C:\\wsl\\bzImage
+localhostForwarding=true
+
+[experimental]
+autoMemoryReclaim=gradual
+hostAddressLoopback=true
+
+[boot]
+systemd=true
+
+[interop]
+appendWindowsPath=false
+";
+        let mut cfg = parse_wslconfig(existing);
+        cfg.memory = "12GB".into();
+        cfg.processors = "8".into();
+        cfg.networking_mode = "mirrored".into();
+        cfg.auto_memory_reclaim = "dropcache".into();
+        cfg.sparse_vhd = true;
+
+        let patched = patch_wslconfig_preserving(existing, &cfg).unwrap();
+        assert!(patched.contains("# Custom header comment"));
+        assert!(patched.contains("# Keep my memory comment"));
+        assert!(patched.contains("memory=12GB"));
+        assert!(!patched.contains("memory=4GB"));
+        assert!(patched.contains("processors=8"));
+        assert!(patched.contains("nestedVirtualization=true"));
+        assert!(patched.contains("kernel=C:\\wsl\\bzImage"));
+        assert!(patched.contains("localhostForwarding=true"));
+        assert!(patched.contains("autoMemoryReclaim=dropcache"));
+        assert!(patched.contains("sparseVhd=true"));
+        assert!(patched.contains("hostAddressLoopback=true"));
+        assert!(patched.contains("[boot]\nsystemd=true"));
+        assert!(patched.contains("[interop]\nappendWindowsPath=false"));
+    }
+
+    #[test]
+    fn wslconfig_validation_rejects_injection_and_bad_values() {
+        let base = parse_wslconfig("[wsl2]\nmemory=8GB\nprocessors=4\n");
+        let mut bad_nl = base.clone();
+        bad_nl.memory = "8GB\nkernel=evil.bin".into();
+        assert!(validate_wslconfig(&bad_nl).is_err());
+
+        let mut bad_procs = base.clone();
+        bad_procs.processors = "0".into();
+        assert!(validate_wslconfig(&bad_procs).is_err());
+
+        let mut bad_mem = base.clone();
+        bad_mem.memory = "8PB".into();
+        assert!(validate_wslconfig(&bad_mem).is_err());
+
+        let mut bad_net = base.clone();
+        bad_net.networking_mode = "evil".into();
+        assert!(validate_wslconfig(&bad_net).is_err());
+
+        let mut bad_reclaim = base;
+        bad_reclaim.auto_memory_reclaim = "invalid".into();
+        assert!(validate_wslconfig(&bad_reclaim).is_err());
+    }
+
+    #[test]
+    fn system_path_validator_requires_system32() {
+        assert!(validate_system_path_safe(r"%SystemRoot%\system32;%SystemRoot%").is_ok());
+        assert!(validate_system_path_safe(r"C:\Windows\System32;C:\Tools").is_ok());
+        assert!(validate_system_path_safe(r"C:\Tools;D:\Bin").is_err());
+        assert!(validate_system_path_safe("").is_err());
+    }
+
+    #[test]
+    fn clean_dir_contents_rejects_drive_root_and_empty_path() {
+        assert_eq!(clean_dir_contents(Path::new("")), (0, 0, 0));
+        assert_eq!(clean_dir_contents(Path::new("relative_dir")), (0, 0, 0));
+        assert_eq!(clean_dir_contents(Path::new(r"C:\")), (0, 0, 0));
     }
 }
