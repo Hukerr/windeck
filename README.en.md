@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-132%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="132 Unit Tests Passed" />
+  <img src="https://img.shields.io/badge/TESTS-189%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="189 Unit Tests Passed" />
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
 
@@ -265,7 +265,7 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 <br />
 
 - **Zero Listening Ports & Explicit Network Boundaries**: No embedded background HTTP server; background guards (`ip_guard`, `proxy_traffic`, `cpu_guard`, etc.) default to `off` with `Condvar` zero-polling; update checks are strictly cooldown-gated against official GitHub Releases HTTPS-443 allowlists, and Clash/sing-box controller queries are locked to loopback (`127.0.0.1` / `localhost` / `::1`).
-- **Zero Arbitrary Shell Passthrough**: All mutations route through `130` strongly typed IPC commands, `94` allowlisted `ActionHandler`s, and `41` `ElevatedCommand`s persisted to SQLite WAL.
+- **Zero Arbitrary Shell Passthrough**: All mutations route through `133` strongly typed IPC commands, `94` allowlisted `ActionHandler`s, and `41` `ElevatedCommand`s persisted to SQLite WAL.
 - **On-Demand Short-Lived UAC Elevation**: Headless `--elevated-worker` communicates over a local named pipe hardened with SDDL ACLs, parent PID verification, one-time burn tokens, and constant-time comparison (`subtle`). Background guards **never trigger surprise UAC prompts**.
 - **Multi-Layer Read-Only & Hard-Lock Guards**: Protects critical kernel processes, core Microsoft services, active drivers, core UWP packages, WeChat/QQ chat logs, Ollama/LM Studio weights, WSL `.vhdx` disks, and drive-root Defender exclusions.
 
@@ -283,12 +283,12 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 
 ## Download and Quick Start
 
-Grab the latest release (**`v0.1.19`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest):
+Grab the latest release (**`v0.1.20`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest):
 
-| Artifact | Description | Size (`v0.1.19`) | Best For |
+| Artifact | Description | Size (`v0.1.20`) | Best For |
 | --- | --- | ---: | --- |
-| **`WinDeck-0.1.19-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.26 MB` | Standard desktop installation |
-| **`WinDeck-0.1.19-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `9.53 MB` | Portable / pinned taskbar users |
+| **`WinDeck-0.1.20-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.40 MB` | Standard desktop installation |
+| **`WinDeck-0.1.20-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `9.98 MB` | Portable / pinned taskbar users |
 | **`SHA256SUMS.txt`** | SHA-256 verification manifest for all release artifacts | `193 B` | Integrity verification |
 
 ### CLI Launch & Deep Links
@@ -323,7 +323,7 @@ pnpm install
 # 2. Run hot-reload desktop dev mode
 pnpm tauri dev
 
-# 3. Quality gates (typecheck + frontend build + 132 Rust unit tests)
+# 3. Quality gates (typecheck + frontend build + 189 Rust unit tests)
 pnpm check
 pnpm build
 cargo test --manifest-path src-tauri/Cargo.toml
@@ -351,7 +351,7 @@ src/                              # Svelte 5 frontend (route-level dynamic impor
 └── views/                        # 14 lazily-loaded main views
 src-tauri/src/
 ├── main.rs                       # Intercepts --elevated-worker before WebView2 initialization
-├── lib.rs                        # Tauri entry, single-instance deep links, 130 IPCs & 15 events
+├── lib.rs                        # Tauri entry, single-instance deep links, 133 IPCs & 19 events
 ├── tray.rs                       # Pure-Rust bilingual tray menu, WebView2 disposal & cleanup
 ├── elevation/                    # On-demand UAC pipe (SDDL + parent PID + burn token + subtle)
 └── core/                         # Pure-Rust core layer (zero tauri::* dependencies)

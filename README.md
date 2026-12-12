@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-132%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="132 Unit Tests Passed" />
+  <img src="https://img.shields.io/badge/TESTS-189%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="189 Unit Tests Passed" />
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
 
@@ -265,7 +265,7 @@
 <br />
 
 - **零监听端口 & 透明可控外联**：无内嵌后台 HTTP 服务；`ip_guard` / `proxy_traffic` / `cpu_guard` 等守护均默认关闭且 `Condvar` 零轮询挂起；低频更新仅在打开主窗口时按冷却查询官方 GitHub Releases（可一键设为仅检查或关闭）；全部外网请求严格锁定 HTTPS-443 域名白名单，Clash/sing-box 控制器仅允许回环地址（`127.0.0.1` / `localhost` / `::1`）。
-- **零任意 Shell 透传**：全部变更经由 `130` 个强类型 IPC、`94` 个 `ActionHandler`、`41` 个 `ElevatedCommand` 白名单分发，完整落盘 SQLite WAL。
+- **零任意 Shell 透传**：全部变更经由 `133` 个强类型 IPC、`94` 个 `ActionHandler`、`41` 个 `ElevatedCommand` 白名单分发，完整落盘 SQLite WAL。
 - **按需 UAC 短时提权通道**：无头 `--elevated-worker` + 受 SDDL / 父 PID 校验 / 一次性焚毁令牌 / 常量时间比较（`subtle`）保护的本地命名管道，后台守护**绝不静默弹 UAC**。
 - **多层只读与硬锁保护**：关键内核进程、微软核心服务、活动驱动、系统核心 UWP、微信/QQ 聊天记录、Ollama / LM Studio 模型权重、WSL `.vhdx` 虚拟磁盘、整盘根目录 Defender 排除均设防误删硬锁。
 
@@ -283,12 +283,12 @@
 
 ## 下载与快速上手
 
-前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.19`**，需 **Windows 11 x64**，复用系统内置 WebView2）：
+前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.20`**，需 **Windows 11 x64**，复用系统内置 WebView2）：
 
-| 分发包 | 说明 | 体积 (`v0.1.19`) | 推荐人群 |
+| 分发包 | 说明 | 体积 (`v0.1.20`) | 推荐人群 |
 | --- | --- | ---: | --- |
-| **`WinDeck-0.1.19-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.26 MB` | 首次安装 / 常规桌面用户 |
-| **`WinDeck-0.1.19-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `9.53 MB` | 便携绿软 / 固定任务栏用户 |
+| **`WinDeck-0.1.20-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.40 MB` | 首次安装 / 常规桌面用户 |
+| **`WinDeck-0.1.20-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `9.98 MB` | 便携绿软 / 固定任务栏用户 |
 | **`SHA256SUMS.txt`** | 上述构建产物的 SHA-256 校验清单 | `193 B` | 完整性校验 |
 
 ### 命令行快捷启动与深链
@@ -323,7 +323,7 @@ pnpm install
 # 2. 启动热重载桌面开发模式
 pnpm tauri dev
 
-# 3. 质量门禁（类型检查 + 前端构建 + 132 项 Rust 单元测试）
+# 3. 质量门禁（类型检查 + 前端构建 + 189 项 Rust 单元测试）
 pnpm check
 pnpm build
 cargo test --manifest-path src-tauri/Cargo.toml
@@ -351,7 +351,7 @@ src/                              # Svelte 5 前端（按路由动态 import() �
 └── views/                        # 14 个按需拆分主视图
 src-tauri/src/
 ├── main.rs                       # 最先拦截 --elevated-worker，无头模式零 WebView2 初始化
-├── lib.rs                        # Tauri 入口、单实例深链转发、130 个 IPC 命令与 15 路事件桥接
+├── lib.rs                        # Tauri 入口、单实例深链转发、133 个 IPC 命令与 19 路事件桥接
 ├── tray.rs                       # 纯 Rust 托盘菜单、精简 WebView2 参数、关窗销毁与退出还原
 ├── elevation/                    # 按需 UAC 提权通道（SDDL + 父 PID + 焚毁令牌 + 常量时间校验）
 └── core/                         # 零 tauri::* 依赖的纯 Rust 核心层
