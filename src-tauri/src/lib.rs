@@ -50,6 +50,7 @@ pub struct AppState {
     pub float_ball: Arc<FloatBallManager>,
     pub health_runner: Arc<crate::core::specs::HealthCheckRunner>,
     pub quitting: AtomicBool,
+    pub exit_ready: AtomicBool,
     pub native_backdrop_active: AtomicBool,
     pub tray: Mutex<Option<TrayHandles>>,
     pub pending_open_route: Mutex<Option<String>>,
@@ -149,12 +150,15 @@ fn list_actions(state: State<'_, AppState>) -> Vec<ActionSpec> {
 }
 
 #[tauri::command]
-fn preview_action(
+async fn preview_action(
     state: State<'_, AppState>,
     action_id: String,
     input: Value,
 ) -> AppResult<ActionPreview> {
-    state.engine.preview_action(&action_id, &input)
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.preview_action(&action_id, &input))
+        .await
+        .map_err(|e| AppError::System(format!("预览动作异常: {e}")))?
 }
 
 #[tauri::command]
@@ -166,20 +170,22 @@ async fn execute_action(
 ) -> AppResult<ActionResult> {
     let engine = state.engine.clone();
     let is_mem_opt = action_id == "hardware.memory.optimize";
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let exec_res = tauri::async_runtime::spawn_blocking(move || {
         engine.execute_action(&action_id, &input)
     })
     .await
-    .map_err(|e| AppError::System(format!("后台任务执行异常: {e}")))??;
+    .map_err(|e| AppError::System(format!("后台任务执行异常: {e}")))?;
 
     state.health_runner.clear_warm_caches();
+    if let Some(handles) = app.state::<AppState>().tray.lock().as_ref() {
+        handles.sync_keep_awake(app.state::<AppState>().engine.keep_awake_mode());
+    }
+    let result = exec_res?;
+
     if is_mem_opt {
         let st = app.state::<AppState>();
         st.mem_guard.record_manual_release_point();
         st.float_ball.trigger_trim_flash();
-    }
-    if let Some(handles) = app.state::<AppState>().tray.lock().as_ref() {
-        handles.sync_keep_awake(app.state::<AppState>().engine.keep_awake_mode());
     }
     Ok(result)
 }
@@ -191,14 +197,15 @@ async fn rollback_audit(
     audit_id: String,
 ) -> AppResult<ActionResult> {
     let engine = state.engine.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || engine.rollback_audit(&audit_id))
+    let rb_res = tauri::async_runtime::spawn_blocking(move || engine.rollback_audit(&audit_id))
         .await
-        .map_err(|e| AppError::System(format!("回滚任务执行异常: {e}")))??;
+        .map_err(|e| AppError::System(format!("回滚任务执行异常: {e}")))?;
 
     state.health_runner.clear_warm_caches();
     if let Some(handles) = app.state::<AppState>().tray.lock().as_ref() {
         handles.sync_keep_awake(app.state::<AppState>().engine.keep_awake_mode());
     }
+    let result = rb_res?;
     Ok(result)
 }
 
@@ -356,6 +363,25 @@ async fn identify_monitors(
     tauri::async_runtime::spawn_blocking(move || engine.identify_monitors(target_key.as_deref(), dur))
         .await
         .map_err(|e| AppError::System(format!("弹出屏幕标识异常: {e}")))?
+}
+
+#[tauri::command]
+async fn confirm_display_change() -> AppResult<bool> {
+    tauri::async_runtime::spawn_blocking(crate::core::display::confirm_pending_display_change)
+        .await
+        .map_err(|e| AppError::System(format!("确认显示设置异常: {e}")))?
+}
+
+#[tauri::command]
+async fn revert_display_change() -> AppResult<bool> {
+    tauri::async_runtime::spawn_blocking(crate::core::display::revert_pending_display_change)
+        .await
+        .map_err(|e| AppError::System(format!("恢复显示设置异常: {e}")))?
+}
+
+#[tauri::command]
+fn get_pending_display_change_secs() -> Option<u64> {
+    crate::core::display::pending_display_change_remaining_secs()
 }
 
 #[tauri::command]
@@ -645,12 +671,15 @@ async fn inspect_exe_meta(
 }
 
 #[tauri::command]
-fn launch_external_tool(
+async fn launch_external_tool(
     state: State<'_, AppState>,
     id: String,
     force_admin: Option<bool>,
 ) -> AppResult<String> {
-    state.engine.launch_external_tool(&id, force_admin)
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.launch_external_tool(&id, force_admin))
+        .await
+        .map_err(|e| AppError::System(format!("启动外部工具异常: {e}")))?
 }
 
 #[tauri::command]
@@ -864,12 +893,12 @@ async fn pick_path_dialog(
 }
 
 #[tauri::command]
-fn create_desktop_shortcut(
+async fn create_desktop_shortcut(
     name: String,
     route_target: String,
     description: String,
 ) -> AppResult<String> {
-    let clean_target = route_target.trim();
+    let clean_target = route_target.trim().to_string();
     if clean_target.is_empty()
         || clean_target.len() > 64
         || !clean_target
@@ -878,8 +907,12 @@ fn create_desktop_shortcut(
     {
         return Err(AppError::InvalidInput("非法的快捷方式目标路由".into()));
     }
-    let args = format!("--open {clean_target}");
-    win_util::create_desktop_shortcut(&name, &args, &description)
+    tauri::async_runtime::spawn_blocking(move || {
+        let args = format!("--open {clean_target}");
+        win_util::create_desktop_shortcut(&name, &args, &description)
+    })
+    .await
+    .map_err(|e| AppError::System(format!("创建桌面快捷方式异常: {e}")))?
 }
 
 #[tauri::command]
@@ -1004,6 +1037,9 @@ fn save_memory_guard_config(
     let status = state.mem_guard.update_config(config)?;
     if let Some(handles) = app.state::<AppState>().tray.lock().as_ref() {
         handles.sync_mem_monitor(status.config.monitor_enabled);
+    }
+    if app.get_webview_window(tray::MAIN_WINDOW_LABEL).is_some() {
+        let _ = app.emit("windeck://mem-config", &status.config);
     }
     Ok(status)
 }
@@ -1381,7 +1417,7 @@ async fn clear_proxy_traffic_history(
 }
 
 #[tauri::command]
-fn restart_as_admin(app: AppHandle, open_route: Option<String>) -> AppResult<String> {
+async fn restart_as_admin(app: AppHandle, open_route: Option<String>) -> AppResult<String> {
     if system_info::is_current_process_elevated() {
         return Ok("当前已处于管理员权限运行".into());
     }
@@ -1401,36 +1437,42 @@ fn restart_as_admin(app: AppHandle, open_route: Option<String>) -> AppResult<Str
 
     #[cfg(windows)]
     {
-        use windows::core::PCWSTR;
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        tauri::async_runtime::spawn_blocking(move || -> AppResult<()> {
+            use windows::core::PCWSTR;
+            use windows::Win32::UI::Shell::ShellExecuteW;
+            use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-        let exe = std::env::current_exe()
-            .map_err(|e| AppError::System(format!("无法获取当前程序路径: {e}")))?;
-        let pid = std::process::id();
-        let params = match clean_route {
-            Some(r) => format!("--wait-pid {pid} --open {r}"),
-            None => format!("--wait-pid {pid}"),
-        };
-        let verb_w = win_util::to_wide("runas");
-        let exe_w = win_util::to_wide(&exe.to_string_lossy());
-        let params_w = win_util::to_wide(&params);
-        let hinst = unsafe {
-            ShellExecuteW(
-                None,
-                PCWSTR(verb_w.as_ptr()),
-                PCWSTR(exe_w.as_ptr()),
-                PCWSTR(params_w.as_ptr()),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        let code = hinst.0 as isize;
-        if code <= 32 {
-            return Err(AppError::System(format!(
-                "未能以管理员身份重启（可能已取消 UAC 授权，code={code}）"
-            )));
-        }
+            let exe = std::env::current_exe()
+                .map_err(|e| AppError::System(format!("无法获取当前程序路径: {e}")))?;
+            let pid = std::process::id();
+            let params = match clean_route {
+                Some(r) => format!("--wait-pid {pid} --open {r}"),
+                None => format!("--wait-pid {pid}"),
+            };
+            let verb_w = win_util::to_wide("runas");
+            let exe_w = win_util::to_wide(&exe.to_string_lossy());
+            let params_w = win_util::to_wide(&params);
+            let hinst = unsafe {
+                ShellExecuteW(
+                    None,
+                    PCWSTR(verb_w.as_ptr()),
+                    PCWSTR(exe_w.as_ptr()),
+                    PCWSTR(params_w.as_ptr()),
+                    PCWSTR::null(),
+                    SW_SHOWNORMAL,
+                )
+            };
+            let code = hinst.0 as isize;
+            if code <= 32 {
+                return Err(AppError::System(format!(
+                    "未能以管理员身份重启（可能已取消 UAC 授权，code={code}）"
+                )));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| AppError::System(format!("以管理员身份重启异常: {e}")))??;
+
         let app_handle = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(140));
@@ -1514,6 +1556,7 @@ pub fn run() {
         float_ball,
         health_runner,
         quitting: AtomicBool::new(false),
+        exit_ready: AtomicBool::new(false),
         native_backdrop_active: AtomicBool::new(false),
         tray: Mutex::new(None),
         pending_open_route: Mutex::new(initial_open),
@@ -1565,11 +1608,15 @@ pub fn run() {
                     }
                     FloatBallEvent::TrimMemoryNow => {
                         let st = h_fb.state::<AppState>();
-                        let _ = st.engine.execute_action(
+                        let res = st.engine.execute_action(
                             "hardware.memory.optimize",
                             &serde_json::json!({ "mode": "working_set" }),
                         );
-                        st.mem_guard.record_manual_release_point();
+                        st.health_runner.clear_warm_caches();
+                        if res.is_ok() {
+                            st.mem_guard.record_manual_release_point();
+                            st.float_ball.trigger_trim_flash();
+                        }
                     }
                     FloatBallEvent::CheckIpNow => {
                         let _ = h_fb.state::<AppState>().ip_guard.check_now(true);
@@ -1669,6 +1716,9 @@ pub fn run() {
             get_network_snapshot,
             get_display_audio_snapshot,
             identify_monitors,
+            confirm_display_change,
+            revert_display_change,
+            get_pending_display_change_secs,
             get_tweaks_snapshot,
             get_security_snapshot,
             query_defender_elevated,
@@ -1784,8 +1834,9 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::ExitRequested { api, .. } = event {
             let state = app_handle.state::<AppState>();
-            if !state.quitting.load(Ordering::SeqCst) {
-                // Keep pure Rust tray resident after the WebView2 window is destroyed.
+            if !state.exit_ready.load(Ordering::SeqCst) {
+                // Keep pure Rust tray resident after the WebView2 window is destroyed,
+                // and hold exit open until `request_full_exit` completes bounded cleanup.
                 api.prevent_exit();
             }
         }

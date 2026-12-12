@@ -1124,13 +1124,14 @@ mod win_disp {
                     .iter()
                     .map(display_ccd::monitor_to_preset_entry)
                     .collect();
-                if let Some(target_entry) = entries
-                    .iter_mut()
-                    .find(|e| e.enabled && e.device_name.eq_ignore_ascii_case(device_name))
+                if let Some(target_idx) = entries
+                    .iter()
+                    .position(|e| e.enabled && e.device_name.eq_ignore_ascii_case(device_name))
                 {
                     for e in &mut entries {
                         e.is_primary = false;
                     }
+                    let target_entry = &mut entries[target_idx];
                     target_entry.is_primary = true;
                     if width >= 640 && height >= 480 {
                         if target_entry.width != width || target_entry.height != height {

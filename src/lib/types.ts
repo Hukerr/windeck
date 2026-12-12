@@ -66,11 +66,21 @@ export interface ActionPreview {
   changed: boolean;
 }
 
+export type AuditStatus =
+  | 'success'
+  | 'noop'
+  | 'failed'
+  | 'failed_reverted'
+  | 'partial_failed'
+  | 'rolled_back'
+  | 'rollback_failed'
+  | string;
+
 export interface ActionResult {
   auditId: string;
   snapshotId: string | null;
   actionId: string;
-  status: string;
+  status: AuditStatus;
   message: string;
   elevated: boolean;
   before: unknown;
@@ -86,7 +96,7 @@ export interface AuditEntry {
   title: string;
   risk: RiskLevel;
   elevated: boolean;
-  status: string;
+  status: AuditStatus;
   summary: string;
   beforeJson: string;
   afterJson: string;

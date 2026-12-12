@@ -1688,8 +1688,13 @@ fn import_config_bundle_inner(
         None
     };
 
-    let parsed_profiles: Option<Vec<SceneProfile>> =
-        if let Some(p_arr) = val.get("customProfiles").and_then(Value::as_array) {
+    let parsed_profiles: Option<Vec<SceneProfile>> = if let Some(p_val) = val.get("customProfiles") {
+        if p_val.is_null() {
+            None
+        } else {
+            let p_arr = p_val
+                .as_array()
+                .ok_or_else(|| AppError::InvalidInput("customProfiles 字段必须为数组".into()))?;
             if p_arr.len() > 64 {
                 return Err(AppError::InvalidInput("自定义场景数量超过 64 上限".into()));
             }
@@ -1697,12 +1702,16 @@ fn import_config_bundle_inner(
             for pv in p_arr {
                 let prof: SceneProfile = serde_json::from_value(pv.clone())
                     .map_err(|e| AppError::InvalidInput(format!("场景配置无效: {e}")))?;
+                if prof.name.trim().is_empty() {
+                    return Err(AppError::InvalidInput("场景配置缺少有效的名称字段".into()));
+                }
                 list.push(prof);
             }
             Some(list)
-        } else {
-            None
-        };
+        }
+    } else {
+        None
+    };
 
     let mut kv_writes: Vec<(&'static str, String, &'static str)> = Vec::new();
     let mut kv_present_keys: std::collections::HashSet<&'static str> =

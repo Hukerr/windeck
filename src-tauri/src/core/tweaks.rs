@@ -1241,9 +1241,11 @@ pub fn patch_wslconfig_preserving(existing: &str, data: &WslConfigData) -> AppRe
         return Ok(lines.join(eol));
     }
 
-    let flush_missing = |out_lines: &mut Vec<String>,
-                         specs: &[(&str, &str, Option<String>)],
-                         patched: &mut HashSet<&str>| {
+    fn flush_missing<'a>(
+        out_lines: &mut Vec<String>,
+        specs: &[(&'a str, &str, Option<String>)],
+        patched: &mut HashSet<&'a str>,
+    ) {
         let mut to_insert = Vec::new();
         for &(lk, canon, ref val) in specs {
             if !patched.contains(lk) {
@@ -1264,7 +1266,7 @@ pub fn patch_wslconfig_preserving(existing: &str, data: &WslConfigData) -> AppRe
         for (i, line) in to_insert.into_iter().enumerate() {
             out_lines.insert(insert_at + i, line);
         }
-    };
+    }
 
     let mut out_lines: Vec<String> = Vec::new();
     let mut current_section = String::new();

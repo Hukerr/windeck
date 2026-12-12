@@ -131,14 +131,18 @@ export const api = {
   previewAction: (actionId: string, input: Record<string, unknown>) =>
     invoke<ActionPreview>('preview_action', { actionId, input }),
   executeAction: async (actionId: string, input: Record<string, unknown>) => {
-    const res = await invoke<ActionResult>('execute_action', { actionId, input });
-    invalidateForAction(actionId);
-    return res;
+    try {
+      return await invoke<ActionResult>('execute_action', { actionId, input });
+    } finally {
+      invalidateForAction(actionId);
+    }
   },
   rollbackAudit: async (auditId: string) => {
-    const res = await invoke<ActionResult>('rollback_audit', { auditId });
-    clearAllCache();
-    return res;
+    try {
+      return await invoke<ActionResult>('rollback_audit', { auditId });
+    } finally {
+      clearAllCache();
+    }
   },
   listAudits: (params?: { limit?: number; moduleFilter?: string; query?: string }) =>
     invoke<AuditEntry[]>('list_audits', {
@@ -216,6 +220,9 @@ export const api = {
     ),
   identifyMonitors: (targetKey?: string, durationMs = 3200) =>
     invoke<number>('identify_monitors', { targetKey: targetKey ?? null, durationMs }),
+  confirmDisplayChange: () => invoke<boolean>('confirm_display_change'),
+  revertDisplayChange: () => invoke<boolean>('revert_display_change'),
+  getPendingDisplayChangeSecs: () => invoke<number | null>('get_pending_display_change_secs'),
   getTweaksSnapshot: (force = false) =>
     cachedInvoke(
       'tweaks:state',

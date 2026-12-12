@@ -34,6 +34,7 @@ import type {
   IpGuardConfig,
   IpGuardTick,
   KeepAwakeMode,
+  MemoryGuardConfig,
   MemoryGuardTick,
   NativeToolId,
   ProxyTrafficConfig,
@@ -123,10 +124,14 @@ class AppStore {
   private widgetSaveSeq = 0;
 
   private toastSeq = 0;
+  private auditFetchSeq = 0;
+  private lastAuditModuleFilter: string | undefined = undefined;
+  private lastAuditQuery: string | undefined = undefined;
   private autoUpdateCheckedOnce = false;
   private countdownTimer: ReturnType<typeof setInterval> | null = null;
   private unlistenNav: UnlistenFn | null = null;
   private unlistenMemTick: UnlistenFn | null = null;
+  private unlistenMemCfg: UnlistenFn | null = null;
   private unlistenCpuTick: UnlistenFn | null = null;
   private unlistenCpuCfg: UnlistenFn | null = null;
   private unlistenCursorTick: UnlistenFn | null = null;
@@ -136,6 +141,9 @@ class AppStore {
   private unlistenProxyTrafficTick: UnlistenFn | null = null;
   private unlistenProxyTrafficCfg: UnlistenFn | null = null;
   private unlistenUpdateState: UnlistenFn | null = null;
+  private unlistenElevChanged: UnlistenFn | null = null;
+  private unlistenKeepAwake: UnlistenFn | null = null;
+  private unlistenSceneApplied: UnlistenFn | null = null;
   private autoUpdateTimer: ReturnType<typeof setTimeout> | null = null;
   private lastMemEventId = '';
   private lastIpEventId = '';
@@ -628,8 +636,58 @@ class AppStore {
       if (pending) {
         this.applyDeepLink(pending);
       }
+      if (this.unlistenNav) {
+        this.unlistenNav();
+      }
       this.unlistenNav = await listen<string>('windeck://navigate', (event) => {
         if (event.payload) this.applyDeepLink(event.payload);
+      });
+      if (this.unlistenMemCfg) {
+        this.unlistenMemCfg();
+      }
+      this.unlistenMemCfg = await listen<MemoryGuardConfig>('windeck://mem-config', (event) => {
+        if (event.payload && this.memTick) {
+          this.memTick = {
+            ...this.memTick,
+            monitorEnabled: event.payload.monitorEnabled,
+            autoReleaseEnabled: event.payload.autoReleaseEnabled,
+            thresholdPercent: event.payload.thresholdPercent,
+            showTopbarPill: event.payload.showTopbarPill,
+            showTrayPercent: event.payload.showTrayPercent,
+          };
+        }
+      });
+      if (this.unlistenElevChanged) {
+        this.unlistenElevChanged();
+      }
+      this.unlistenElevChanged = await listen<ElevationStatus>(
+        'windeck://elevation-changed',
+        (event) => {
+          if (event.payload) {
+            this.elevation = event.payload;
+            this.syncCountdownTimer();
+          }
+        },
+      );
+      if (this.unlistenKeepAwake) {
+        this.unlistenKeepAwake();
+      }
+      this.unlistenKeepAwake = await listen<KeepAwakeMode>(
+        'windeck://keep-awake-changed',
+        (event) => {
+          if (event.payload && this.overview) {
+            this.overview = { ...this.overview, keepAwakeMode: event.payload };
+          }
+          api.invalidateCache('overview', 'dashboard');
+          void this.refreshOverview(true);
+        },
+      );
+      if (this.unlistenSceneApplied) {
+        this.unlistenSceneApplied();
+      }
+      this.unlistenSceneApplied = await listen<string>('windeck://scene-applied', () => {
+        api.clearCache();
+        void Promise.all([this.refreshOverview(true), this.refreshElevation()]);
       });
       if (this.unlistenMemTick) {
         this.unlistenMemTick();
@@ -964,10 +1022,24 @@ class AppStore {
 
   async refreshAudits(moduleFilter?: string, query?: string) {
     if (!this.inTauri) return;
+    if (arguments.length > 0) {
+      this.lastAuditModuleFilter = moduleFilter;
+      this.lastAuditQuery = query;
+    }
+    const seq = ++this.auditFetchSeq;
     try {
-      this.audits = await api.listAudits({ limit: 120, moduleFilter, query });
+      const rows = await api.listAudits({
+        limit: 120,
+        moduleFilter: this.lastAuditModuleFilter,
+        query: this.lastAuditQuery,
+      });
+      if (seq === this.auditFetchSeq) {
+        this.audits = rows;
+      }
     } catch (err) {
-      this.pushToast('error', `加载审计日志失败：${formatApiError(err)}`);
+      if (seq === this.auditFetchSeq) {
+        this.pushToast('error', `加载审计日志失败：${formatApiError(err)}`);
+      }
     }
   }
 
@@ -1066,9 +1138,10 @@ class AppStore {
     this.busyLabel = '正在更新防休眠状态…';
     try {
       const res = await api.executeAction('power.keep_awake.set', { mode });
-      await Promise.all([this.refreshOverview(), this.refreshAudits()]);
+      await Promise.all([this.refreshOverview(true), this.refreshAudits()]);
       this.pushToast(res.status === 'noop' ? 'info' : 'ok', res.message);
     } catch (err) {
+      await this.refreshAudits();
       this.pushToast('error', formatApiError(err));
     } finally {
       this.busyLabel = null;
@@ -1080,9 +1153,10 @@ class AppStore {
     this.busyLabel = '正在写入沙盒快照…';
     try {
       const res = await api.executeAction('audit.sandbox_note.set', { note });
-      await Promise.all([this.refreshOverview(), this.refreshAudits()]);
+      await Promise.all([this.refreshOverview(true), this.refreshAudits()]);
       this.pushToast(res.status === 'noop' ? 'info' : 'ok', `沙盒演练：${res.message}`);
     } catch (err) {
+      await this.refreshAudits();
       this.pushToast('error', formatApiError(err));
     } finally {
       this.busyLabel = null;
@@ -1132,14 +1206,23 @@ class AppStore {
     }
   }
 
-  async rollback(auditId: string) {
+  async rollback(auditId: string, moduleFilter?: string, query?: string) {
     if (!this.inTauri) return;
+    if (moduleFilter !== undefined || query !== undefined) {
+      this.lastAuditModuleFilter = moduleFilter;
+      this.lastAuditQuery = query;
+    }
     this.busyLabel = '正在从快照回滚…';
     try {
       const res = await api.rollbackAudit(auditId);
-      await Promise.all([this.refreshOverview(), this.refreshAudits()]);
+      await Promise.all([
+        this.refreshOverview(true),
+        this.refreshElevation(),
+        this.refreshAudits(),
+      ]);
       this.pushToast('ok', res.message);
     } catch (err) {
+      await Promise.all([this.refreshElevation(), this.refreshAudits()]);
       this.pushToast('error', `回滚失败：${formatApiError(err)}`);
     } finally {
       this.busyLabel = null;
@@ -1198,6 +1281,22 @@ class AppStore {
     if (this.unlistenMemTick) {
       this.unlistenMemTick();
       this.unlistenMemTick = null;
+    }
+    if (this.unlistenMemCfg) {
+      this.unlistenMemCfg();
+      this.unlistenMemCfg = null;
+    }
+    if (this.unlistenElevChanged) {
+      this.unlistenElevChanged();
+      this.unlistenElevChanged = null;
+    }
+    if (this.unlistenKeepAwake) {
+      this.unlistenKeepAwake();
+      this.unlistenKeepAwake = null;
+    }
+    if (this.unlistenSceneApplied) {
+      this.unlistenSceneApplied();
+      this.unlistenSceneApplied = null;
     }
     if (this.unlistenCpuTick) {
       this.unlistenCpuTick();

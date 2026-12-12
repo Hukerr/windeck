@@ -59,6 +59,7 @@
   let extra = $state<DashboardExtra | null>(null);
   let loadingExtra = $state(false);
   let createOpen = $state(false);
+  let pendingDeleteScene = $state<SceneProfile | null>(null);
   let modulesExpanded = $state(false);
   let trimmingMem = $state(false);
   let widgetGalleryOpen = $state(false);
@@ -295,11 +296,14 @@
     return parts.length > 0 ? parts.join(' · ') : p.badge || p.description;
   }
 
-  async function refreshAll() {
+  async function refreshAll(force = false) {
     if (!appStore.inTauri) return;
     loadingExtra = true;
     try {
-      const [_, ex] = await Promise.all([appStore.refreshOverview(), api.getDashboardExtra()]);
+      const [_, ex] = await Promise.all([
+        appStore.refreshOverview(force),
+        api.getDashboardExtra(force),
+      ]);
       extra = ex;
       const rPct = appStore.memTick?.current.loadPercent ?? appStore.overview?.memoryLoadPercent;
       if (typeof rPct === 'number') {
@@ -460,8 +464,11 @@
     appStore.busyLabel = `正在切换至「${p.name}」场景…`;
     try {
       const res = await api.executeAction('profile.apply', { id: p.id });
-      await Promise.all([refreshAll(), appStore.refreshElevation()]);
-      appStore.pushToast('ok', `${res.message}（可一键撤销）`);
+      await Promise.all([refreshAll(true), appStore.refreshElevation()]);
+      appStore.pushToast(
+        res.status === 'noop' ? 'info' : 'ok',
+        res.status === 'noop' ? res.message : `${res.message}（可一键撤销）`,
+      );
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
     } finally {
@@ -488,7 +495,7 @@
       createOpen = false;
       newName = '';
       newDesc = '';
-      await refreshAll();
+      await refreshAll(true);
       appStore.pushToast('ok', res.message);
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
@@ -497,11 +504,14 @@
     }
   }
 
-  async function deleteCustomScene(p: SceneProfile) {
+  async function confirmDeleteCustomScene() {
+    const p = pendingDeleteScene;
+    pendingDeleteScene = null;
+    if (!p) return;
     appStore.busyLabel = `正在删除场景「${p.name}」…`;
     try {
       const res = await api.executeAction('profile.delete', { id: p.id });
-      await refreshAll();
+      await refreshAll(true);
       appStore.pushToast('ok', res.message);
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
@@ -518,22 +528,46 @@
   }
 
   onMount(() => {
+    let disposed = false;
     void Promise.all([refreshAll(), loadGuardStates()]);
     let unBall: UnlistenFn | null = null;
     let unIp: UnlistenFn | null = null;
+    let unMem: UnlistenFn | null = null;
+    let unScene: UnlistenFn | null = null;
     if (appStore.inTauri) {
       void listen<FloatBallConfig>('windeck://float-ball-config', (e) => {
         if (ballStatus && e.payload) {
           ballStatus = { ...ballStatus, config: e.payload };
         }
-      }).then((fn) => (unBall = fn));
+      }).then((fn) => {
+        if (disposed) fn();
+        else unBall = fn;
+      });
       void listen<IpGuardConfig>('windeck://ip-config', (e) => {
         if (e.payload) ipCfg = e.payload;
-      }).then((fn) => (unIp = fn));
+      }).then((fn) => {
+        if (disposed) fn();
+        else unIp = fn;
+      });
+      void listen<MemoryGuardConfig>('windeck://mem-config', (e) => {
+        if (e.payload) memCfg = e.payload;
+      }).then((fn) => {
+        if (disposed) fn();
+        else unMem = fn;
+      });
+      void listen<string>('windeck://scene-applied', () => {
+        void refreshAll(true);
+      }).then((fn) => {
+        if (disposed) fn();
+        else unScene = fn;
+      });
     }
     return () => {
+      disposed = true;
       if (unBall) unBall();
       if (unIp) unIp();
+      if (unMem) unMem();
+      if (unScene) unScene();
     };
   });
 </script>
@@ -579,7 +613,7 @@
       {/if}
       <button
         type="button"
-        onclick={() => void refreshAll()}
+        onclick={() => void refreshAll(true)}
         disabled={loadingExtra || !appStore.inTauri}
         title="手动刷新一次硬件状态（平时零后台轮询）"
         class="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border-strong bg-panel-alt text-ink-muted hover:bg-panel hover:text-ink disabled:opacity-45 cursor-pointer"
@@ -1138,7 +1172,7 @@
             {#if !p.builtin}
               <button
                 type="button"
-                onclick={() => void deleteCustomScene(p)}
+                onclick={() => (pendingDeleteScene = p)}
                 title="删除自定义场景"
                 class="absolute right-2 top-2 rounded-md p-1 text-ink-subtle opacity-0 transition-opacity hover:bg-danger/15 hover:text-danger group-hover:opacity-100 cursor-pointer"
               >
@@ -1590,6 +1624,61 @@
           class="wd-btn-glass-pri rounded-full px-4 py-1.5 text-[12px] font-medium hover:opacity-92 cursor-pointer"
         >
           保存场景
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if pendingDeleteScene}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    use:portal
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/48 p-4 backdrop-blur-sm"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) pendingDeleteScene = null;
+    }}
+    onkeydown={(e) => {
+      if (e.key === 'Escape') pendingDeleteScene = null;
+    }}
+  >
+    <div
+      class="dialog-in w-full max-w-sm rounded-2xl border border-border-strong shadow-2xl overflow-hidden"
+      style="background-color: var(--bg-solid);"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div class="flex items-center justify-between border-b border-border px-5 py-3.5">
+        <h3 class="text-[14.5px] font-semibold text-ink">确认删除自定义场景？</h3>
+        <button
+          type="button"
+          onclick={() => (pendingDeleteScene = null)}
+          class="rounded-md p-1 text-ink-subtle hover:bg-panel-alt hover:text-ink cursor-pointer"
+        >
+          <X size={15} />
+        </button>
+      </div>
+      <div class="space-y-2 p-5 text-[12.5px] leading-relaxed text-ink-muted">
+        <p>
+          确定要删除自定义场景 <strong class="text-ink">「{pendingDeleteScene.name}」</strong> 吗？
+        </p>
+        <p class="text-[12px] text-ink-subtle">删除后如需找回，可在审计日志中一键撤销恢复。</p>
+      </div>
+      <div class="flex justify-end gap-2 border-t border-border bg-panel-alt px-5 py-3">
+        <button
+          type="button"
+          onclick={() => (pendingDeleteScene = null)}
+          class="rounded-full border border-border px-3.5 py-1.5 text-[12px] text-ink-muted hover:text-ink cursor-pointer"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          onclick={() => void confirmDeleteCustomScene()}
+          disabled={!!appStore.busyLabel}
+          class="rounded-full bg-danger px-4 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+        >
+          确认删除
         </button>
       </div>
     </div>

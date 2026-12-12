@@ -44,10 +44,12 @@
   let contrastDraft = $state<Record<string, number>>({});
 
   // 15-second auto-revert confirmation after changing resolution / refresh rate (anti-black-screen guard!)
+  let revertPending = $state(false);
   let revertAuditId = $state<string | null>(null);
   let revertLabel = $state('');
   let revertSecs = $state(15);
   let revertTimer: ReturnType<typeof setInterval> | null = null;
+  let viewDisposed = false;
 
   function stopLocalRevertInterval() {
     if (revertTimer) {
@@ -58,36 +60,56 @@
 
   function clearRevertTimer() {
     stopLocalRevertInterval();
+    revertPending = false;
     revertAuditId = null;
   }
 
-  function keepDisplayChange() {
-    // TODO(Wave 2C): invoke `api.confirmDisplayChange()` here once wired in `main.rs` & `api.ts`
-    // so the backend persists the volatile display layout and disarms its 15s watchdog.
+  async function keepDisplayChange() {
     clearRevertTimer();
-    appStore.pushToast('ok', '已保留新的屏幕布局与显示设置');
+    try {
+      const confirmed = await api.confirmDisplayChange();
+      if (confirmed) {
+        appStore.pushToast('ok', '已保留新的屏幕布局与显示设置');
+      } else {
+        await refresh();
+        appStore.pushToast('info', '显示更改已超时自动还原或无需再次确认');
+      }
+    } catch (err) {
+      appStore.pushToast('error', `确认显示设置失败：${formatApiError(err)}`);
+      await refresh();
+    }
   }
 
-  function startRevertCountdown(auditId: string, label: string) {
+  function startRevertCountdown(auditId: string | null, label: string, initialSecs = 15) {
     clearRevertTimer();
+    revertPending = true;
     revertAuditId = auditId;
     revertLabel = label;
-    revertSecs = 15;
+    revertSecs = Math.max(1, Math.min(15, Math.ceil(initialSecs)));
     revertTimer = setInterval(() => {
       if (revertSecs <= 1) {
         const id = revertAuditId;
         clearRevertTimer();
-        if (id) void confirmRevertDisplay(id, true);
+        void confirmRevertDisplay(id, true);
       } else {
         revertSecs -= 1;
       }
     }, 1000);
   }
 
-  async function confirmRevertDisplay(auditId: string, auto = false) {
+  async function confirmRevertDisplay(auditId: string | null, auto = false) {
     clearRevertTimer();
     try {
-      await api.rollbackAudit(auditId);
+      if (auditId) {
+        try {
+          await api.rollbackAudit(auditId);
+        } catch (rbErr) {
+          const reverted = await api.revertDisplayChange().catch(() => false);
+          if (!reverted) throw rbErr;
+        }
+      } else {
+        await api.revertDisplayChange();
+      }
       await Promise.all([refresh(), appStore.refreshAudits()]);
       appStore.pushToast('info', auto ? '超时未确认，已自动恢复原多屏布局与显示设置' : '已立即恢复原多屏布局与显示设置');
     } catch (err) {
@@ -104,9 +126,10 @@
   });
 
   onDestroy(() => {
+    viewDisposed = true;
     // Do NOT confirm or disarm the Rust backend 15s watchdog on unmount/tab-switch:
     // stop only the local UI interval and warn so the backend still auto-reverts on timeout.
-    const hadPending = revertAuditId !== null;
+    const hadPending = revertPending;
     stopLocalRevertInterval();
     if (hadPending) {
       appStore.pushToast('warn', '显示布局更改尚未确认，后端 15 秒安全守护将在超时后自动还原原布局');
@@ -457,6 +480,16 @@
 
   onMount(() => {
     void refresh();
+    if (appStore.inTauri) {
+      void api
+        .getPendingDisplayChangeSecs()
+        .then((rem) => {
+          if (!viewDisposed && typeof rem === 'number' && rem > 0 && !revertPending) {
+            startRevertCountdown(null, '未确认的显示布局更改', rem);
+          }
+        })
+        .catch(() => {});
+    }
   });
 </script>
 
@@ -999,7 +1032,7 @@
   {/if}
 </div>
 
-{#if revertAuditId}
+{#if revertPending}
   <div role="dialog" aria-modal="true" class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]">
     <div class="w-full max-w-md rounded-xl border border-border-strong bg-panel p-5 shadow-2xl space-y-3">
       <h4 class="text-[15px] font-semibold text-ink">是否保留新的屏幕布局 / 显示设置？</h4>
@@ -1013,14 +1046,14 @@
       <div class="flex justify-end gap-2 pt-2">
         <button
           type="button"
-          onclick={() => revertAuditId && void confirmRevertDisplay(revertAuditId, false)}
+          onclick={() => void confirmRevertDisplay(revertAuditId, false)}
           class="rounded-lg border border-border bg-surface px-3.5 py-1.5 text-[12.5px] text-ink hover:border-accent/50 cursor-pointer"
         >
           立即还原原布局
         </button>
         <button
           type="button"
-          onclick={keepDisplayChange}
+          onclick={() => void keepDisplayChange()}
           class="rounded-lg bg-accent px-4 py-1.5 text-[12.5px] font-semibold text-accent-ink hover:brightness-110 cursor-pointer"
         >
           保留更改 ({revertSecs}s)

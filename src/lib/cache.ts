@@ -88,6 +88,7 @@ export function invalidateForAction(actionId: string) {
   if (
     id.startsWith('profile.') ||
     id.startsWith('config.') ||
+    id.startsWith('settings.config.') ||
     id.startsWith('system.repair') ||
     id.startsWith('restore.')
   ) {
@@ -96,10 +97,14 @@ export function invalidateForAction(actionId: string) {
   }
   const prefixes = new Set<string>(['overview', 'dashboard']);
   if (id.startsWith('startup.')) prefixes.add('startup:');
-  else if (id.startsWith('power.')) prefixes.add('power:');
-  else if (id.startsWith('ecoqos.')) prefixes.add('ecoqos:');
-  else if (id.startsWith('schedule.') || id.startsWith('instant.')) prefixes.add('schedule:');
-  else if (id.startsWith('ntp.') || id.startsWith('timesync.')) prefixes.add('timesync:');
+  else if (id.startsWith('power.ecoqos.') || id.startsWith('ecoqos.')) {
+    prefixes.add('ecoqos:');
+    prefixes.add('power:');
+  } else if (id.startsWith('power.')) prefixes.add('power:');
+  else if (id.startsWith('schedule.ntp.') || id.startsWith('ntp.') || id.startsWith('timesync.')) {
+    prefixes.add('timesync:');
+    prefixes.add('schedule:');
+  } else if (id.startsWith('schedule.') || id.startsWith('instant.')) prefixes.add('schedule:');
   else if (id.startsWith('service.') || id.startsWith('services.') || id.startsWith('task.')) {
     prefixes.add('services:');
     prefixes.add('startup:');

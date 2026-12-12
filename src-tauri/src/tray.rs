@@ -642,18 +642,24 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
                     if let Some(handles) = state.tray.lock().as_ref() {
                         handles.sync_mem_monitor(st.config.monitor_enabled);
                     }
+                    if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+                        let _ = app.emit("windeck://mem-config", &st.config);
+                    }
                 }
             }
             "mem_trim_now" => {
                 let app_clone = app.clone();
                 std::thread::spawn(move || {
                     let state = app_clone.state::<AppState>();
-                    let _ = state.engine.execute_action(
+                    let res = state.engine.execute_action(
                         "hardware.memory.optimize",
                         &json!({ "mode": "working_set" }),
                     );
-                    state.mem_guard.record_manual_release_point();
-                    state.float_ball.trigger_trim_flash();
+                    state.health_runner.clear_warm_caches();
+                    if res.is_ok() {
+                        state.mem_guard.record_manual_release_point();
+                        state.float_ball.trigger_trim_flash();
+                    }
                 });
             }
             "float_ball_toggle" => {
@@ -688,8 +694,14 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
             "scene_remote" => apply_tray_scene(app, "builtin_remote"),
             "scene_download" => apply_tray_scene(app, "builtin_download"),
             "lock_elevation" => {
-                let state = app.state::<AppState>();
-                let _ = state.elevation.lock();
+                let app_clone = app.clone();
+                std::thread::spawn(move || {
+                    let state = app_clone.state::<AppState>();
+                    let status = state.elevation.lock();
+                    if app_clone.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+                        let _ = app_clone.emit("windeck://elevation-changed", &status);
+                    }
+                });
             }
             "quit" => {
                 request_full_exit(app);
@@ -737,25 +749,43 @@ fn apply_tray_scene(app: &AppHandle, profile_id: &str) {
     let pid = profile_id.to_string();
     std::thread::spawn(move || {
         let state = app_clone.state::<AppState>();
-        let _ = state
+        let res = state
             .engine
             .execute_action("profile.apply", &json!({ "id": pid }));
-        let guard = state.tray.lock();
-        if let Some(handles) = guard.as_ref() {
-            handles.sync_keep_awake(state.engine.keep_awake_mode());
+        state.health_runner.clear_warm_caches();
+        let current_awake = state.engine.keep_awake_mode();
+        {
+            let guard = state.tray.lock();
+            if let Some(handles) = guard.as_ref() {
+                handles.sync_keep_awake(current_awake);
+            }
+        }
+        if res.is_ok() && app_clone.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+            let _ = app_clone.emit("windeck://scene-applied", &pid);
+            let _ = app_clone.emit("windeck://keep-awake-changed", current_awake.as_str());
         }
     });
 }
 
 fn apply_tray_awake(app: &AppHandle, mode: KeepAwakeMode) {
-    let state = app.state::<AppState>();
-    let _ = state
-        .engine
-        .execute_action("power.keep_awake.set", &json!({ "mode": mode.as_str() }));
-    let guard = state.tray.lock();
-    if let Some(handles) = guard.as_ref() {
-        handles.sync_keep_awake(state.engine.keep_awake_mode());
-    }
+    let app_clone = app.clone();
+    std::thread::spawn(move || {
+        let state = app_clone.state::<AppState>();
+        let res = state
+            .engine
+            .execute_action("power.keep_awake.set", &json!({ "mode": mode.as_str() }));
+        state.health_runner.clear_warm_caches();
+        let current_awake = state.engine.keep_awake_mode();
+        {
+            let guard = state.tray.lock();
+            if let Some(handles) = guard.as_ref() {
+                handles.sync_keep_awake(current_awake);
+            }
+        }
+        if res.is_ok() && app_clone.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+            let _ = app_clone.emit("windeck://keep-awake-changed", current_awake.as_str());
+        }
+    });
 }
 
 /// Applies Windows 11 native DWM rounded corners, immersive dark mode, and Acrylic/Mica
@@ -885,7 +915,11 @@ pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<()> {
     win.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             let state = handle_for_event.state::<AppState>();
+            if state.exit_ready.load(Ordering::SeqCst) {
+                return;
+            }
             if state.quitting.load(Ordering::SeqCst) {
+                api.prevent_close();
                 return;
             }
             let settings = state.engine.get_settings().unwrap_or_default();
@@ -902,6 +936,7 @@ pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<()> {
                 // close and release WebView2 memory completely; RunEvent::ExitRequested
                 // keeps the pure Rust tray process running.
             } else {
+                api.prevent_close();
                 request_full_exit(&handle_for_event);
             }
         }
@@ -930,18 +965,58 @@ pub fn release_main_window(app: &AppHandle) {
     reclaim_idle_memory(app);
 }
 
-/// Clean shutdown: clears keep-awake, locks/terminates any active elevated worker, exits.
-pub fn request_full_exit(app: &AppHandle) {
+fn run_shutdown_cleanup(app: &AppHandle) {
     let state = app.state::<AppState>();
-    state.quitting.store(true, Ordering::SeqCst);
-    state.float_ball.stop();
+    let _ = state.health_runner.cancel(None);
+    let _ = state.engine.cancel_update_download();
+    let _ = crate::core::ecoqos::stop_and_restore();
+    let _ = crate::core::toolbox::restore_all_managed_windows();
+    crate::core::display::revert_pending_display_change_if_any();
+    system_info::stop_keep_awake_worker();
+    state.cpu_guard.stop();
+    state.mem_guard.stop();
     state.proxy_traffic.stop();
     state.ip_guard.stop();
     state.bt_guard.stop();
     state.cursor_guard.stop();
-    state.cpu_guard.stop();
-    state.mem_guard.stop();
-    let _ = system_info::apply_keep_awake(KeepAwakeMode::Off);
+    state.float_ball.stop();
+    state.engine.store().checkpoint_wal();
     let _ = state.elevation.lock();
-    app.exit(0);
+}
+
+/// Clean shutdown: restores EcoQoS/windows/display/keep-awake, stops all guards, checkpoints
+/// SQLite WAL, and terminates any active elevated worker on a bounded helper thread before exit.
+pub fn request_full_exit(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.quitting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = win.hide();
+    }
+    let app_clone = app.clone();
+    let spawn_res = std::thread::Builder::new()
+        .name("windeck-shutdown".into())
+        .spawn(move || {
+            let app_for_cleanup = app_clone.clone();
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            let _ = std::thread::Builder::new()
+                .name("windeck-shutdown-worker".into())
+                .spawn(move || {
+                    run_shutdown_cleanup(&app_for_cleanup);
+                    let _ = tx.send(());
+                });
+            // Bound total wait so a stuck driver or busy elevated op can never hang app exit.
+            let _ = rx.recv_timeout(std::time::Duration::from_millis(3500));
+            app_clone
+                .state::<AppState>()
+                .exit_ready
+                .store(true, Ordering::SeqCst);
+            app_clone.exit(0);
+        });
+    if spawn_res.is_err() {
+        run_shutdown_cleanup(app);
+        state.exit_ready.store(true, Ordering::SeqCst);
+        app.exit(0);
+    }
 }

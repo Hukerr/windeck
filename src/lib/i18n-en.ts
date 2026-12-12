@@ -970,6 +970,98 @@ const EXACT: Record<string, string> = {
   '时间': 'Time',
   '说明': 'Description',
   '详情': 'Details',
+
+  // ---- Wave 2 Security, UWP, Cert Blocker & Search Repair ----
+  '免管理员弹窗': 'No UAC Prompt',
+  'Windows 组策略开关（搜索 / AI / 遥测）': 'Windows Policy Toggles (Search / AI / Telemetry)',
+  '需管理员权限 (UAC)': 'Requires Admin (UAC)',
+  '开始菜单 / 任务栏网页搜索策略': 'Start Menu / Taskbar Web Search Policy',
+  '检测到禁用策略残留': 'Residual Disable Policy Detected',
+  'Win11 24H2/26H2 安全保护': 'Win11 24H2/26H2 Safety Guard',
+  '移除残留策略并恢复搜索': 'Remove Residual Policy & Restore Search',
+  '搜索急救 →': 'Search Repair →',
+  '去系统设置关闭': 'Open Windows Settings',
+  '系统默认': 'System Default',
+  '策略已禁': 'Policy Disabled',
+  'Windows Copilot AI 入口': 'Windows Copilot AI Entry',
+  'Windows Recall AI 屏幕快照': 'Windows Recall AI Snapshots',
+  '隐私推荐关闭': 'Recommended Off for Privacy',
+  '正在移除残留搜索策略（需管理员）…': 'Removing residual search policy (Admin required)…',
+  '正在应用用户组策略（需管理员）…': 'Applying user policy (Admin required)…',
+  '当前用户偏好设置，关掉 Windows 自带小广告与推荐提示，免 UAC 弹窗、即时生效。':
+    'Per-user preferences to disable built-in Windows ads and tips immediately without UAC.',
+  'Windows 11 已锁定 Policies 注册表分支权限，下列策略需通过管理员提权写入；恢复默认时会彻底删除策略值，不留「由组织管理」残留。':
+    'Windows 11 locks the Policies registry branch, so these policies require Admin elevation. Restoring defaults deletes the policy values cleanly without leaving "Managed by your organization" banners.',
+  '注意：已勾选 -AllUsers。': 'Warning: -AllUsers is selected.',
+  '将同时从所有用户及本地暂存移除该应用包，卸载后本地 PowerShell 离线注册将无法恢复，日后必须联网通过 Microsoft Store 重新安装。':
+    'This removes the package for all users and clears its local staged copy. Offline PowerShell re-registration will no longer work; reinstalling later requires Microsoft Store online.',
+  'WinDeck 拉黑': 'Blocked by WinDeck',
+  '系统内置吊销': 'Windows Revoked',
+  '标记为「系统内置吊销」的证书并非由 WinDeck 添加，通常是 Windows Update 吊销的恶意软件或受损 CA 证书（如过期/泄露签名）。解除此类证书会降低系统安全性，仅建议操作带有「WinDeck 拉黑」标记的条目。':
+    'Certificates marked "Windows Revoked" were not added by WinDeck and are typically malware or compromised CAs revoked by Windows Update. Unblocking them reduces system security; only modify entries marked "Blocked by WinDeck".',
+  '高风险警告：': 'High-Risk Warning:',
+  '该证书并非由 WinDeck 添加，很可能是 Windows 官方吊销的恶意软件或受损 CA 证书！解除拦截将重新信任它，确定继续？':
+    'This certificate was not added by WinDeck and is likely malware or a compromised CA revoked by Microsoft! Unblocking it will re-trust it. Continue?',
+  '保持拦截': 'Keep Blocked',
+  '确认解除': 'Confirm Unblock',
+  '确认解除系统吊销': 'Unblock System-Revoked Cert',
+  '微软/WHQL 官方保护证书（禁止拉黑）': 'Protected Microsoft/WHQL Certificate (Cannot Block)',
+  '从安装包 / 程序 / 代码签名证书提取并拉黑': 'Extract & Block from Installer / App / Code-Signing Cert',
+  '修复任务栏搜索 (SearchHost)': 'Repair Taskbar Search (SearchHost)',
+  '搜索急救': 'Search Repair',
+  '未完全成功 · 返回码': 'Incomplete · Exit Code',
+  '打开 Microsoft Store 装回 Microsoft Bing Search': 'Open Microsoft Store to Reinstall Microsoft Bing Search',
+  '系统健康与组件修复 · SearchHost / DISM / SFC / WinSxS':
+    'System Health & Component Repair · SearchHost / DISM / SFC / WinSxS',
+  '点击任务栏搜索框无响应、打不开、输入没反应或误删 BingSearch 导致搜索异常时点这个。会自动清理残留禁用策略、恢复 WSearch 服务、在当前用户会话重注册搜索组件并清理 WebView 缓存。':
+    'Use this if the taskbar search box is unresponsive, will not open, ignores typing, or broke after removing BingSearch. Clears residual disable policies, restores WSearch, re-registers search packages in your session, and resets WebView cache.',
+
+  // ---- Wave 2 Display, Network, Context Menu, Tweaks & Power ----
+  '显示布局更改尚未确认，后端 15 秒安全守护将在超时后自动还原原布局':
+    'Display layout change not confirmed yet — the 15s backend watchdog will auto-revert on timeout',
+  '未确认的显示布局更改': 'Unconfirmed display layout change',
+  '显示更改已超时自动还原或无需再次确认':
+    'Display change already auto-reverted or does not need confirmation',
+  '该网卡疑似为代理软件（Clash/Mihomo/Sing-box/VPN）或虚拟化隧道。直接禁用可能导致代理断网或 Fake-IP 异常，建议先在对应软件中断开。确定仍要禁用吗？':
+    'This adapter appears to be a proxy (Clash/Mihomo/Sing-box/VPN) or virtual tunnel. Disabling it directly may break proxy routing or Fake-IP. Disconnect in your proxy app first. Disable anyway?',
+  '直接修改活跃 TUN/VPN 网卡的 DNS 往往会破坏代理 Fake-IP 分流或导致无法解析域名；通常只需修改物理网卡 DNS。确定仍要覆盖吗？':
+    'Overriding DNS on an active TUN/VPN adapter often breaks Fake-IP routing or DNS resolution; usually only the physical adapter DNS should be changed. Override anyway?',
+  '可以把某个域名直接指向指定 IP（例如加速本地开发或屏蔽广告域名），自动保留 Docker/WSL 与原注释，保存前无损备份旧文件。':
+    'Map domains directly to IP addresses (for local development or ad blocking). Preserves Docker/WSL blocks and existing comments, with a lossless raw backup before saving.',
+  '我已知晓风险，继续执行': 'I understand the risk, continue',
+  '仅恢复由 WinDeck 隐藏的右键项，不会改动系统默认隐藏或组策略屏蔽项':
+    'Restores only context menu items hidden by WinDeck; leaves system-default and Group Policy hidden items untouched',
+  '默认文件/文件夹传 "%1"，空白处传 "%V."':
+    'Defaults to "%1" for files/folders and "%V." for background',
+  '可扩展字符串（REG_EXPAND_SZ，含 % 或系统路径变量自动强制启用）':
+    'Expandable string (REG_EXPAND_SZ, enforced automatically for % or system path vars)',
+  '系统核心基础右键项，已加锁防止误关':
+    'Core Windows context menu item, locked to prevent accidental removal',
+  '延迟自动': 'Automatic (Delayed)',
+  '需先开启上方“深度休眠功能”才能启用快速开机。':
+    'Enable Hibernation above before turning on Fast Startup.',
+  '需先开启系统休眠，才能启用快速开机':
+    'Enable Hibernation first to use Fast Startup',
+  '需先启用上方系统休眠 (hiberfil.sys) 后才能开启快速启动。':
+    'Enable System Hibernation (hiberfil.sys) above before enabling Fast Startup.',
+  '需先启用上方系统休眠 (hiberfil.sys) 后才能开启快速启动':
+    'Enable System Hibernation (hiberfil.sys) above to use Fast Startup',
+
+  // ---- Wave 2C Audit Rollback & Overview Confirmation ----
+  '失败已自动还原': 'Failed (Auto-Reverted)',
+  '部分失败 · 可撤销': 'Partial Failure · Undoable',
+  '回滚失败': 'Rollback Failed',
+  '高风险': 'High Risk',
+  '确认执行高风险回滚？': 'Confirm High-Risk Rollback?',
+  '即将从快照回滚高风险操作：': 'About to roll back a high-risk action from snapshot:',
+  '该操作涉及系统关键配置、服务、策略或证书信任状态，回滚时可能触发 UAC 管理员确认，请核对无误后再继续。':
+    'This rollback modifies critical system settings, services, policies, or certificate trust and may prompt for UAC Admin approval. Please verify before continuing.',
+  '确认高风险回滚': 'Confirm High-Risk Rollback',
+  '确认删除自定义场景？': 'Delete Custom Scene?',
+  '确定要删除自定义场景': 'Are you sure you want to delete custom scene',
+  '删除后如需找回，可在审计日志中一键撤销恢复。':
+    'You can restore it anytime via one-click rollback in the Audit Log.',
+  '确认删除': 'Confirm Delete',
 };
 
 type RegexRule = [RegExp, string | ((...args: string[]) => string)];
@@ -1091,6 +1183,36 @@ const PATTERNS: RegexRule[] = [
   [/^每周\s*1\s*次\s*·\s*仅提醒$/, 'Weekly · Notify Only'],
   [/^已将「(.+)」添加到首页$/, 'Pinned "$1" to Overview'],
   [/^已从首页移除「(.+)」$/, 'Removed "$1" from Overview'],
+  // Wave 2 Security, Cert Blocker, Network, Display & Repair dynamic labels
+  [/^跨度\s*(\d+)\s*小时（Win11\s*限制\s*1[–-]18\s*小时）$/, 'Span $1h (Win11 requires 1–18h)'],
+  [/^跨度\s*(\d+)\s*小时$/, 'Span $1h'],
+  [
+    /^Windows 11 活跃时间跨度必须在 1[–-]18 小时之间（当前为\s*(\d+)\s*小时）$/,
+    'Windows 11 Active Hours span must be 1–18h (currently $1h)',
+  ],
+  [/^自定义（(\d+)\s*分钟）$/, 'Custom ($1 min)'],
+  [/^自定义（(.+)）$/, (_, v) => `Custom (${translateUnits(v)})`],
+  [/^当前「不受信任的证书」存储（(\d+)\s*条）$/, 'Untrusted Certificates Store ($1 entries)'],
+  [
+    /^其中\s*(\d+)\s*条为系统内置\/原有吊销证书（请勿轻易解除）$/,
+    '$1 built-in / Windows-revoked certificates (do not unblock casually)',
+  ],
+  [/^确定要解除对「(.+)」的证书拦截吗？$/, 'Unblock certificate for "$1"?'],
+  [/^未完全成功\s*·\s*返回码\s*(-?\d+)$/, 'Incomplete · Exit Code $1'],
+  [/^多屏投影「(.+)」$/, 'Display Projection "$1"'],
+  [/^确认显示设置失败：(.+)$/, 'Failed to confirm display settings: $1'],
+  [/^确认禁用虚拟\s*\/\s*TUN\s*网卡「(.+)」？$/, 'Disable Virtual / TUN Adapter "$1"?'],
+  [/^确认禁用当前默认上网网卡「(.+)」？$/, 'Disable Default Internet Adapter "$1"?'],
+  [
+    /^该网卡当前承载默认网关\s*\(([^)]+)\)，禁用后本机将立即断开网络连接（可随后点击启用或回滚恢复）。$/,
+    'This adapter carries the default gateway ($1). Disabling it disconnects this PC immediately (you can re-enable or roll back afterward).',
+  ],
+  [/^确认修改虚拟\s*\/\s*TUN\s*网卡「(.+)」的\s*DNS？$/, 'Override DNS on Virtual / TUN Adapter "$1"?'],
+  [
+    /^路径：(.+)（保存时按原始字节无损备份旧文件，兼容\s*UTF-8\/GBK，并自动执行\s*ipconfig\s*\/flushdns）$/,
+    'Path: $1 (lossless raw backup before saving, UTF-8/GBK safe, runs ipconfig /flushdns)',
+  ],
+
   [/^(\d+)\s*秒$/, '$1s'],
   [/^(\d+)\s*分钟$/, '$1m'],
   [/^(\d+)\s*小时$/, '$1h'],
