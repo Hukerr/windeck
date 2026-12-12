@@ -2045,29 +2045,37 @@ fn hotkey_loop(guard: Arc<CursorGuard>) {
             )),
         };
 
-        {
+        let should_reload_immediately = {
             let mut g = inner.state.lock();
             g.hotkey_active = registered;
             g.hotkey_error = err_msg;
             g.hotkey_applied_gen = target_gen;
             inner.hotkey_cvar.notify_all();
-        }
+            // Re-check generation/enabled/stop AFTER publishing `hotkey_tid` so a concurrent
+            // config change or stop() that ran before `hotkey_tid` became visible never stalls
+            // `GetMessageW`.
+            g.hotkey_target_gen != target_gen
+                || !g.config.hotkey_enabled
+                || inner.stop.load(Ordering::Acquire)
+        };
 
         if registered {
-            let mut msg = MSG::default();
-            loop {
-                if inner.stop.load(Ordering::Acquire) {
-                    break;
-                }
-                let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-                if ret.0 <= 0 {
-                    break;
-                }
-                if msg.message == win_impl::WM_APP_RELOAD_HOTKEY {
-                    break;
-                }
-                if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_ID {
-                    let _ = guard.unlock_now("hotkey");
+            if !should_reload_immediately {
+                let mut msg = MSG::default();
+                loop {
+                    if inner.stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+                    if ret.0 <= 0 {
+                        break;
+                    }
+                    if msg.message == win_impl::WM_APP_RELOAD_HOTKEY {
+                        break;
+                    }
+                    if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_ID {
+                        let _ = guard.unlock_now("hotkey");
+                    }
                 }
             }
             unsafe {

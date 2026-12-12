@@ -173,7 +173,9 @@ fn send_icmp_echo(dest: Ipv4Addr, ttl: u8, timeout_ms: u32) -> AppResult<RawEcho
     };
 
     let reply_size = std::mem::size_of::<IcmpEchoReply>() + payload.len() + 64;
-    let mut reply_buf = vec![0u8; reply_size];
+    let words = reply_size.div_ceil(std::mem::size_of::<u64>());
+    let mut reply_buf = vec![0u64; words];
+    let alloc_bytes = words * std::mem::size_of::<u64>();
 
     let t0 = Instant::now();
     let count = unsafe {
@@ -184,7 +186,7 @@ fn send_icmp_echo(dest: Ipv4Addr, ttl: u8, timeout_ms: u32) -> AppResult<RawEcho
             payload.len() as u16,
             &opts,
             reply_buf.as_mut_ptr().cast::<c_void>(),
-            reply_size as u32,
+            alloc_bytes as u32,
             timeout_ms.clamp(150, 8_000),
         )
     };

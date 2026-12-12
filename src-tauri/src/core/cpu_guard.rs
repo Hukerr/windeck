@@ -1014,6 +1014,7 @@ struct Inner {
 /// Restores all throttled processes on release, disable, or clean shutdown.
 pub struct CpuGuard {
     inner: Arc<Inner>,
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl CpuGuard {
@@ -1050,10 +1051,14 @@ impl CpuGuard {
             tick_cb: Mutex::new(None),
         });
         let worker_inner = inner.clone();
-        let _ = std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .name("windeck-cpu-guard".into())
-            .spawn(move || run_worker(worker_inner));
-        Arc::new(Self { inner })
+            .spawn(move || run_worker(worker_inner))
+            .ok();
+        Arc::new(Self {
+            inner,
+            worker: Mutex::new(handle),
+        })
     }
 
     pub fn set_tick_callback(&self, cb: CpuTickCallback) {
@@ -1167,11 +1172,16 @@ impl CpuGuard {
         Ok(())
     }
 
-    /// Cleanly stops the background worker and restores every throttled process's original
-    /// Windows priority, EcoQoS state, and CPU affinity mask.
+    /// Cleanly stops the background worker (joining it first so no mid-scan throttle is orphaned)
+    /// and then restores every throttled process's original Windows priority, EcoQoS state, and CPU affinity mask.
     pub fn stop(&self) {
         self.inner.stop.store(true, Ordering::Release);
         self.inner.cvar.notify_all();
+        if let Some(handle) = self.worker.lock().take() {
+            if handle.thread().id() != std::thread::current().id() {
+                let _ = handle.join();
+            }
+        }
         let _ = self.release_all_now();
     }
 }
@@ -1327,7 +1337,8 @@ fn run_worker(inner: Arc<Inner>) {
                     let is_fg = fg_pid == Some(pid)
                         || (rec.reason == ThrottleReason::Auto
                             && fg_name_lower.as_deref() == Some(rec.name_lower.as_str()));
-                    let is_wl = wl_set.contains(rec.name_lower.as_str());
+                    let is_wl = wl_set.contains(rec.name_lower.as_str())
+                        || is_protected_process_name(&rec.name_lower);
                     let release_auto = !engaged && rec.reason == ThrottleReason::Auto;
                     if is_fg || is_wl || release_auto {
                         drop_list.push(pid);
@@ -1468,7 +1479,10 @@ fn run_worker(inner: Arc<Inner>) {
 
             {
                 let mut g = inner.state.lock();
-                if !inner.stop.load(Ordering::Acquire) && g.config.enabled {
+                if !inner.stop.load(Ordering::Acquire)
+                    && g.config.enabled
+                    && g.config_epoch == epoch
+                {
                     for (pid, rec) in newly_applied_auto {
                         g.throttled.insert(pid, rec);
                     }
@@ -2386,5 +2400,24 @@ mod tests {
         assert!(self_rec.create_time > 0, "expected non-zero FILETIME create_time");
         // Verify reasonable latency (< 250 ms even under debug build load).
         assert!(elapsed.as_millis() < 250, "NtQuerySystemInformation too slow: {elapsed:?}");
+    }
+
+    #[test]
+    fn sanitize_config_strips_win11_26h2_shell_and_ime_processes() {
+        let dirty = CpuGuardConfig {
+            always_throttle_rules: vec![
+                "explorer.exe".into(),
+                "ShellHost.exe".into(),
+                "SearchHost.exe".into(),
+                "TextInputHost.exe".into(),
+                "ctfmon.exe".into(),
+                "StartMenuExperienceHost.exe".into(),
+                "rustc.exe".into(),
+                "clang.exe".into(),
+            ],
+            ..CpuGuardConfig::default()
+        };
+        let clean = sanitize_config(dirty);
+        assert_eq!(clean.always_throttle_rules, vec!["rustc.exe", "clang.exe"]);
     }
 }

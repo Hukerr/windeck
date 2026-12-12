@@ -1011,7 +1011,12 @@ mod win_impl {
     /// Applies an exact multi-monitor topology using Windows CCD `SetDisplayConfig`.
     /// Omitted or `enabled: false` monitors are cleanly disabled; saved monitors are enabled
     /// at their exact relative `(pos_x, pos_y)` coordinates, resolution, refresh rate, and rotation.
-    pub fn apply_ccd_layout(raw_entries: &[DisplayPresetEntry]) -> AppResult<ApplyLayoutOutcome> {
+    /// When `persist` is `false`, applies in-memory WITHOUT `SDC_SAVE_TO_DATABASE` so an unconfirmed
+    /// layout never survives a crash or reboot until explicitly confirmed.
+    pub fn apply_ccd_layout_with_persist(
+        raw_entries: &[DisplayPresetEntry],
+        persist: bool,
+    ) -> AppResult<ApplyLayoutOutcome> {
         let mut enabled_entries: Vec<DisplayPresetEntry> = raw_entries
             .iter()
             .filter(|e| e.enabled)
@@ -1225,6 +1230,12 @@ mod win_impl {
                 .unwrap_or(false)
         });
 
+        let save_flag = if persist {
+            SDC_SAVE_TO_DATABASE
+        } else {
+            SET_DISPLAY_CONFIG_FLAGS(0)
+        };
+
         // Tier 0: Exact hardware signal timing + exact positions (single atomic switch, zero mode guessing).
         if all_have_signal {
             let (paths, modes) = build_config(0)?;
@@ -1242,7 +1253,7 @@ mod win_impl {
                         Some(&modes),
                         SDC_APPLY
                             | SDC_USE_SUPPLIED_DISPLAY_CONFIG
-                            | SDC_SAVE_TO_DATABASE
+                            | save_flag
                             | SDC_NO_OPTIMIZATION,
                     )
                 };
@@ -1278,7 +1289,7 @@ mod win_impl {
                         Some(&modes),
                         SDC_APPLY
                             | SDC_USE_SUPPLIED_DISPLAY_CONFIG
-                            | SDC_SAVE_TO_DATABASE
+                            | save_flag
                             | SDC_ALLOW_CHANGES,
                     )
                 };
@@ -1298,14 +1309,25 @@ mod win_impl {
         }
 
         // Tier 2: Exact source resolution & exact (x, y) coordinates; auto refresh rate / scaling fallback.
+        // Always validate with SDC_VALIDATE before applying so invalid topologies are rejected cleanly.
         let (paths, modes) = build_config(2)?;
+        let vr2 = unsafe {
+            SetDisplayConfig(
+                Some(&paths),
+                Some(&modes),
+                SDC_VALIDATE_FLAG | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES,
+            )
+        };
+        if vr2 != 0 {
+            return Err(AppError::System(format_sdc_error(vr2)));
+        }
         let ar = unsafe {
             SetDisplayConfig(
                 Some(&paths),
                 Some(&modes),
                 SDC_APPLY
                     | SDC_USE_SUPPLIED_DISPLAY_CONFIG
-                    | SDC_SAVE_TO_DATABASE
+                    | save_flag
                     | SDC_ALLOW_CHANGES,
             )
         };
@@ -1318,6 +1340,10 @@ mod win_impl {
         }
 
         Err(AppError::System(format_sdc_error(ar)))
+    }
+
+    pub fn apply_ccd_layout(raw_entries: &[DisplayPresetEntry]) -> AppResult<ApplyLayoutOutcome> {
+        apply_ccd_layout_with_persist(raw_entries, true)
     }
 
     fn pick_source_id(
@@ -1858,7 +1884,18 @@ mod win_impl {
 }
 
 #[cfg(windows)]
-pub use win_impl::{apply_ccd_layout, query_ccd_records, show_identify_overlays, CcdDisplayRecord};
+pub use win_impl::{
+    apply_ccd_layout, apply_ccd_layout_with_persist, query_ccd_records, show_identify_overlays,
+    CcdDisplayRecord,
+};
+
+#[cfg(not(windows))]
+pub fn apply_ccd_layout_with_persist(
+    _entries: &[DisplayPresetEntry],
+    _persist: bool,
+) -> AppResult<ApplyLayoutOutcome> {
+    Err(AppError::System("仅支持 Windows".into()))
+}
 
 #[cfg(not(windows))]
 pub fn apply_ccd_layout(_entries: &[DisplayPresetEntry]) -> AppResult<ApplyLayoutOutcome> {

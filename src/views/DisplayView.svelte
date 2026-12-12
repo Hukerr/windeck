@@ -49,12 +49,23 @@
   let revertSecs = $state(15);
   let revertTimer: ReturnType<typeof setInterval> | null = null;
 
-  function clearRevertTimer() {
+  function stopLocalRevertInterval() {
     if (revertTimer) {
       clearInterval(revertTimer);
       revertTimer = null;
     }
+  }
+
+  function clearRevertTimer() {
+    stopLocalRevertInterval();
     revertAuditId = null;
+  }
+
+  function keepDisplayChange() {
+    // TODO(Wave 2C): invoke `api.confirmDisplayChange()` here once wired in `main.rs` & `api.ts`
+    // so the backend persists the volatile display layout and disarms its 15s watchdog.
+    clearRevertTimer();
+    appStore.pushToast('ok', '已保留新的屏幕布局与显示设置');
   }
 
   function startRevertCountdown(auditId: string, label: string) {
@@ -93,7 +104,13 @@
   });
 
   onDestroy(() => {
-    clearRevertTimer();
+    // Do NOT confirm or disarm the Rust backend 15s watchdog on unmount/tab-switch:
+    // stop only the local UI interval and warn so the backend still auto-reverts on timeout.
+    const hadPending = revertAuditId !== null;
+    stopLocalRevertInterval();
+    if (hadPending) {
+      appStore.pushToast('warn', '显示布局更改尚未确认，后端 15 秒安全守护将在超时后自动还原原布局');
+    }
     if (identifyTimer) clearTimeout(identifyTimer);
   });
 
@@ -144,9 +161,13 @@
   async function setTopology(mode: string, title: string) {
     appStore.busyLabel = `正在切换多屏模式为「${title}」…`;
     try {
-      await api.executeAction('display.topology.set', { mode });
+      const res = await api.executeAction('display.topology.set', { mode });
       setTimeout(() => void refresh(), 700);
-      appStore.pushToast('ok', `已切换为「${title}」`);
+      if (res.status === 'success' && res.rollbackAvailable && res.auditId) {
+        startRevertCountdown(res.auditId, `多屏投影「${title}」`);
+      } else {
+        appStore.pushToast('ok', `已切换为「${title}」`);
+      }
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
     } finally {
@@ -999,10 +1020,7 @@
         </button>
         <button
           type="button"
-          onclick={() => {
-            clearRevertTimer();
-            appStore.pushToast('ok', '已保留新的屏幕布局与显示设置');
-          }}
+          onclick={keepDisplayChange}
           class="rounded-lg bg-accent px-4 py-1.5 text-[12.5px] font-semibold text-accent-ink hover:brightness-110 cursor-pointer"
         >
           保留更改 ({revertSecs}s)

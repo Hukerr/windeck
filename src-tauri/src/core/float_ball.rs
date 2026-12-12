@@ -1335,6 +1335,49 @@ fn render_widget_into(buf: &mut [u8], width: i32, height: i32, opts: &RenderOpti
 }
 
 #[cfg(windows)]
+thread_local! {
+    static THREAD_GDIPLUS_READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(windows)]
+struct GdiplusThreadGuard {
+    token: Option<usize>,
+}
+
+#[cfg(windows)]
+impl GdiplusThreadGuard {
+    fn start() -> Self {
+        use windows::Win32::Graphics::GdiPlus::{GdiplusStartup, GdiplusStartupInput, Status};
+        let input = GdiplusStartupInput {
+            GdiplusVersion: 1,
+            DebugEventCallback: 0,
+            SuppressBackgroundThread: windows::Win32::Foundation::FALSE,
+            SuppressExternalCodecs: windows::Win32::Foundation::FALSE,
+        };
+        let mut token: usize = 0;
+        let ok = unsafe { GdiplusStartup(&mut token, &input, std::ptr::null_mut()) == Status(0) };
+        if ok {
+            THREAD_GDIPLUS_READY.with(|c| c.set(true));
+            Self { token: Some(token) }
+        } else {
+            Self { token: None }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for GdiplusThreadGuard {
+    fn drop(&mut self) {
+        if let Some(token) = self.token.take() {
+            THREAD_GDIPLUS_READY.with(|c| c.set(false));
+            unsafe {
+                windows::Win32::Graphics::GdiPlus::GdiplusShutdown(token);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
 fn paint_gdiplus_text(
     buf: &mut [u8],
     width: i32,
@@ -1349,9 +1392,8 @@ fn paint_gdiplus_text(
         GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeleteStringFormat, GdipDisposeImage,
         GdipDrawString, GdipGetImageGraphicsContext, GdipSetPixelOffsetMode,
         GdipSetSmoothingMode, GdipSetStringFormatAlign, GdipSetStringFormatFlags,
-        GdipSetStringFormatLineAlign, GdipSetTextRenderingHint, GdiplusShutdown, GdiplusStartup,
-        GdiplusStartupInput, GpBitmap, GpFont, GpFontFamily, GpGraphics, GpSolidFill,
-        GpStringFormat, PixelOffsetModeHighQuality, RectF,
+        GdipSetStringFormatLineAlign, GdipSetTextRenderingHint, GpBitmap, GpFont, GpFontFamily,
+        GpGraphics, GpSolidFill, GpStringFormat, PixelOffsetModeHighQuality, RectF,
         SmoothingModeHighQuality, Status, StringAlignmentCenter, StringAlignmentNear,
         TextRenderingHintAntiAliasGridFit, UnitPixel,
     };
@@ -1384,16 +1426,17 @@ fn paint_gdiplus_text(
     };
 
     unsafe {
-        let input = GdiplusStartupInput {
-            GdiplusVersion: 1,
-            DebugEventCallback: 0,
-            SuppressBackgroundThread: windows::Win32::Foundation::FALSE,
-            SuppressExternalCodecs: windows::Win32::Foundation::FALSE,
+        // Reuse the window thread's persistent GDI+ session; fall back to a scoped one-shot
+        // startup only when called outside the window thread (e.g. unit tests).
+        let _one_shot_guard = if THREAD_GDIPLUS_READY.with(|c| c.get()) {
+            None
+        } else {
+            let g = GdiplusThreadGuard::start();
+            if g.token.is_none() {
+                return;
+            }
+            Some(g)
         };
-        let mut token: usize = 0;
-        if GdiplusStartup(&mut token, &input, std::ptr::null_mut()) != Status(0) {
-            return;
-        }
 
         let mut bmp: *mut GpBitmap = std::ptr::null_mut();
         let st_bmp = GdipCreateBitmapFromScan0(
@@ -1405,7 +1448,6 @@ fn paint_gdiplus_text(
             &mut bmp,
         );
         if st_bmp != Status(0) || bmp.is_null() {
-            GdiplusShutdown(token);
             return;
         }
 
@@ -1851,7 +1893,6 @@ fn paint_gdiplus_text(
         }
 
         let _ = GdipDisposeImage(bmp.cast());
-        GdiplusShutdown(token);
     }
 
     // Defensive premultiplied invariant clamp for UpdateLayeredWindow (B,G,R <= A).
@@ -1897,13 +1938,13 @@ mod win_window {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-        DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect,
+        DispatchMessageW, EndMenu, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect,
         KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
         SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
         TrackPopupMenuEx, TranslateMessage, UpdateLayeredWindow, CS_DBLCLKS, GWL_EXSTYLE,
-        GWLP_USERDATA, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_HAND, MF_CHECKED, MF_GRAYED,
-        MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE,
+        GWLP_USERDATA, HMENU, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_HAND, MF_CHECKED,
+        MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SPI_GETWORKAREA,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE,
         SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
         TPM_RIGHTBUTTON, ULW_ALPHA, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
         WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NULL,
@@ -2139,6 +2180,8 @@ mod win_window {
         flash_until: Option<Instant>,
         ip_flash_until: Option<Instant>,
         last_interval_ms: u32,
+        in_menu: bool,
+        pending_close: bool,
     }
 
     impl WindowCtx {
@@ -2626,10 +2669,12 @@ mod win_window {
             }
         }
 
-        fn show_context_menu(&mut self, hwnd: HWND) {
+        fn prepare_context_menu(
+            &self,
+        ) -> Option<(HMENU, Option<String>, Option<String>, Option<String>)> {
             unsafe {
                 let Ok(hmenu) = CreatePopupMenu() else {
-                    return;
+                    return None;
                 };
                 let add_info = |label: &str| {
                     let w = to_wide(label);
@@ -2861,21 +2906,19 @@ mod win_window {
                 add_sep();
                 add_item(CMD_HIDE, "隐藏悬浮球", false);
 
-                let mut pt = POINT::default();
-                let _ = GetCursorPos(&mut pt);
-                let _ = SetForegroundWindow(hwnd);
-                let cmd = TrackPopupMenuEx(
-                    hmenu,
-                    (TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
-                    pt.x,
-                    pt.y,
-                    hwnd,
-                    None,
-                )
-                .0;
-                let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
-                let _ = DestroyMenu(hmenu);
+                Some((hmenu, raw_copy_ip, copy_cn_ip, copy_pub_ip))
+            }
+        }
 
+        fn apply_context_menu_cmd(
+            &mut self,
+            hwnd: HWND,
+            cmd: i32,
+            raw_copy_ip: Option<String>,
+            copy_cn_ip: Option<String>,
+            copy_pub_ip: Option<String>,
+        ) {
+            unsafe {
                 let (old_w, old_h) = self.current_px_size();
                 let mut changed = false;
                 let mut re_clamp = false;
@@ -3086,6 +3129,65 @@ mod win_window {
         if ptr.is_null() {
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
+
+        // Handle WM_NCDESTROY before creating `&mut WindowCtx` so `Box::from_raw` never aliases.
+        if msg == WM_NCDESTROY {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            drop(Box::from_raw(ptr));
+            return LRESULT(0);
+        }
+
+        // Handle WM_RBUTTONUP without holding `&mut WindowCtx` across TrackPopupMenuEx's nested
+        // modal loop — prevents both `&mut` aliasing UB (from re-entrant WM_TIMER/WM_PAINT) and
+        // UAF if WM_CLOSE arrives while the context menu is open.
+        if msg == WM_RBUTTONUP {
+            let prepared = {
+                let ctx = &mut *ptr;
+                if ctx.in_menu {
+                    return LRESULT(0);
+                }
+                ctx.in_menu = true;
+                ctx.prepare_context_menu()
+            };
+            let Some((hmenu, raw_copy_ip, copy_cn_ip, copy_pub_ip)) = prepared else {
+                let ptr2 = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowCtx;
+                if !ptr2.is_null() {
+                    (&mut *ptr2).in_menu = false;
+                }
+                return LRESULT(0);
+            };
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let _ = SetForegroundWindow(hwnd);
+            let cmd = TrackPopupMenuEx(
+                hmenu,
+                (TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
+                pt.x,
+                pt.y,
+                hwnd,
+                None,
+            )
+            .0;
+            let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+            let _ = DestroyMenu(hmenu);
+
+            let ptr2 = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowCtx;
+            if !ptr2.is_null() {
+                let ctx = &mut *ptr2;
+                ctx.in_menu = false;
+                if ctx.pending_close {
+                    ctx.pending_close = false;
+                    let _ = KillTimer(hwnd, TIMER_SAMPLE);
+                    let _ = KillTimer(hwnd, TIMER_FLASH);
+                    let _ = DestroyWindow(hwnd);
+                    return LRESULT(0);
+                }
+                ctx.apply_context_menu_cmd(hwnd, cmd, raw_copy_ip, copy_cn_ip, copy_pub_ip);
+            }
+            return LRESULT(0);
+        }
+
         let ctx = &mut *ptr;
 
         match msg {
@@ -3332,10 +3434,6 @@ mod win_window {
                 }
                 LRESULT(0)
             }
-            WM_RBUTTONUP => {
-                ctx.show_context_menu(hwnd);
-                LRESULT(0)
-            }
             WM_MOUSEWHEEL => {
                 if (wparam.0 & MK_CONTROL_MASK) != 0 {
                     let delta = ((wparam.0 >> 16) as u16) as i16;
@@ -3380,6 +3478,13 @@ mod win_window {
                 LRESULT(0)
             }
             WM_CLOSE => {
+                if ctx.in_menu {
+                    // Defer DestroyWindow until TrackPopupMenuEx unwinds, and dismiss the popup
+                    // immediately so shutdown never blocks waiting for user interaction.
+                    ctx.pending_close = true;
+                    let _ = EndMenu();
+                    return LRESULT(0);
+                }
                 let _ = KillTimer(hwnd, TIMER_SAMPLE);
                 let _ = KillTimer(hwnd, TIMER_FLASH);
                 let _ = DestroyWindow(hwnd);
@@ -3389,16 +3494,13 @@ mod win_window {
                 PostQuitMessage(0);
                 LRESULT(0)
             }
-            WM_NCDESTROY => {
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                drop(Box::from_raw(ptr));
-                LRESULT(0)
-            }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
     }
 
     pub fn run_window_loop(shared: Arc<SharedState>, store: Arc<Store>) {
+        // Initialize GDI+ once for this dedicated window thread instead of every frame.
+        let _gdiplus_guard = super::GdiplusThreadGuard::start();
         unsafe {
             // Ensure this dedicated Win32 thread receives true physical monitor coordinates & DPI.
             let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -3486,6 +3588,8 @@ mod win_window {
                 flash_until: None,
                 ip_flash_until: None,
                 last_interval_ms: interval_ms,
+                in_menu: false,
+                pending_close: false,
             });
 
             // Compute initial origin using the target monitor's real DPI & resolution scale.
@@ -3518,14 +3622,30 @@ mod win_window {
             let raw_ptr = Box::into_raw(ctx);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw_ptr as isize);
 
-            *shared.hwnd.lock() = Some(hwnd.0 as isize);
-            shared.running.store(true, Ordering::SeqCst);
+            // Check stop_requested atomically under the hwnd lock before publishing `hwnd`
+            // so `stop_window()` can never race ahead and hang on `worker.join()`.
+            let aborted_before_show = {
+                let mut hwnd_guard = shared.hwnd.lock();
+                if shared.stop_requested.load(Ordering::SeqCst) || !shared.config.lock().enabled {
+                    *hwnd_guard = None;
+                    shared.running.store(false, Ordering::SeqCst);
+                    true
+                } else {
+                    *hwnd_guard = Some(hwnd.0 as isize);
+                    shared.running.store(true, Ordering::SeqCst);
+                    false
+                }
+            };
+            if aborted_before_show {
+                let _ = DestroyWindow(hwnd);
+                return;
+            }
 
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let _ = SetTimer(hwnd, TIMER_SAMPLE, interval_ms, None);
 
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -3553,6 +3673,7 @@ struct SharedState {
     app_theme: Mutex<String>,
     callback: Mutex<Option<FloatBallCallback>>,
     running: AtomicBool,
+    stop_requested: AtomicBool,
     nvml_available: AtomicBool,
     nvme_temp_available: AtomicBool,
     #[cfg(windows)]
@@ -3581,6 +3702,7 @@ impl FloatBallManager {
                 app_theme: Mutex::new(initial_app_theme),
                 callback: Mutex::new(None),
                 running: AtomicBool::new(false),
+                stop_requested: AtomicBool::new(false),
                 nvml_available: AtomicBool::new(false),
                 nvme_temp_available: AtomicBool::new(false),
                 #[cfg(windows)]
@@ -3816,6 +3938,7 @@ impl FloatBallManager {
             if let Some(h) = guard.take() {
                 let _ = h.join();
             }
+            self.shared.stop_requested.store(false, Ordering::SeqCst);
             let shared = self.shared.clone();
             let store = self.store.clone();
             let handle = std::thread::Builder::new()
@@ -3827,7 +3950,10 @@ impl FloatBallManager {
 
             // Brief bounded wait (<= 400ms) so `status().running` reflects the newly created HWND.
             let deadline = Instant::now() + Duration::from_millis(400);
-            while !self.shared.running.load(Ordering::SeqCst) && Instant::now() < deadline {
+            while !self.shared.running.load(Ordering::SeqCst)
+                && !self.shared.stop_requested.load(Ordering::SeqCst)
+                && Instant::now() < deadline
+            {
                 std::thread::sleep(Duration::from_millis(12));
             }
         }
@@ -3836,11 +3962,34 @@ impl FloatBallManager {
     fn stop_window(&self) {
         #[cfg(windows)]
         {
-            use windows::Win32::UI::WindowsAndMessaging::WM_CLOSE;
-            win_window::post_hwnd(&self.shared, WM_CLOSE);
+            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+            use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+            let hwnd_opt = {
+                let guard = self.shared.hwnd.lock();
+                self.shared.stop_requested.store(true, Ordering::SeqCst);
+                *guard
+            };
+            if let Some(raw) = hwnd_opt {
+                if raw != 0 {
+                    unsafe {
+                        let _ = PostMessageW(
+                            HWND(raw as *mut std::ffi::c_void),
+                            WM_CLOSE,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            self.shared.stop_requested.store(true, Ordering::SeqCst);
         }
         if let Some(h) = self.worker.lock().take() {
-            let _ = h.join();
+            if h.thread().id() != std::thread::current().id() {
+                let _ = h.join();
+            }
         }
         self.shared.running.store(false, Ordering::SeqCst);
     }

@@ -338,24 +338,95 @@ pub fn sample_network_traffic(include_connections: bool) -> AppResult<TrafficSam
 
 // ==================== Whitelisted Network Repair Action ====================
 
+fn snapshot_static_ip_dns_config() -> Value {
+    let script = r#"
+$items = @(Get-NetAdapter -IncludeHidden:$false -ErrorAction SilentlyContinue | ForEach-Object {
+  $a = $_
+  $idx = [uint32]$a.ifIndex
+  $guid = [string]$a.InterfaceGuid
+  $ips = @(Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -eq 'Manual' } | ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" })
+  $gws = @(Get-NetRoute -InterfaceIndex $idx -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.NextHop })
+  $v4Reg = ''
+  try { $v4Reg = [string](Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid" -Name NameServer -ErrorAction SilentlyContinue) } catch {}
+  $v6Reg = ''
+  try { $v6Reg = [string](Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces\$guid" -Name NameServer -ErrorAction SilentlyContinue) } catch {}
+  if ($ips.Count -gt 0 -or -not [string]::IsNullOrWhiteSpace($v4Reg) -or -not [string]::IsNullOrWhiteSpace($v6Reg)) {
+    [pscustomobject]@{
+      alias = [string]$a.Name
+      staticIpv4 = $ips
+      gateways = $gws
+      staticDnsV4 = $v4Reg
+      staticDnsV6 = $v6Reg
+    }
+  }
+})
+$items | ConvertTo-Json -Compress -Depth 4
+"#;
+    match win_util::run_powershell_utf8(script) {
+        Ok(out) if out.code == 0 && !out.stdout.trim().is_empty() => {
+            match serde_json::from_str::<Value>(out.stdout.trim()) {
+                Ok(Value::Array(arr)) => Value::Array(arr),
+                Ok(v) if !v.is_null() => Value::Array(vec![v]),
+                _ => json!([]),
+            }
+        }
+        _ => json!([]),
+    }
+}
+
 pub fn network_repair_direct(op: &str) -> AppResult<Value> {
     match op {
         "dhcp_renew" => {
             let out = win_util::run_hidden_oem("ipconfig.exe", &["/renew"])?;
+            if out.code != 0 {
+                let detail = if !out.stderr.trim().is_empty() {
+                    out.stderr.trim()
+                } else {
+                    out.stdout.trim()
+                };
+                return Err(AppError::System(format!(
+                    "DHCP 续约失败 (code={}): {detail}",
+                    out.code
+                )));
+            }
             let _ = win_util::run_hidden_oem("ipconfig.exe", &["/flushdns"]);
             Ok(json!({ "op": op, "code": out.code, "output": out.stdout.trim() }))
         }
         "winsock_reset" => {
             let out = win_util::run_hidden_oem("netsh.exe", &["winsock", "reset"])?;
             if out.code != 0 {
-                return Err(AppError::System(format!("重置 Winsock 失败: {}", out.stdout.trim())));
+                let detail = if !out.stderr.trim().is_empty() {
+                    out.stderr.trim()
+                } else {
+                    out.stdout.trim()
+                };
+                return Err(AppError::System(format!(
+                    "重置 Winsock 失败 (code={}): {detail}",
+                    out.code
+                )));
             }
             Ok(json!({ "op": op, "rebootRecommended": true, "output": out.stdout.trim() }))
         }
         "ip_reset" => {
             let out = win_util::run_hidden_oem("netsh.exe", &["int", "ip", "reset"])?;
+            if out.code != 0 {
+                let detail = if !out.stderr.trim().is_empty() {
+                    out.stderr.trim()
+                } else {
+                    out.stdout.trim()
+                };
+                return Err(AppError::System(format!(
+                    "重置 TCP/IP 协议栈失败 (code={}): {detail}",
+                    out.code
+                )));
+            }
             let _ = win_util::run_hidden_oem("ipconfig.exe", &["/flushdns"]);
-            Ok(json!({ "op": op, "code": out.code, "rebootRecommended": true }))
+            Ok(json!({
+                "op": op,
+                "code": out.code,
+                "rebootRecommended": true,
+                "output": out.stdout.trim(),
+            }))
         }
         _ => Err(AppError::InvalidInput(format!("不支持的网络修复操作: {op}"))),
     }
@@ -369,7 +440,7 @@ impl ActionHandler for NetRepairAction {
             id: "network.repair".into(),
             module: "network".into(),
             title: "执行网络诊断修复".into(),
-            description: "执行 DHCP 重新获取 IP、重置 Winsock 协议栈或重置 TCP/IP".into(),
+            description: "执行 DHCP 重新获取 IP、重置 Winsock 协议栈或重置 TCP/IP（重置 TCP/IP 前自动将静态 IP/DNS 备份至审计日志）".into(),
             risk: RiskLevel::High,
             requires_elevation: true,
             reversible: false,
@@ -385,23 +456,43 @@ impl ActionHandler for NetRepairAction {
             .get("op")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::InvalidInput("缺少 op".into()))?;
-        let summary = match op {
-            "dhcp_renew" => "执行 DHCP 续约（ipconfig /renew + 刷新 DNS）",
-            "winsock_reset" => "重置 Winsock 网络套接字目录（修复代理残留/断网，建议重启）",
-            "ip_reset" => "重置 TCP/IP 网络栈（建议重启后生效）",
+        let (summary, before) = match op {
+            "dhcp_renew" => (
+                "执行 DHCP 续约（ipconfig /renew + 刷新 DNS）".to_string(),
+                json!({ "op": op }),
+            ),
+            "winsock_reset" => (
+                "重置 Winsock 网络套接字目录（修复代理残留/断网，建议重启）".to_string(),
+                json!({ "op": op }),
+            ),
+            "ip_reset" => {
+                let static_backup = snapshot_static_ip_dns_config();
+                let count = static_backup.as_array().map(|a| a.len()).unwrap_or(0);
+                let msg = if count > 0 {
+                    format!(
+                        "⚠️ 重置 TCP/IP 网络栈将清空 {count} 块网卡的静态 IP / 静态 DNS 配置（已备份至审计日志以便参考，重启后生效）"
+                    )
+                } else {
+                    "重置 TCP/IP 网络栈（会清空静态 IP/DNS 设置，建议重启后生效）".to_string()
+                };
+                (
+                    msg,
+                    json!({ "op": op, "staticConfigBackup": static_backup }),
+                )
+            }
             _ => return Err(AppError::InvalidInput(format!("不支持的网络修复操作: {op}"))),
         };
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
-            summary: summary.into(),
+            summary,
             requires_elevation: true,
             risk: if op == "dhcp_renew" {
                 RiskLevel::Elevated
             } else {
                 RiskLevel::High
             },
-            before: json!({ "op": op }),
+            before,
             after: json!({ "repaired": true }),
             changed: true,
         })

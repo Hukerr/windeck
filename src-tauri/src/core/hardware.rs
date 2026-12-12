@@ -1541,6 +1541,29 @@ fn collect_wsl_vhdx_files(local: &str) -> (u64, u64, String) {
     (total, count, first_dir)
 }
 
+fn env_join(base: &str, rel: &str) -> Option<PathBuf> {
+    let b = base.trim();
+    if b.is_empty() {
+        return None;
+    }
+    let bp = Path::new(b);
+    if !bp.is_absolute() {
+        return None;
+    }
+    if rel.is_empty() {
+        Some(bp.to_path_buf())
+    } else {
+        Some(bp.join(rel))
+    }
+}
+
+fn env_paths(pairs: &[(&str, &str)]) -> Vec<PathBuf> {
+    pairs
+        .iter()
+        .filter_map(|(base, rel)| env_join(base, rel))
+        .collect()
+}
+
 fn build_cache_rules() -> Vec<CacheRule> {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let roaming = std::env::var("APPDATA").unwrap_or_default();
@@ -1549,10 +1572,12 @@ fn build_cache_rules() -> Vec<CacheRule> {
     let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let progdata = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
 
-    let mut steam_paths = vec![PathBuf::from(&local).join(r"Steam\htmlcache")];
+    let mut steam_paths = env_paths(&[(&local, r"Steam\htmlcache")]);
     if let Some(sd) = detect_steam_dir() {
-        steam_paths.push(sd.join(r"appcache\httpcache"));
-        steam_paths.push(sd.join(r"depotcache"));
+        if sd.is_absolute() {
+            steam_paths.push(sd.join(r"appcache\httpcache"));
+            steam_paths.push(sd.join(r"depotcache"));
+        }
     }
 
     vec![
@@ -1561,7 +1586,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "system",
             label: "用户临时文件 (%TEMP%)",
             friendly_desc: "软件安装和运行留下的临时文件，清理不影响已安装程序与个人文档。",
-            paths: vec![PathBuf::from(&temp)],
+            paths: env_paths(&[(&temp, "")]),
             can_clean: true,
             needs_elevation: false,
             safe_default: true,
@@ -1572,11 +1597,11 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "browser",
             label: "Chrome 网页与脚本缓存",
             friendly_desc: "仅清理网页图片/JS 缓存，不会删除书签、密码、登录状态与历史记录。",
-            paths: vec![
-                PathBuf::from(&local).join(r"Google\Chrome\User Data\Default\Cache\Cache_Data"),
-                PathBuf::from(&local).join(r"Google\Chrome\User Data\Default\Code Cache"),
-                PathBuf::from(&local).join(r"Google\Chrome\User Data\Default\GPUCache"),
-            ],
+            paths: env_paths(&[
+                (&local, r"Google\Chrome\User Data\Default\Cache\Cache_Data"),
+                (&local, r"Google\Chrome\User Data\Default\Code Cache"),
+                (&local, r"Google\Chrome\User Data\Default\GPUCache"),
+            ]),
             can_clean: true,
             needs_elevation: false,
             safe_default: true,
@@ -1587,11 +1612,11 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "browser",
             label: "Edge 网页与脚本缓存",
             friendly_desc: "仅清理网页图片/JS 缓存，不会删除收藏夹、密码与登录状态。",
-            paths: vec![
-                PathBuf::from(&local).join(r"Microsoft\Edge\User Data\Default\Cache\Cache_Data"),
-                PathBuf::from(&local).join(r"Microsoft\Edge\User Data\Default\Code Cache"),
-                PathBuf::from(&local).join(r"Microsoft\Edge\User Data\Default\GPUCache"),
-            ],
+            paths: env_paths(&[
+                (&local, r"Microsoft\Edge\User Data\Default\Cache\Cache_Data"),
+                (&local, r"Microsoft\Edge\User Data\Default\Code Cache"),
+                (&local, r"Microsoft\Edge\User Data\Default\GPUCache"),
+            ]),
             can_clean: true,
             needs_elevation: false,
             safe_default: true,
@@ -1602,12 +1627,12 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "dev",
             label: "VS Code 缓存与历史数据",
             friendly_desc: "编辑器界面与 V8 编译缓存，清理后不会丢失插件、代码和设置。",
-            paths: vec![
-                PathBuf::from(&roaming).join(r"Code\Cache"),
-                PathBuf::from(&roaming).join(r"Code\CachedData"),
-                PathBuf::from(&roaming).join(r"Code\CachedExtensionVSIXs"),
-                PathBuf::from(&roaming).join(r"Code\GPUCache"),
-            ],
+            paths: env_paths(&[
+                (&roaming, r"Code\Cache"),
+                (&roaming, r"Code\CachedData"),
+                (&roaming, r"Code\CachedExtensionVSIXs"),
+                (&roaming, r"Code\GPUCache"),
+            ]),
             can_clean: true,
             needs_elevation: false,
             safe_default: true,
@@ -1618,7 +1643,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "dev",
             label: "npm 下载缓存",
             friendly_desc: "Node.js 安装依赖时缓存的压缩包，清理后下次装包会重新下载。",
-            paths: vec![PathBuf::from(&local).join("npm-cache")],
+            paths: env_paths(&[(&local, "npm-cache")]),
             can_clean: true,
             needs_elevation: false,
             safe_default: false,
@@ -1629,7 +1654,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "dev",
             label: "Python pip 下载缓存",
             friendly_desc: "pip 安装 Python 库时缓存的 wheel 包，清理后不影响已装环境。",
-            paths: vec![PathBuf::from(&local).join(r"pip\cache")],
+            paths: env_paths(&[(&local, r"pip\cache")]),
             can_clean: true,
             needs_elevation: false,
             safe_default: false,
@@ -1640,7 +1665,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "game",
             label: "DirectX 着色器缓存",
             friendly_desc: "显卡预编译着色器，清理可释放空间或解决个别游戏花屏（首次进游戏会重建）。",
-            paths: vec![PathBuf::from(&local).join("D3DSCache")],
+            paths: env_paths(&[(&local, "D3DSCache")]),
             can_clean: true,
             needs_elevation: false,
             safe_default: false,
@@ -1651,11 +1676,11 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "game",
             label: "NVIDIA 显卡着色器缓存",
             friendly_desc: "N 卡 DX/OpenGL/OptiX 预编译缓存，清理不影响驱动与设置（更新显卡驱动或游戏卡顿时可清）。",
-            paths: vec![
-                PathBuf::from(&local).join(r"NVIDIA\DXCache"),
-                PathBuf::from(&local).join(r"NVIDIA\GLCache"),
-                PathBuf::from(&local).join(r"NVIDIA\OptixCache"),
-            ],
+            paths: env_paths(&[
+                (&local, r"NVIDIA\DXCache"),
+                (&local, r"NVIDIA\GLCache"),
+                (&local, r"NVIDIA\OptixCache"),
+            ]),
             can_clean: true,
             needs_elevation: false,
             safe_default: false,
@@ -1677,12 +1702,12 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "ai",
             label: "Cursor 编辑器界面缓存",
             friendly_desc: "仅清理 Electron 界面与编译缓存，不会删除对话记录、规则、插件或登录态。",
-            paths: vec![
-                PathBuf::from(&roaming).join(r"Cursor\Cache"),
-                PathBuf::from(&roaming).join(r"Cursor\CachedData"),
-                PathBuf::from(&roaming).join(r"Cursor\Code Cache"),
-                PathBuf::from(&roaming).join(r"Cursor\GPUCache"),
-            ],
+            paths: env_paths(&[
+                (&roaming, r"Cursor\Cache"),
+                (&roaming, r"Cursor\CachedData"),
+                (&roaming, r"Cursor\Code Cache"),
+                (&roaming, r"Cursor\GPUCache"),
+            ]),
             can_clean: true,
             needs_elevation: false,
             safe_default: true,
@@ -1693,11 +1718,11 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "ai",
             label: "Claude 桌面端网页缓存",
             friendly_desc: "仅清理客户端界面与 GPU 缓存，不影响账号登录与云端对话。",
-            paths: vec![
-                PathBuf::from(&roaming).join(r"Claude\Cache"),
-                PathBuf::from(&roaming).join(r"Claude\Code Cache"),
-                PathBuf::from(&roaming).join(r"Claude\GPUCache"),
-            ],
+            paths: env_paths(&[
+                (&roaming, r"Claude\Cache"),
+                (&roaming, r"Claude\Code Cache"),
+                (&roaming, r"Claude\GPUCache"),
+            ]),
             can_clean: true,
             needs_elevation: false,
             safe_default: true,
@@ -1708,7 +1733,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "dev",
             label: "Rust Cargo 下载压缩包缓存",
             friendly_desc: "Cargo 拉取的 .crate 源码压缩包缓存，清理不影响已编译项目，下次离线编译需重新下载。",
-            paths: vec![PathBuf::from(&profile).join(r".cargo\registry\cache")],
+            paths: env_paths(&[(&profile, r".cargo\registry\cache")]),
             can_clean: true,
             needs_elevation: false,
             safe_default: false,
@@ -1719,10 +1744,10 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "social",
             label: "微信运行日志与临时缓存",
             friendly_desc: "仅清理微信运行日志，绝对不碰聊天记录、图片、视频和收发文件。",
-            paths: vec![
-                PathBuf::from(&roaming).join(r"Tencent\WeChat\log"),
-                PathBuf::from(&roaming).join(r"Tencent\xwechat\log"),
-            ],
+            paths: env_paths(&[
+                (&roaming, r"Tencent\WeChat\log"),
+                (&roaming, r"Tencent\xwechat\log"),
+            ]),
             can_clean: true,
             needs_elevation: false,
             safe_default: true,
@@ -1733,10 +1758,10 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "social",
             label: "钉钉界面与网页缓存",
             friendly_desc: "仅清理钉钉浏览器与 GPU 缓存，不删除聊天记录与接收文件。",
-            paths: vec![
-                PathBuf::from(&roaming).join(r"DingTalk\Cache"),
-                PathBuf::from(&roaming).join(r"DingTalk\GPUCache"),
-            ],
+            paths: env_paths(&[
+                (&roaming, r"DingTalk\Cache"),
+                (&roaming, r"DingTalk\GPUCache"),
+            ]),
             can_clean: true,
             needs_elevation: false,
             safe_default: true,
@@ -1747,11 +1772,11 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "social",
             label: "飞书界面与网页缓存",
             friendly_desc: "仅清理飞书桌面端网页与 GPU 缓存，不删除云文档与聊天记录。",
-            paths: vec![
-                PathBuf::from(&local).join(r"LarkShell\Cache"),
-                PathBuf::from(&roaming).join(r"LarkShell\Cache"),
-                PathBuf::from(&roaming).join(r"LarkShell\GPUCache"),
-            ],
+            paths: env_paths(&[
+                (&local, r"LarkShell\Cache"),
+                (&roaming, r"LarkShell\Cache"),
+                (&roaming, r"LarkShell\GPUCache"),
+            ]),
             can_clean: true,
             needs_elevation: false,
             safe_default: true,
@@ -1762,7 +1787,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "social",
             label: "网易云音乐试听缓存",
             friendly_desc: "在线听歌缓存的临时音频片段，不影响歌单与已下载的无损音乐。",
-            paths: vec![PathBuf::from(&local).join(r"Netease\CloudMusic\Cache")],
+            paths: env_paths(&[(&local, r"Netease\CloudMusic\Cache")]),
             can_clean: true,
             needs_elevation: false,
             safe_default: false,
@@ -1773,10 +1798,10 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "system",
             label: "应用崩溃转储与错误报告",
             friendly_desc: "程序闪退生成的 dump 和 WER 诊断日志，平时一般用不到。",
-            paths: vec![
-                PathBuf::from(&local).join("CrashDumps"),
-                PathBuf::from(&local).join(r"Microsoft\Windows\WER"),
-            ],
+            paths: env_paths(&[
+                (&local, "CrashDumps"),
+                (&local, r"Microsoft\Windows\WER"),
+            ]),
             can_clean: true,
             needs_elevation: false,
             safe_default: true,
@@ -1787,7 +1812,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "system",
             label: "系统临时目录 (Windows\\Temp)",
             friendly_desc: "系统服务和驱动安装残留的临时文件，需要管理员权限。",
-            paths: vec![PathBuf::from(&sysroot).join("Temp")],
+            paths: env_paths(&[(&sysroot, "Temp")]),
             can_clean: true,
             needs_elevation: true,
             safe_default: true,
@@ -1798,7 +1823,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "system",
             label: "Windows 更新下载缓存",
             friendly_desc: "已安装完毕的系统更新安装包残留（SoftwareDistribution\\Download）。",
-            paths: vec![PathBuf::from(&sysroot).join(r"SoftwareDistribution\Download")],
+            paths: env_paths(&[(&sysroot, r"SoftwareDistribution\Download")]),
             can_clean: true,
             needs_elevation: true,
             safe_default: false,
@@ -1809,9 +1834,10 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "system",
             label: "传递优化缓存 (Delivery Optimization)",
             friendly_desc: "Windows 商店与系统更新分片缓存，常堆积数百 MB 到数 GB。",
-            paths: vec![PathBuf::from(&sysroot).join(
+            paths: env_paths(&[(
+                &sysroot,
                 r"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
-            )],
+            )]),
             can_clean: true,
             needs_elevation: true,
             safe_default: true,
@@ -1822,7 +1848,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "system",
             label: "系统级错误报告队列",
             friendly_desc: "Windows 系统级 WER 报错报告归档。",
-            paths: vec![PathBuf::from(&progdata).join(r"Microsoft\Windows\WER")],
+            paths: env_paths(&[(&progdata, r"Microsoft\Windows\WER")]),
             can_clean: true,
             needs_elevation: true,
             safe_default: true,
@@ -2118,7 +2144,79 @@ pub fn scan_app_caches_with_options(
     Ok(items)
 }
 
-fn clear_dir_contents(dir: &Path) -> (u64, u64) {
+const MAX_CLEAN_DEPTH: usize = 16;
+
+fn normalize_cmp_path(p: &Path) -> String {
+    p.to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+/// Validates that `dir` is a safe concrete cache directory root before recursively deleting its contents.
+/// Rejects empty paths, relative paths, drive roots, `%USERPROFILE%`/system roots, `..`,
+/// UNC/device paths, and symlinks / NTFS junctions / reparse points on the root directory itself.
+pub(crate) fn is_safe_clean_root(dir: &Path) -> bool {
+    let raw = dir.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c == '\0' || c.is_control()) {
+        return false;
+    }
+    if !dir.is_absolute() {
+        return false;
+    }
+    let slashed = trimmed.replace('/', "\\");
+    if slashed.starts_with(r"\\") || slashed.starts_with(r"\??\") {
+        return false;
+    }
+    if dir
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    // Reject drive roots (e.g. `C:\`, `D:\`) and shallow 1-char roots.
+    if dir.parent().is_none() {
+        return false;
+    }
+    let norm = normalize_cmp_path(dir);
+    if norm.len() <= 2 {
+        return false;
+    }
+
+    // Never allow cleaning top-level user/system directories directly (e.g. if %TEMP% is misconfigured).
+    for env_key in [
+        "USERPROFILE",
+        "SystemRoot",
+        "WINDIR",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+        "LOCALAPPDATA",
+        "APPDATA",
+    ] {
+        if let Ok(val) = std::env::var(env_key) {
+            let vnorm = normalize_cmp_path(Path::new(val.trim()));
+            if !vnorm.is_empty() && norm == vnorm {
+                return false;
+            }
+        }
+    }
+
+    // Refuse symlinks, NTFS junctions, and any Windows reparse point on the root itself.
+    if win_util::is_reparse_point_or_symlink(dir) {
+        return false;
+    }
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => meta.is_dir(),
+        Err(_) => false,
+    }
+}
+
+fn clear_dir_contents_bounded(dir: &Path, canon_root: &Path, depth: usize) -> (u64, u64) {
+    if depth > MAX_CLEAN_DEPTH || win_util::is_reparse_point_or_symlink(dir) {
+        return (0, 1);
+    }
     let mut freed = 0u64;
     let mut skipped = 0u64;
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -2126,24 +2224,30 @@ fn clear_dir_contents(dir: &Path) -> (u64, u64) {
     };
     for ent in rd.flatten() {
         let p = ent.path();
+        if win_util::is_reparse_point_or_symlink(&p) {
+            skipped = skipped.saturating_add(1);
+            continue;
+        }
         let Ok(meta) = std::fs::symlink_metadata(&p) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if (meta.file_attributes() & 0x0400) != 0 {
+        if meta.is_dir() {
+            if depth >= MAX_CLEAN_DEPTH {
+                skipped = skipped.saturating_add(1);
                 continue;
             }
-        }
-        if meta.is_dir() {
-            let (f, s) = clear_dir_contents(&p);
-            freed = freed.saturating_add(f);
-            skipped = skipped.saturating_add(s);
-            let _ = std::fs::remove_dir(&p);
+            // Verify canonical containment inside `canon_root` before recursing.
+            match std::fs::canonicalize(&p) {
+                Ok(cp) if cp.starts_with(canon_root) => {
+                    let (f, s) = clear_dir_contents_bounded(&p, canon_root, depth + 1);
+                    freed = freed.saturating_add(f);
+                    skipped = skipped.saturating_add(s);
+                    let _ = std::fs::remove_dir(&p);
+                }
+                _ => {
+                    skipped = skipped.saturating_add(1);
+                }
+            }
         } else {
             let sz = meta.len();
             if std::fs::remove_file(&p).is_ok() {
@@ -2156,16 +2260,33 @@ fn clear_dir_contents(dir: &Path) -> (u64, u64) {
     (freed, skipped)
 }
 
+fn clear_dir_contents(dir: &Path) -> (u64, u64) {
+    if !is_safe_clean_root(dir) {
+        return (0, 0);
+    }
+    let Ok(canon_root) = std::fs::canonicalize(dir) else {
+        return (0, 0);
+    };
+    clear_dir_contents_bounded(dir, &canon_root, 0)
+}
+
 pub fn clean_extra_elevated_target(target: &str) -> Option<AppResult<Value>> {
     let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let progdata = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
     let dir = match target {
-        "delivery_opt" => PathBuf::from(&sysroot).join(
+        "delivery_opt" => env_join(
+            &sysroot,
             r"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
-        ),
-        "wer_programdata" => PathBuf::from(&progdata).join(r"Microsoft\Windows\WER"),
+        )?,
+        "wer_programdata" => env_join(&progdata, r"Microsoft\Windows\WER")?,
         _ => return None,
     };
+    if dir.exists() && !is_safe_clean_root(&dir) {
+        return Some(Err(AppError::InvalidInput(format!(
+            "拒绝清理符号链接、重解析点或非法目录: {}",
+            dir.display()
+        ))));
+    }
     let (freed, skipped) = clear_dir_contents(&dir);
     Some(Ok(json!({ "target": target, "freedBytes": freed, "skipped": skipped })))
 }
@@ -2178,7 +2299,7 @@ impl ActionHandler for AppCacheCleanAction {
             id: "hardware.cache.clean".into(),
             module: "hardware".into(),
             title: "批量清理应用与系统缓存".into(),
-            description: "清理勾选的浏览器、开发工具、临时目录与系统缓存（正在占用的文件自动跳过）".into(),
+            description: "清理勾选的浏览器、开发工具、临时目录与系统缓存（自动跳过符号链接/重解析点与占用文件）".into(),
             risk: RiskLevel::Elevated,
             requires_elevation: false,
             reversible: false,
@@ -2200,6 +2321,11 @@ impl ActionHandler for AppCacheCleanAction {
             return Err(AppError::InvalidInput("请至少勾选一项缓存".into()));
         }
         let rules = build_cache_rules();
+        for id in &ids {
+            if id != "recycle_bin" && !rules.iter().any(|r| r.id == id) {
+                return Err(AppError::InvalidInput(format!("不允许的缓存项: {id}")));
+            }
+        }
         let needs_elev = ids.iter().any(|id| {
             rules
                 .iter()
@@ -2230,6 +2356,13 @@ impl ActionHandler for AppCacheCleanAction {
             return Err(AppError::InvalidInput("请至少勾选一项缓存".into()));
         }
         let rules = build_cache_rules();
+        // Validate ALL requested IDs up front BEFORE mutating the Recycle Bin or any directory.
+        for id in &ids {
+            if id != "recycle_bin" && !rules.iter().any(|r| r.id == id) {
+                return Err(AppError::InvalidInput(format!("不允许的缓存项: {id}")));
+            }
+        }
+
         let mut total_freed = 0u64;
         let mut total_skipped = 0u64;
         let mut used_elev = false;
@@ -2237,29 +2370,43 @@ impl ActionHandler for AppCacheCleanAction {
 
         for id in ids {
             if id == "recycle_bin" {
-                let (before_b, _) = query_recycle_bin();
-                #[cfg(windows)]
-                {
-                    use windows::core::PCWSTR;
-                    use windows::Win32::UI::Shell::{
-                        SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
-                    };
-                    let _ = unsafe {
-                        SHEmptyRecycleBinW(
-                            None,
-                            PCWSTR::null(),
-                            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
-                        )
-                    };
+                let (before_b, before_items) = query_recycle_bin();
+                if before_items > 0 || before_b > 0 {
+                    #[cfg(windows)]
+                    {
+                        use windows::core::PCWSTR;
+                        use windows::Win32::UI::Shell::{
+                            SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI,
+                            SHERB_NOSOUND,
+                        };
+                        const E_UNEXPECTED_HR: i32 = 0x8000_FFFFu32 as i32;
+                        let res = unsafe {
+                            SHEmptyRecycleBinW(
+                                None,
+                                PCWSTR::null(),
+                                SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+                            )
+                        };
+                        if let Err(e) = res {
+                            // E_UNEXPECTED is returned by Windows when the Recycle Bin is already empty.
+                            if e.code().0 != E_UNEXPECTED_HR {
+                                return Err(AppError::System(format!(
+                                    "清空回收站失败 (hr=0x{:08X}): {e}",
+                                    e.code().0 as u32
+                                )));
+                            }
+                        }
+                    }
                 }
                 let (after_b, _) = query_recycle_bin();
                 total_freed = total_freed.saturating_add(before_b.saturating_sub(after_b));
                 cleaned_names.push("回收站".to_string());
                 continue;
             }
-            let Some(rule) = rules.iter().find(|r| r.id == id) else {
-                return Err(AppError::InvalidInput(format!("不允许的缓存项: {id}")));
-            };
+            let rule = rules
+                .iter()
+                .find(|r| r.id == id)
+                .ok_or_else(|| AppError::InvalidInput(format!("不允许的缓存项: {id}")))?;
             if !rule.can_clean {
                 continue;
             }
@@ -2276,6 +2423,10 @@ impl ActionHandler for AppCacheCleanAction {
             } else {
                 for p in &rule.paths {
                     if p.exists() {
+                        if !is_safe_clean_root(p) {
+                            total_skipped = total_skipped.saturating_add(1);
+                            continue;
+                        }
                         let (f, s) = clear_dir_contents(p);
                         total_freed = total_freed.saturating_add(f);
                         total_skipped = total_skipped.saturating_add(s);
@@ -2408,10 +2559,27 @@ pub fn trim_user_working_sets_excluding(excluded: &[String]) -> usize {
         use windows::Win32::System::Threading::{
             OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
         };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+
         let self_pid = std::process::id();
+        // Always protect the active foreground window's process against working-set trimming stutter.
+        let mut fg_pid = 0u32;
+        let fg_hwnd = unsafe { GetForegroundWindow() };
+        if !fg_hwnd.0.is_null() {
+            unsafe {
+                GetWindowThreadProcessId(fg_hwnd, Some(&mut fg_pid));
+            }
+        }
+
         let mut trimmed = 0usize;
         for p in win_util::list_processes_basic(false) {
-            if p.pid <= 4 || p.pid == self_pid || is_protected_process_name(&p.name) {
+            if p.pid <= 4
+                || p.pid == self_pid
+                || (fg_pid > 4 && p.pid == fg_pid)
+                || is_protected_process_name(&p.name)
+            {
                 continue;
             }
             if excluded.iter().any(|ex| {
@@ -2703,5 +2871,61 @@ mod tests {
                 assert!((-40..=150).contains(&t), "unexpected temp {t}");
             }
         }
+    }
+
+    #[test]
+    fn cache_cleaner_rejects_unsafe_roots_and_symlinks() {
+        assert!(!is_safe_clean_root(Path::new("")));
+        assert!(!is_safe_clean_root(Path::new("relative\\cache")));
+        assert!(!is_safe_clean_root(Path::new(r"C:\")));
+        assert!(!is_safe_clean_root(Path::new(r"\\server\share\temp")));
+        assert!(!is_safe_clean_root(Path::new(r"C:\Temp\..\Windows")));
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            assert!(!is_safe_clean_root(Path::new(&profile)));
+        }
+        if let Ok(sysroot) = std::env::var("SystemRoot") {
+            assert!(!is_safe_clean_root(Path::new(&sysroot)));
+        }
+        assert!(env_join("", r"Google\Chrome").is_none());
+        assert!(env_join("relative", r"Cache").is_none());
+
+        // Safe concrete nested temp dir cleans regular files cleanly.
+        let base = std::env::temp_dir().join(format!("windeck_clean_test_{}", uuid::Uuid::new_v4().simple()));
+        let target = base.join("cache_dir");
+        std::fs::create_dir_all(&target).unwrap();
+        let file = target.join("sample.tmp");
+        std::fs::write(&file, b"hello").unwrap();
+        assert!(is_safe_clean_root(&target));
+        let (freed, _skipped) = clear_dir_contents(&target);
+        assert_eq!(freed, 5);
+        assert!(!file.exists());
+
+        // On Windows, verify a junction/reparse point root is rejected and target file survives!
+        #[cfg(windows)]
+        {
+            let real_victim = base.join("victim_dir");
+            let junction_root = base.join("junction_cache");
+            std::fs::create_dir_all(&real_victim).unwrap();
+            let victim_file = real_victim.join("keep.txt");
+            std::fs::write(&victim_file, b"important").unwrap();
+            let mk_out = win_util::run_hidden_oem(
+                "cmd.exe",
+                &[
+                    "/C",
+                    "mklink",
+                    "/J",
+                    &junction_root.to_string_lossy(),
+                    &real_victim.to_string_lossy(),
+                ],
+            );
+            if mk_out.is_ok_and(|o| o.code == 0) && junction_root.exists() {
+                assert!(!is_safe_clean_root(&junction_root));
+                let (f2, _) = clear_dir_contents(&junction_root);
+                assert_eq!(f2, 0);
+                assert!(victim_file.exists(), "junction target file must NEVER be deleted");
+                let _ = std::fs::remove_dir(&junction_root);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

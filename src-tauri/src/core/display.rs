@@ -1,6 +1,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -12,10 +15,11 @@ use crate::core::types::{
     ActionPreview, ActionSpec, AudioAppSession, AudioDeviceInfo, DisplayAudioSnapshot,
     DisplayLayoutPreset, DisplayModeOption, DisplayPresetEntry, MonitorInfo, RegHive, RiskLevel,
 };
-use crate::core::win_util::run_hidden_oem;
+use crate::core::win_util::{self, run_hidden_oem};
 
 const DISPLAY_PRESETS_KV: &str = "display_layout_presets";
 const NIGHT_LIGHT_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
+const DISPLAY_WATCHDOG_TIMEOUT_SECS: u64 = 15;
 
 fn detect_virtual_screen(adapter: &str, monitor_name: &str) -> (bool, Option<String>) {
     let hay = format!("{adapter} {monitor_name}").to_lowercase();
@@ -48,20 +52,114 @@ fn save_presets(store: &Store, presets: &[DisplayLayoutPreset]) -> AppResult<()>
     store.set_kv(DISPLAY_PRESETS_KV, &raw)
 }
 
-fn read_night_light_enabled() -> Option<bool> {
+/// Decodes an unsigned protobuf base-128 varint (LEB128) from `bytes`, returning `(value, bytes_consumed)`.
+pub(crate) fn decode_varint(bytes: &[u8]) -> Option<(u64, usize)> {
+    let mut value = 0u64;
+    let mut shift = 0u32;
+    for (i, &b) in bytes.iter().enumerate().take(10) {
+        let low = (b & 0x7F) as u64;
+        if shift >= 64 || (shift == 63 && low > 1) {
+            return None;
+        }
+        value |= low << shift;
+        if (b & 0x80) == 0 {
+            return Some((value, i + 1));
+        }
+        shift += 7;
+    }
+    None
+}
+
+/// Encodes an unsigned integer as a protobuf base-128 varint (LEB128).
+pub(crate) fn encode_varint(mut value: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(10);
+    loop {
+        let mut byte = (value & 0x7F) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+            out.push(byte);
+        } else {
+            out.push(byte);
+            break;
+        }
+    }
+    out
+}
+
+/// Parses a Windows CloudStore Night Light `Data` blob, validating header & marker offsets.
+/// Returns `(currently_on, ts_value, ts_len, len_idx, inner_hdr_idx, toggle_idx)`.
+fn parse_night_light_blob(data: &[u8]) -> Option<(bool, u64, usize, usize, usize, usize)> {
+    const CB_HDR: [u8; 4] = [0x43, 0x42, 0x01, 0x00];
+    if data.len() < 20 || data[..4] != CB_HDR {
+        return None;
+    }
+    let (ts, ts_len) = decode_varint(&data[10..])?;
+    let tail_start = 10 + ts_len;
+    let len_idx = tail_start + 3;
+    let inner_hdr = len_idx + 1;
+    let toggle_idx = inner_hdr + 4;
+    if data.len() < toggle_idx || data[inner_hdr..toggle_idx] != CB_HDR {
+        return None;
+    }
+    match data[len_idx] {
+        0x15 => {
+            if data.len() < toggle_idx + 2 || data[toggle_idx] != 0x10 || data[toggle_idx + 1] != 0x00 {
+                return None;
+            }
+            Some((true, ts, ts_len, len_idx, inner_hdr, toggle_idx))
+        }
+        0x13 => {
+            if data.len() >= toggle_idx + 2 && data[toggle_idx] == 0x10 && data[toggle_idx + 1] == 0x00 {
+                return None;
+            }
+            Some((false, ts, ts_len, len_idx, inner_hdr, toggle_idx))
+        }
+        _ => None,
+    }
+}
+
+/// Safely transforms a Windows CloudStore Night Light `Data` blob to `target_on`, verifying the
+/// exact `[0x10, 0x00]` toggle marker before splicing and properly decoding/re-encoding the
+/// protobuf base-128 varint timestamp without corrupting `0x7F -> 0x80` boundaries.
+pub(crate) fn transform_night_light_blob(data: &[u8], target_on: bool) -> AppResult<Vec<u8>> {
+    let Some((currently_on, ts, ts_len, len_idx, inner_hdr, toggle_idx)) = parse_night_light_blob(data) else {
+        return Err(AppError::System(
+            "当前 Windows 版本的夜间模式数据结构不受直接改写，已中止写入以防损坏配置，请点右侧「Windows 显示设置」切换"
+                .into(),
+        ));
+    };
+    if currently_on == target_on {
+        return Ok(data.to_vec());
+    }
+    let next_ts = ts
+        .checked_add(1)
+        .ok_or_else(|| AppError::System("夜间模式时间戳 varint 溢出，无法安全更新".into()))?;
+    let new_ts_bytes = encode_varint(next_ts);
+    let tail_start = 10 + ts_len;
+
+    let mut out = Vec::with_capacity(data.len() + new_ts_bytes.len() + 2);
+    out.extend_from_slice(&data[..10]);
+    out.extend_from_slice(&new_ts_bytes);
+    out.extend_from_slice(&data[tail_start..len_idx]);
+    out.push(if target_on { 0x15 } else { 0x13 });
+    out.extend_from_slice(&data[inner_hdr..toggle_idx]);
+    if target_on {
+        out.push(0x10);
+        out.push(0x00);
+        out.extend_from_slice(&data[toggle_idx..]);
+    } else {
+        // Guaranteed by `parse_night_light_blob` above that `data[toggle_idx..toggle_idx+2] == [0x10, 0x00]`.
+        out.extend_from_slice(&data[toggle_idx + 2..]);
+    }
+    Ok(out)
+}
+
+fn read_night_light_raw() -> Option<Vec<u8>> {
     #[cfg(windows)]
     {
         use crate::core::win_util::reg;
-        let data = reg::read_binary(RegHive::Hkcu, NIGHT_LIGHT_SUBKEY, "Data", false)?;
-        if data.len() > 24 && data[18] == 0x15 {
-            Some(true)
-        } else if data.len() > 22 && data[18] == 0x13 {
-            Some(false)
-        } else {
-            // Fallback scan for Windows 11 marker bytes `0x43, 0x42, 0x01, 0x00, 0x10, 0x00`
-            let enabled = data.windows(6).any(|w| w == [0x43, 0x42, 0x01, 0x00, 0x10, 0x00]);
-            Some(enabled)
-        }
+        reg::read_binary(RegHive::Hkcu, NIGHT_LIGHT_SUBKEY, "Data", false)
     }
     #[cfg(not(windows))]
     {
@@ -69,53 +167,215 @@ fn read_night_light_enabled() -> Option<bool> {
     }
 }
 
-fn write_night_light_enabled(target_on: bool) -> AppResult<()> {
+fn read_night_light_enabled() -> Option<bool> {
+    let data = read_night_light_raw()?;
+    if let Some((enabled, _, _, _, _, _)) = parse_night_light_blob(&data) {
+        return Some(enabled);
+    }
+    // Fallback read-only scan for Windows 11 marker bytes `0x43, 0x42, 0x01, 0x00, 0x10, 0x00`.
+    let enabled = data
+        .windows(6)
+        .any(|w| w == [0x43, 0x42, 0x01, 0x00, 0x10, 0x00]);
+    Some(enabled)
+}
+
+fn write_night_light_raw(raw: &[u8]) -> AppResult<()> {
     #[cfg(windows)]
     {
         use crate::core::win_util::reg;
-        let data = reg::read_binary(RegHive::Hkcu, NIGHT_LIGHT_SUBKEY, "Data", false)
-            .ok_or_else(|| {
-                AppError::System("未找到系统夜间模式配置，请先在 Windows 显示设置中打开一次夜间模式".into())
-            })?;
-        if data.len() < 26 || (data[18] != 0x13 && data[18] != 0x15) {
-            return Err(AppError::System(
-                "当前 Windows 版本的夜间模式数据格式不受直接改写，请点右侧「Windows 显示设置」切换".into(),
-            ));
-        }
-        let currently_on = data[18] == 0x15;
-        if currently_on == target_on {
+        reg::write_binary(RegHive::Hkcu, NIGHT_LIGHT_SUBKEY, "Data", raw, false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = raw;
+        Err(AppError::System("仅支持 Windows".into()))
+    }
+}
+
+fn write_night_light_enabled(target_on: bool) -> AppResult<()> {
+    #[cfg(windows)]
+    {
+        let data = read_night_light_raw().ok_or_else(|| {
+            AppError::System(
+                "未找到系统夜间模式配置，请先在 Windows 显示设置中打开一次夜间模式".into(),
+            )
+        })?;
+        let out = transform_night_light_blob(&data, target_on)?;
+        if out == data {
             return Ok(());
         }
-        let mut out = if target_on {
-            let mut buf = vec![0u8; data.len() + 2];
-            buf[..23].copy_from_slice(&data[..23]);
-            buf[18] = 0x15;
-            buf[23] = 0x10;
-            buf[24] = 0x00;
-            buf[25..].copy_from_slice(&data[23..]);
-            buf
-        } else {
-            let mut buf = vec![0u8; data.len() - 2];
-            buf[..23].copy_from_slice(&data[..23]);
-            buf[18] = 0x13;
-            buf[23..].copy_from_slice(&data[25..]);
-            buf
-        };
-        // Bump CloudStore protobuf varint timestamp so Shell picks up the change immediately.
-        for b in &mut out[10..15] {
-            if *b != 0xFF {
-                *b = b.wrapping_add(1);
-                break;
-            }
-        }
-        reg::write_binary(RegHive::Hkcu, NIGHT_LIGHT_SUBKEY, "Data", &out, false)?;
-        Ok(())
+        write_night_light_raw(&out)
     }
     #[cfg(not(windows))]
     {
         let _ = target_on;
         Err(AppError::System("仅支持 Windows".into()))
     }
+}
+
+// ==================== Backend 15s Anti-Black-Screen Watchdog ====================
+
+#[derive(Debug, Clone)]
+enum PendingPersistTarget {
+    MonitorMode {
+        device_name: String,
+        width: u32,
+        height: u32,
+        refresh_hz: u32,
+        set_primary: bool,
+    },
+    CcdEntries(Vec<DisplayPresetEntry>),
+    TopologySwitch,
+}
+
+struct PendingDisplayGuard {
+    token: u64,
+    rollback_entries: Vec<DisplayPresetEntry>,
+    persist_target: PendingPersistTarget,
+    deadline: Instant,
+}
+
+#[derive(Default)]
+struct DisplayWatchdogState {
+    next_token: u64,
+    pending: Option<PendingDisplayGuard>,
+}
+
+fn display_watchdog() -> &'static (Mutex<DisplayWatchdogState>, Condvar) {
+    static CELL: OnceLock<(Mutex<DisplayWatchdogState>, Condvar)> = OnceLock::new();
+    CELL.get_or_init(|| (Mutex::new(DisplayWatchdogState::default()), Condvar::new()))
+}
+
+fn disarm_display_watchdog() -> Option<PendingDisplayGuard> {
+    let (lock, cvar) = display_watchdog();
+    let mut state = lock.lock();
+    let taken = state.pending.take();
+    if taken.is_some() {
+        cvar.notify_all();
+    }
+    taken
+}
+
+fn apply_watchdog_rollback(entries: &[DisplayPresetEntry]) -> AppResult<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        let _ = win_disp::apply_preset_entries_with_persist(entries, true)?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = entries;
+    }
+    Ok(())
+}
+
+fn arm_display_watchdog(
+    rollback_entries: Vec<DisplayPresetEntry>,
+    persist_target: PendingPersistTarget,
+) {
+    let (lock, cvar) = display_watchdog();
+    let token = {
+        let mut state = lock.lock();
+        state.next_token = state.next_token.wrapping_add(1).max(1);
+        let token = state.next_token;
+        // Preserve the last confirmed good layout if a second unconfirmed change is applied mid-countdown.
+        let safe_rollback = match state.pending.take() {
+            Some(prev) if !prev.rollback_entries.is_empty() => prev.rollback_entries,
+            _ => rollback_entries,
+        };
+        state.pending = Some(PendingDisplayGuard {
+            token,
+            rollback_entries: safe_rollback,
+            persist_target,
+            deadline: Instant::now() + Duration::from_secs(DISPLAY_WATCHDOG_TIMEOUT_SECS),
+        });
+        cvar.notify_all();
+        token
+    };
+
+    let _ = std::thread::Builder::new()
+        .name("windeck-disp-watchdog".into())
+        .spawn(move || {
+            let (lock, cvar) = display_watchdog();
+            loop {
+                let mut state = lock.lock();
+                match state.pending.as_ref() {
+                    Some(p) if p.token == token => {
+                        let now = Instant::now();
+                        if now >= p.deadline {
+                            let expired = state.pending.take();
+                            drop(state);
+                            if let Some(pending) = expired {
+                                let _ = apply_watchdog_rollback(&pending.rollback_entries);
+                            }
+                            break;
+                        }
+                        let wait_dur = p.deadline.saturating_duration_since(now);
+                        cvar.wait_for(&mut state, wait_dur);
+                    }
+                    _ => break,
+                }
+            }
+        });
+}
+
+/// Persists a pending volatile display change (`CDS_UPDATEREGISTRY` / `SDC_SAVE_TO_DATABASE`)
+/// and disarms the 15-second anti-black-screen watchdog. Returns `Ok(true)` if a pending change
+/// was confirmed, or `Ok(false)` if none was active (already confirmed or already auto-reverted).
+pub fn confirm_pending_display_change() -> AppResult<bool> {
+    let Some(pending) = disarm_display_watchdog() else {
+        return Ok(false);
+    };
+    #[cfg(windows)]
+    match pending.persist_target {
+        PendingPersistTarget::MonitorMode {
+            device_name,
+            width,
+            height,
+            refresh_hz,
+            set_primary,
+        } => {
+            win_disp::apply_monitor_mode(&device_name, width, height, refresh_hz, set_primary, true)?;
+        }
+        PendingPersistTarget::CcdEntries(entries) => {
+            let _ = win_disp::apply_preset_entries_with_persist(&entries, true)?;
+        }
+        PendingPersistTarget::TopologySwitch => {}
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pending;
+    }
+    Ok(true)
+}
+
+/// Immediately reverts any pending unconfirmed display change back to the pre-change layout
+/// and disarms the 15-second watchdog. Returns `Ok(true)` if a pending change was reverted.
+pub fn revert_pending_display_change() -> AppResult<bool> {
+    let Some(pending) = disarm_display_watchdog() else {
+        return Ok(false);
+    };
+    apply_watchdog_rollback(&pending.rollback_entries)?;
+    Ok(true)
+}
+
+/// Infallible shutdown hook (intended for `request_full_exit`) that reverts any unconfirmed
+/// display layout change before the process exits.
+pub fn revert_pending_display_change_if_any() {
+    let _ = revert_pending_display_change();
+}
+
+/// Returns remaining seconds on the backend anti-black-screen watchdog if a display change
+/// is currently awaiting user confirmation.
+pub fn pending_display_change_remaining_secs() -> Option<u64> {
+    let (lock, _) = display_watchdog();
+    let state = lock.lock();
+    state
+        .pending
+        .as_ref()
+        .map(|p| p.deadline.saturating_duration_since(Instant::now()).as_secs())
 }
 
 #[cfg(windows)]
@@ -131,10 +391,10 @@ mod win_disp {
     use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{
         ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplayMonitors, EnumDisplaySettingsW,
-        GetMonitorInfoW, CDS_NORESET, CDS_RESET, CDS_SET_PRIMARY, CDS_UPDATEREGISTRY, DEVMODEW,
-        DISPLAY_DEVICEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, DISPLAY_DEVICE_PRIMARY_DEVICE,
-        DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH, DM_POSITION,
-        ENUM_CURRENT_SETTINGS, HDC, HMONITOR, MONITORINFOEXW,
+        GetMonitorInfoW, CDS_NORESET, CDS_RESET, CDS_SET_PRIMARY, CDS_TEST, CDS_UPDATEREGISTRY,
+        DEVMODEW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP,
+        DISPLAY_DEVICE_PRIMARY_DEVICE, DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT,
+        DM_PELSWIDTH, DM_POSITION, ENUM_CURRENT_SETTINGS, HDC, HMONITOR, MONITORINFOEXW,
     };
 
     use super::*;
@@ -145,14 +405,14 @@ mod win_disp {
         String::from_utf16_lossy(&buf[..end]).trim().to_string()
     }
 
-    struct DdcVals {
-        supported: bool,
-        brightness: Option<u32>,
-        b_min: u32,
-        b_max: u32,
-        contrast: Option<u32>,
-        c_min: u32,
-        c_max: u32,
+    pub(super) struct DdcVals {
+        pub(super) supported: bool,
+        pub(super) brightness: Option<u32>,
+        pub(super) b_min: u32,
+        pub(super) b_max: u32,
+        pub(super) contrast: Option<u32>,
+        pub(super) c_min: u32,
+        pub(super) c_max: u32,
     }
 
     unsafe extern "system" fn enum_mon_cb(
@@ -228,10 +488,27 @@ mod win_disp {
         }
     }
 
-    pub fn set_ddc(device_name: &str, brightness: Option<u32>, contrast: Option<u32>) -> AppResult<()> {
+    fn find_hmonitor(map: &HashMap<String, HMONITOR>, device_name: &str) -> Option<HMONITOR> {
+        map.get(device_name).copied().or_else(|| {
+            map.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(device_name))
+                .map(|(_, &v)| v)
+        })
+    }
+
+    pub(super) fn read_ddc_for_device(device_name: &str) -> AppResult<DdcVals> {
         let map = map_hmonitors();
-        let &hmon = map
-            .get(device_name)
+        let hmon = find_hmonitor(&map, device_name)
+            .ok_or_else(|| AppError::NotFound(format!("未找到活跃显示器 {device_name}")))?;
+        Ok(read_ddc(hmon))
+    }
+
+    pub fn set_ddc(device_name: &str, brightness: Option<u32>, contrast: Option<u32>) -> AppResult<()> {
+        if brightness.is_none() && contrast.is_none() {
+            return Err(AppError::InvalidInput("未指定要调整的亮度或对比度参数".into()));
+        }
+        let map = map_hmonitors();
+        let hmon = find_hmonitor(&map, device_name)
             .ok_or_else(|| AppError::NotFound(format!("未找到活跃显示器 {device_name}")))?;
         let mut count = 0u32;
         unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }
@@ -243,15 +520,43 @@ mod win_disp {
         unsafe { GetPhysicalMonitorsFromHMONITOR(hmon, &mut phys) }
             .map_err(|_| AppError::System("获取物理显示器 DDC/CI 句柄失败".into()))?;
         let h = phys[0].hPhysicalMonitor;
-        let mut err_msg = None;
+
+        // Read true live DDC bounds & current values before mutating so we clamp accurately
+        // and can roll back brightness if contrast subsequently fails.
+        let (mut bmin, mut bcur, mut bmax) = (0u32, 0u32, 100u32);
+        let b_ok = unsafe { GetMonitorBrightness(h, &mut bmin, &mut bcur, &mut bmax) } != 0;
+        let (mut cmin, mut ccur, mut cmax) = (0u32, 0u32, 100u32);
+        let c_ok = unsafe { GetMonitorContrast(h, &mut cmin, &mut ccur, &mut cmax) } != 0;
+
+        let mut err_msg: Option<&'static str> = None;
+        let mut brightness_applied = false;
+
         if let Some(b) = brightness {
-            if unsafe { SetMonitorBrightness(h, b.min(100)) } == 0 {
+            let clamped_b = if b_ok {
+                b.clamp(bmin, bmax.max(bmin))
+            } else {
+                b.min(100)
+            };
+            if unsafe { SetMonitorBrightness(h, clamped_b) } == 0 {
                 err_msg = Some("该显示器未响应 DDC/CI 亮度指令（请检查显示器 OSD 中是否开启 DDC/CI）");
+            } else {
+                brightness_applied = true;
             }
         }
-        if let Some(c) = contrast {
-            if unsafe { SetMonitorContrast(h, c.min(100)) } == 0 && err_msg.is_none() {
-                err_msg = Some("该显示器未响应 DDC/CI 对比度指令");
+        if err_msg.is_none() {
+            if let Some(c) = contrast {
+                let clamped_c = if c_ok {
+                    c.clamp(cmin, cmax.max(cmin))
+                } else {
+                    c.min(100)
+                };
+                if unsafe { SetMonitorContrast(h, clamped_c) } == 0 {
+                    // Compensating rollback of brightness if we already mutated it in the same call.
+                    if brightness_applied && b_ok {
+                        let _ = unsafe { SetMonitorBrightness(h, bcur) };
+                    }
+                    err_msg = Some("该显示器未响应 DDC/CI 对比度指令");
+                }
             }
         }
         unsafe {
@@ -792,7 +1097,10 @@ mod win_disp {
         height: u32,
         refresh_hz: u32,
         set_primary: bool,
+        persist: bool,
     ) -> AppResult<()> {
+        super::validate_monitor_mode_args(device_name, width, height, refresh_hz, set_primary)?;
+
         let dev_wide = to_wide(device_name);
         let mut dm = DEVMODEW {
             dmSize: size_of::<DEVMODEW>() as u16,
@@ -809,51 +1117,145 @@ mod win_disp {
             let dx = -cur_pos.x;
             let dy = -cur_pos.y;
             if dx != 0 || dy != 0 {
-                // Shift every attached monitor so the new primary lands on (0, 0).
+                // Prefer atomic CCD layout switch so multi-monitor primary changes are validated
+                // via SDC_VALIDATE and applied WITHOUT SDC_SAVE_TO_DATABASE until confirmed.
+                let live_mons = list_monitors_fast();
+                let mut entries: Vec<DisplayPresetEntry> = live_mons
+                    .iter()
+                    .map(display_ccd::monitor_to_preset_entry)
+                    .collect();
+                if let Some(target_entry) = entries
+                    .iter_mut()
+                    .find(|e| e.enabled && e.device_name.eq_ignore_ascii_case(device_name))
+                {
+                    for e in &mut entries {
+                        e.is_primary = false;
+                    }
+                    target_entry.is_primary = true;
+                    if width >= 640 && height >= 480 {
+                        if target_entry.width != width || target_entry.height != height {
+                            target_entry.target_signal = None;
+                        }
+                        target_entry.width = width;
+                        target_entry.height = height;
+                    }
+                    if refresh_hz >= 23 {
+                        if target_entry.refresh_hz != refresh_hz {
+                            target_entry.target_signal = None;
+                        }
+                        target_entry.refresh_hz = refresh_hz;
+                        target_entry.refresh_num = refresh_hz;
+                        target_entry.refresh_den = 1;
+                    }
+                    display_ccd::normalize_primary_origin(&mut entries);
+                    if display_ccd::apply_ccd_layout_with_persist(&entries, persist).is_ok() {
+                        return Ok(());
+                    }
+                }
+
+                // Legacy GDI fallback if CCD is unavailable: pre-validate with CDS_TEST, check
+                // every per-monitor staging result, and revert staged registry entries on failure.
+                let mut staged_originals: Vec<(Vec<u16>, DEVMODEW, bool)> = Vec::new();
+                let mut staged_plans: Vec<(Vec<u16>, DEVMODEW, windows::Win32::Graphics::Gdi::CDS_TYPE)> =
+                    Vec::new();
                 let mut shifted_devs: HashSet<String> = HashSet::new();
-                for m in list_monitors().into_iter().filter(|m| m.attached) {
+                for m in live_mons.into_iter().filter(|m| m.attached) {
                     if !shifted_devs.insert(m.device_name.to_ascii_lowercase()) {
                         continue;
                     }
                     let mw = to_wide(&m.device_name);
-                    let mut mdm = DEVMODEW {
+                    let mut orig_dm = DEVMODEW {
                         dmSize: size_of::<DEVMODEW>() as u16,
                         ..Default::default()
                     };
-                    if unsafe { EnumDisplaySettingsW(PCWSTR(mw.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mdm) }
-                        .as_bool()
+                    if !unsafe {
+                        EnumDisplaySettingsW(PCWSTR(mw.as_ptr()), ENUM_CURRENT_SETTINGS, &mut orig_dm)
+                    }
+                    .as_bool()
                     {
-                        mdm.dmFields = DM_POSITION;
-                        mdm.Anonymous1.Anonymous2.dmPosition.x = m.pos_x + dx;
-                        mdm.Anonymous1.Anonymous2.dmPosition.y = m.pos_y + dy;
-                        let mut flags = CDS_UPDATEREGISTRY | CDS_NORESET;
-                        if m.device_name == device_name {
-                            flags |= CDS_SET_PRIMARY;
-                            if width >= 800 && height >= 600 {
-                                mdm.dmPelsWidth = width;
-                                mdm.dmPelsHeight = height;
-                                mdm.dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT;
-                            }
-                            if refresh_hz >= 24 {
-                                mdm.dmDisplayFrequency = refresh_hz;
-                                mdm.dmFields |= DM_DISPLAYFREQUENCY;
-                            }
+                        continue;
+                    }
+                    let mut mdm = orig_dm;
+                    mdm.dmFields = DM_POSITION;
+                    mdm.Anonymous1.Anonymous2.dmPosition.x = m.pos_x + dx;
+                    mdm.Anonymous1.Anonymous2.dmPosition.y = m.pos_y + dy;
+                    let mut flags = CDS_UPDATEREGISTRY | CDS_NORESET;
+                    if m.device_name.eq_ignore_ascii_case(device_name) {
+                        flags |= CDS_SET_PRIMARY;
+                        if width >= 640 && height >= 480 {
+                            mdm.dmPelsWidth = width;
+                            mdm.dmPelsHeight = height;
+                            mdm.dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT;
                         }
-                        unsafe {
-                            let _ = ChangeDisplaySettingsExW(
-                                PCWSTR(mw.as_ptr()),
-                                Some(&mdm),
-                                None,
-                                flags,
-                                None,
-                            );
+                        if refresh_hz >= 23 {
+                            mdm.dmDisplayFrequency = refresh_hz;
+                            mdm.dmFields |= DM_DISPLAYFREQUENCY;
+                        }
+                        let test_r = unsafe {
+                            ChangeDisplaySettingsExW(PCWSTR(mw.as_ptr()), Some(&mdm), None, CDS_TEST, None)
+                        };
+                        if test_r != DISP_CHANGE_SUCCESSFUL {
+                            return Err(AppError::System(format!(
+                                "显示模式校验失败 (code={})，显示器不支持 {width}×{height}@{refresh_hz}Hz",
+                                test_r.0
+                            )));
                         }
                     }
+                    staged_originals.push((mw.clone(), orig_dm, m.is_primary));
+                    staged_plans.push((mw, mdm, flags));
+                }
+
+                let mut applied_count = 0usize;
+                for (mw, mdm, flags) in &staged_plans {
+                    let sr = unsafe {
+                        ChangeDisplaySettingsExW(PCWSTR(mw.as_ptr()), Some(mdm), None, *flags, None)
+                    };
+                    if sr != DISP_CHANGE_SUCCESSFUL {
+                        // Roll back already-staged registry updates so registry is never left dirty.
+                        for (rmw, rorig, was_primary) in staged_originals.iter().take(applied_count) {
+                            let mut rflags = CDS_UPDATEREGISTRY | CDS_NORESET;
+                            if *was_primary {
+                                rflags |= CDS_SET_PRIMARY;
+                            }
+                            let _ = unsafe {
+                                ChangeDisplaySettingsExW(
+                                    PCWSTR(rmw.as_ptr()),
+                                    Some(rorig),
+                                    None,
+                                    rflags,
+                                    None,
+                                )
+                            };
+                        }
+                        return Err(AppError::System(format!(
+                            "写入显示器主屏布局失败 (code={})，已回退暂存配置",
+                            sr.0
+                        )));
+                    }
+                    applied_count += 1;
                 }
                 let r = unsafe {
                     ChangeDisplaySettingsExW(PCWSTR::null(), None, None, Default::default(), None)
                 };
                 if r != DISP_CHANGE_SUCCESSFUL {
+                    for (rmw, rorig, was_primary) in &staged_originals {
+                        let mut rflags = CDS_UPDATEREGISTRY | CDS_NORESET;
+                        if *was_primary {
+                            rflags |= CDS_SET_PRIMARY;
+                        }
+                        let _ = unsafe {
+                            ChangeDisplaySettingsExW(
+                                PCWSTR(rmw.as_ptr()),
+                                Some(rorig),
+                                None,
+                                rflags,
+                                None,
+                            )
+                        };
+                    }
+                    let _ = unsafe {
+                        ChangeDisplaySettingsExW(PCWSTR::null(), None, None, Default::default(), None)
+                    };
                     return Err(AppError::System(format!("切换主屏布局失败 (code={})", r.0)));
                 }
                 return Ok(());
@@ -864,7 +1266,20 @@ mod win_disp {
         dm.dmPelsWidth = width;
         dm.dmPelsHeight = height;
         dm.dmDisplayFrequency = refresh_hz;
-        let flags = CDS_UPDATEREGISTRY | CDS_RESET;
+        let test_res = unsafe {
+            ChangeDisplaySettingsExW(PCWSTR(dev_wide.as_ptr()), Some(&dm), None, CDS_TEST, None)
+        };
+        if test_res != DISP_CHANGE_SUCCESSFUL {
+            return Err(AppError::System(format!(
+                "显示模式预检未通过 (code={})，请确认显示器支持 {width}×{height}@{refresh_hz}Hz",
+                test_res.0
+            )));
+        }
+        let flags = if persist {
+            CDS_UPDATEREGISTRY | CDS_RESET
+        } else {
+            CDS_RESET
+        };
         let res = unsafe {
             ChangeDisplaySettingsExW(PCWSTR(dev_wide.as_ptr()), Some(&dm), None, flags, None)
         };
@@ -877,13 +1292,14 @@ mod win_disp {
         Ok(())
     }
 
-    pub fn apply_preset_entries(
+    pub fn apply_preset_entries_with_persist(
         entries: &[DisplayPresetEntry],
+        persist: bool,
     ) -> AppResult<display_ccd::ApplyLayoutOutcome> {
         if entries.is_empty() {
             return Err(AppError::InvalidInput("预设中没有显示器条目".into()));
         }
-        match display_ccd::apply_ccd_layout(entries) {
+        match display_ccd::apply_ccd_layout_with_persist(entries, persist) {
             Ok(outcome) => Ok(outcome),
             Err(ccd_err) => {
                 // If this is a legacy v1 preset without hardware paths AND no monitor is being disabled,
@@ -894,30 +1310,74 @@ mod win_disp {
                 if !is_legacy {
                     return Err(ccd_err);
                 }
-                let mut applied = 0usize;
+                let mut staged_originals: Vec<(Vec<u16>, DEVMODEW, bool)> = Vec::new();
+                let mut staged_plans: Vec<(Vec<u16>, DEVMODEW, windows::Win32::Graphics::Gdi::CDS_TYPE)> =
+                    Vec::new();
                 for e in entries {
                     let mw = to_wide(&e.device_name);
-                    let mut dm = DEVMODEW {
+                    let mut orig_dm = DEVMODEW {
                         dmSize: size_of::<DEVMODEW>() as u16,
                         ..Default::default()
                     };
-                    if !unsafe { EnumDisplaySettingsW(PCWSTR(mw.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm) }
+                    if !unsafe { EnumDisplaySettingsW(PCWSTR(mw.as_ptr()), ENUM_CURRENT_SETTINGS, &mut orig_dm) }
                         .as_bool()
                     {
                         continue;
                     }
+                    let orig_pos = unsafe { orig_dm.Anonymous1.Anonymous2.dmPosition };
+                    let mut dm = orig_dm;
                     dm.dmPelsWidth = e.width;
                     dm.dmPelsHeight = e.height;
                     dm.dmDisplayFrequency = e.refresh_hz;
                     dm.Anonymous1.Anonymous2.dmPosition.x = e.pos_x;
                     dm.Anonymous1.Anonymous2.dmPosition.y = e.pos_y;
                     dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_POSITION;
+                    let tr = unsafe {
+                        ChangeDisplaySettingsExW(PCWSTR(mw.as_ptr()), Some(&dm), None, CDS_TEST, None)
+                    };
+                    if tr != DISP_CHANGE_SUCCESSFUL {
+                        return Err(ccd_err);
+                    }
                     let mut flags = CDS_UPDATEREGISTRY | CDS_NORESET;
                     if e.is_primary {
                         flags |= CDS_SET_PRIMARY;
                     }
-                    unsafe {
-                        let _ = ChangeDisplaySettingsExW(PCWSTR(mw.as_ptr()), Some(&dm), None, flags, None);
+                    staged_originals.push((mw.clone(), orig_dm, orig_pos.x == 0 && orig_pos.y == 0));
+                    staged_plans.push((mw, dm, flags));
+                }
+                if staged_plans.is_empty() {
+                    return Err(ccd_err);
+                }
+                if staged_plans.len() == 1 && !persist {
+                    let (mw, dm, _) = &staged_plans[0];
+                    let r = unsafe {
+                        ChangeDisplaySettingsExW(PCWSTR(mw.as_ptr()), Some(dm), None, CDS_RESET, None)
+                    };
+                    if r != DISP_CHANGE_SUCCESSFUL {
+                        return Err(ccd_err);
+                    }
+                    return Ok(display_ccd::ApplyLayoutOutcome {
+                        active_count: 1,
+                        skipped_names: vec![],
+                        used_fallback_timing: true,
+                    });
+                }
+                let mut applied = 0usize;
+                for (mw, dm, flags) in &staged_plans {
+                    let sr = unsafe {
+                        ChangeDisplaySettingsExW(PCWSTR(mw.as_ptr()), Some(dm), None, *flags, None)
+                    };
+                    if sr != DISP_CHANGE_SUCCESSFUL {
+                        for (rmw, rorig, was_pri) in staged_originals.iter().take(applied) {
+                            let mut rflags = CDS_UPDATEREGISTRY | CDS_NORESET;
+                            if *was_pri {
+                                rflags |= CDS_SET_PRIMARY;
+                            }
+                            let _ = unsafe {
+                                ChangeDisplaySettingsExW(PCWSTR(rmw.as_ptr()), Some(rorig), None, rflags, None)
+                            };
+                        }
+                        return Err(ccd_err);
                     }
                     applied += 1;
                 }
@@ -925,6 +1385,18 @@ mod win_disp {
                     ChangeDisplaySettingsExW(PCWSTR::null(), None, None, Default::default(), None)
                 };
                 if r != DISP_CHANGE_SUCCESSFUL {
+                    for (rmw, rorig, was_pri) in &staged_originals {
+                        let mut rflags = CDS_UPDATEREGISTRY | CDS_NORESET;
+                        if *was_pri {
+                            rflags |= CDS_SET_PRIMARY;
+                        }
+                        let _ = unsafe {
+                            ChangeDisplaySettingsExW(PCWSTR(rmw.as_ptr()), Some(rorig), None, rflags, None)
+                        };
+                    }
+                    let _ = unsafe {
+                        ChangeDisplaySettingsExW(PCWSTR::null(), None, None, Default::default(), None)
+                    };
                     return Err(ccd_err);
                 }
                 Ok(display_ccd::ApplyLayoutOutcome {
@@ -1068,7 +1540,7 @@ mod win_audio {
         out
     }
 
-    fn pid_process_name(pid: u32) -> String {
+    pub(super) fn pid_process_name(pid: u32) -> String {
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::Threading::{
             OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
@@ -1223,26 +1695,25 @@ mod win_audio {
                 *mut *mut c_void,
             ) -> i32;
             let fn_ptr: GetFn = unsafe { std::mem::transmute(*self.vtbl().add(26)) };
-            let mut out_h: *mut c_void = std::ptr::null_mut();
-            // eRender = 0, eMultimedia = 1 (check eConsole = 0 if empty)
-            let mut hr = unsafe { fn_ptr(self.0, pid, 0, 1, &mut out_h) };
-            if hr < 0 || out_h.is_null() {
-                if !out_h.is_null() {
+            // eRender = 0; check eMultimedia (1) -> eConsole (0) -> eCommunications (2).
+            for role in [1i32, 0, 2] {
+                let mut out_h: *mut c_void = std::ptr::null_mut();
+                let hr = unsafe { fn_ptr(self.0, pid, 0, role, &mut out_h) };
+                if hr >= 0 && !out_h.is_null() {
+                    let raw = RawHString::read_to_string(out_h);
                     unsafe {
                         let _ = (api.delete_str)(out_h);
                     }
-                    out_h = std::ptr::null_mut();
+                    if let Some(id) = super::unpack_audio_endpoint_id(&raw) {
+                        return Some(id);
+                    }
+                } else if !out_h.is_null() {
+                    unsafe {
+                        let _ = (api.delete_str)(out_h);
+                    }
                 }
-                hr = unsafe { fn_ptr(self.0, pid, 0, 0, &mut out_h) };
             }
-            if hr < 0 || out_h.is_null() {
-                return None;
-            }
-            let raw = RawHString::read_to_string(out_h);
-            unsafe {
-                let _ = (api.delete_str)(out_h);
-            }
-            super::unpack_audio_endpoint_id(&raw)
+            None
         }
 
         fn set_persisted_render(&self, pid: u32, mm_device_id: Option<&str>) -> AppResult<()> {
@@ -1263,7 +1734,8 @@ mod win_audio {
             };
             let hr_m = unsafe { fn_ptr(self.0, pid, 0, 1, hs.0) }; // eMultimedia
             let hr_c = unsafe { fn_ptr(self.0, pid, 0, 0, hs.0) }; // eConsole
-            if hr_m >= 0 || hr_c >= 0 {
+            let hr_comm = unsafe { fn_ptr(self.0, pid, 0, 2, hs.0) }; // eCommunications
+            if hr_m >= 0 && hr_c >= 0 && (hr_comm >= 0 || hr_comm == HRESULT_E_INVALIDARG) {
                 Ok(())
             } else if hr_m == HRESULT_E_INVALIDARG && hr_c == HRESULT_E_INVALIDARG {
                 Err(AppError::NotFound(
@@ -1271,8 +1743,8 @@ mod win_audio {
                 ))
             } else {
                 Err(AppError::System(format!(
-                    "设置单应用输出设备失败 (hr=0x{:08X})",
-                    hr_m as u32
+                    "设置单应用输出设备未完全成功 (eMultimedia=0x{:08X}, eConsole=0x{:08X}, eCommunications=0x{:08X})",
+                    hr_m as u32, hr_c as u32, hr_comm as u32
                 )))
             }
         }
@@ -1459,6 +1931,39 @@ mod win_audio {
                 .then(a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
         });
         (out, routing_ok)
+    }
+
+    pub fn read_default_device_ids() -> (Option<String>, Option<String>) {
+        let _com = ComGuard::init();
+        let Ok(en) = (unsafe {
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        }) else {
+            return (None, None);
+        };
+        let render = unsafe { en.GetDefaultAudioEndpoint(eRender, eConsole) }
+            .ok()
+            .map(|d| device_id(&d))
+            .filter(|s| !s.is_empty());
+        let capture = unsafe { en.GetDefaultAudioEndpoint(eCapture, eConsole) }
+            .ok()
+            .map(|d| device_id(&d))
+            .filter(|s| !s.is_empty());
+        (render, capture)
+    }
+
+    pub fn get_default_device_for_id(target_id: &str) -> Option<String> {
+        let _com = ComGuard::init();
+        let en = unsafe {
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        }
+        .ok()?;
+        for flow in [eRender, eCapture] {
+            let devs = enum_flow(&en, flow);
+            if devs.iter().any(|d| d.id.eq_ignore_ascii_case(target_id)) {
+                return devs.into_iter().find(|d| d.is_default).map(|d| d.id);
+            }
+        }
+        None
     }
 
     pub fn read_audio() -> (
@@ -1728,6 +2233,33 @@ fn capture_current_entries(store: &Store) -> Vec<DisplayPresetEntry> {
     entries
 }
 
+fn validate_monitor_mode_args(
+    device_name: &str,
+    width: u32,
+    height: u32,
+    refresh_hz: u32,
+    set_primary: bool,
+) -> AppResult<()> {
+    if device_name.trim().is_empty() {
+        return Err(AppError::InvalidInput("缺少有效的显示器设备名".into()));
+    }
+    if !set_primary || width > 0 || height > 0 {
+        if !(640..=16384).contains(&width) || !(480..=16384).contains(&height) {
+            return Err(AppError::InvalidInput(format!(
+                "分辨率 {width}×{height} 超出合法范围（需 640×480 至 16384×16384）"
+            )));
+        }
+    }
+    if !set_primary || refresh_hz > 0 {
+        if !(23..=1000).contains(&refresh_hz) {
+            return Err(AppError::InvalidInput(format!(
+                "刷新率 {refresh_hz}Hz 超出合法范围（需 23–1000Hz）"
+            )));
+        }
+    }
+    Ok(())
+}
+
 // ==================== Action Handlers ====================
 
 pub struct DisplayModeSetAction;
@@ -1737,7 +2269,7 @@ impl ActionHandler for DisplayModeSetAction {
             id: "display.mode.set".into(),
             module: "display".into(),
             title: "调整显示器分辨率 / 刷新率 / 主屏".into(),
-            description: "修改指定显示器的分辨率、刷新率或设为主显示器（支持一键回滚）".into(),
+            description: "修改指定显示器的分辨率、刷新率或设为主显示器（内置 15 秒后端防黑屏自动回滚）".into(),
             risk: RiskLevel::Safe,
             requires_elevation: false,
             reversible: true,
@@ -1755,6 +2287,7 @@ impl ActionHandler for DisplayModeSetAction {
         let height = input["height"].as_u64().unwrap_or(0) as u32;
         let hz = input["refreshHz"].as_u64().unwrap_or(60) as u32;
         let set_primary = input["setPrimary"].as_bool().unwrap_or(false);
+        validate_monitor_mode_args(dev, width, height, hz, set_primary)?;
         let before = self.read_state(ctx)?;
         Ok(ActionPreview {
             action_id: self.spec().id,
@@ -1771,25 +2304,48 @@ impl ActionHandler for DisplayModeSetAction {
             after: json!({ "deviceName": dev, "width": width, "height": height, "refreshHz": hz, "setPrimary": set_primary }),
         })
     }
-    fn apply(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
+    fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
         let dev = input["deviceName"].as_str().unwrap_or("");
         let width = input["width"].as_u64().unwrap_or(0) as u32;
         let height = input["height"].as_u64().unwrap_or(0) as u32;
         let hz = input["refreshHz"].as_u64().unwrap_or(60) as u32;
         let set_primary = input["setPrimary"].as_bool().unwrap_or(false);
+        validate_monitor_mode_args(dev, width, height, hz, set_primary)?;
+        let rollback_entries = capture_current_entries(ctx.store);
         #[cfg(windows)]
-        win_disp::apply_monitor_mode(dev, width, height, hz, set_primary)?;
+        win_disp::apply_monitor_mode(dev, width, height, hz, set_primary, false)?;
+        arm_display_watchdog(
+            rollback_entries,
+            PendingPersistTarget::MonitorMode {
+                device_name: dev.to_string(),
+                width,
+                height,
+                refresh_hz: hz,
+                set_primary,
+            },
+        );
         let msg = if set_primary {
-            format!("已将显示器设为主屏（{width}×{height} @ {hz}Hz）")
+            format!("已将显示器设为主屏（{width}×{height} @ {hz}Hz，15 秒内未确认将自动还原）")
         } else {
-            format!("已应用显示模式 {width}×{height} @ {hz}Hz")
+            format!("已应用显示模式 {width}×{height} @ {hz}Hz（15 秒内未确认将自动还原）")
         };
-        Ok((msg, json!({ "deviceName": dev, "width": width, "height": height, "refreshHz": hz }), false))
+        Ok((
+            msg,
+            json!({
+                "deviceName": dev,
+                "width": width,
+                "height": height,
+                "refreshHz": hz,
+                "pendingConfirmSecs": DISPLAY_WATCHDOG_TIMEOUT_SECS,
+            }),
+            false,
+        ))
     }
     fn rollback(&self, snap: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
+        let _ = disarm_display_watchdog();
         let entries: Vec<DisplayPresetEntry> = serde_json::from_value(snap["monitors"].clone())?;
         #[cfg(windows)]
-        let _ = win_disp::apply_preset_entries(&entries)?;
+        let _ = win_disp::apply_preset_entries_with_persist(&entries, true)?;
         Ok(("已还原之前的显示器布局、开关状态与分辨率".into(), snap.clone(), false))
     }
 }
@@ -1934,15 +2490,17 @@ impl ActionHandler for DisplayMonitorToggleAction {
             entries[target_idx].is_primary = false;
         }
 
+        let rollback_entries = capture_current_entries(ctx.store);
         display_ccd::normalize_primary_origin(&mut entries);
         #[cfg(windows)]
-        let outcome = win_disp::apply_preset_entries(&entries)?;
+        let outcome = win_disp::apply_preset_entries_with_persist(&entries, false)?;
         #[cfg(not(windows))]
         let outcome = display_ccd::ApplyLayoutOutcome {
             active_count: entries.iter().filter(|e| e.enabled).count(),
             skipped_names: vec![],
             used_fallback_timing: false,
         };
+        arm_display_watchdog(rollback_entries, PendingPersistTarget::CcdEntries(entries));
 
         let msg = if want_enable {
             format!(
@@ -1960,7 +2518,8 @@ impl ActionHandler for DisplayMonitorToggleAction {
             json!({
                 "friendlyName": target_name,
                 "enabled": want_enable,
-                "activeCount": outcome.active_count
+                "activeCount": outcome.active_count,
+                "pendingConfirmSecs": DISPLAY_WATCHDOG_TIMEOUT_SECS,
             }),
             false,
         ))
@@ -1977,16 +2536,16 @@ impl ActionHandler for DisplayTopologySetAction {
             id: "display.topology.set".into(),
             module: "display".into(),
             title: "切换多屏投影模式".into(),
-            description: "在仅主屏、复制、扩展、仅第二屏之间一键切换（等效 Win+P）".into(),
+            description: "在仅主屏、复制、扩展、仅第二屏之间一键切换（等效 Win+P，内置 15 秒后端防黑屏自动还原）".into(),
             risk: RiskLevel::Safe,
             requires_elevation: false,
-            reversible: false,
+            reversible: true,
         }
     }
-    fn read_state(&self, _ctx: &ExecutionContext<'_>) -> AppResult<Value> {
-        Ok(json!({}))
+    fn read_state(&self, ctx: &ExecutionContext<'_>) -> AppResult<Value> {
+        DisplayModeSetAction.read_state(ctx)
     }
-    fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
+    fn preview(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
         let mode = input["mode"].as_str().unwrap_or("extend");
         let label = match mode {
             "internal" => "仅电脑屏幕（单屏）",
@@ -2002,11 +2561,11 @@ impl ActionHandler for DisplayTopologySetAction {
             risk: RiskLevel::Safe,
             requires_elevation: false,
             changed: true,
-            before: json!({}),
+            before: self.read_state(ctx)?,
             after: json!({ "mode": mode, "label": label }),
         })
     }
-    fn apply(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
+    fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
         let mode = input["mode"].as_str().unwrap_or("extend");
         let flag = match mode {
             "internal" => "/internal",
@@ -2015,8 +2574,28 @@ impl ActionHandler for DisplayTopologySetAction {
             "external" => "/external",
             _ => return Err(AppError::InvalidInput("不支持的投影模式".into())),
         };
-        let _ = run_hidden_oem("DisplaySwitch.exe", &[flag])?;
-        Ok((format!("已切换多屏模式为 {mode}"), json!({ "mode": mode }), false))
+        let rollback_entries = capture_current_entries(ctx.store);
+        let out = run_hidden_oem("DisplaySwitch.exe", &[flag])?;
+        if out.code != 0 {
+            let detail = if !out.stderr.trim().is_empty() {
+                out.stderr.trim()
+            } else {
+                out.stdout.trim()
+            };
+            return Err(AppError::System(format!(
+                "切换多屏投影模式失败 (code={}): {detail}",
+                out.code
+            )));
+        }
+        arm_display_watchdog(rollback_entries, PendingPersistTarget::TopologySwitch);
+        Ok((
+            format!("已切换多屏模式为 {mode}（15 秒内未确认将自动还原原布局）"),
+            json!({ "mode": mode, "pendingConfirmSecs": DISPLAY_WATCHDOG_TIMEOUT_SECS }),
+            false,
+        ))
+    }
+    fn rollback(&self, snap: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
+        DisplayModeSetAction.rollback(snap, ctx)
     }
 }
 
@@ -2223,19 +2802,21 @@ impl ActionHandler for DisplayPresetApplyAction {
             .into_iter()
             .find(|x| x.id == id)
             .ok_or_else(|| AppError::NotFound("未找到该屏幕布局存档".into()))?;
+        let rollback_entries = capture_current_entries(ctx.store);
         #[cfg(windows)]
         {
             let cur = win_disp::list_monitors();
             display_ccd::remember_active_modes(ctx.store, &cur);
         }
         #[cfg(windows)]
-        let outcome = win_disp::apply_preset_entries(&p.monitors)?;
+        let outcome = win_disp::apply_preset_entries_with_persist(&p.monitors, false)?;
         #[cfg(not(windows))]
         let outcome = display_ccd::ApplyLayoutOutcome {
             active_count: p.monitors.iter().filter(|e| e.enabled).count(),
             skipped_names: vec![],
             used_fallback_timing: false,
         };
+        arm_display_watchdog(rollback_entries, PendingPersistTarget::CcdEntries(p.monitors));
         let mut msg = format!(
             "已切换至「{}」（点亮 {} 块屏幕）",
             p.name, outcome.active_count
@@ -2253,7 +2834,8 @@ impl ActionHandler for DisplayPresetApplyAction {
                 "name": p.name,
                 "activeCount": outcome.active_count,
                 "skipped": outcome.skipped_names,
-                "usedFallbackTiming": outcome.used_fallback_timing
+                "usedFallbackTiming": outcome.used_fallback_timing,
+                "pendingConfirmSecs": DISPLAY_WATCHDOG_TIMEOUT_SECS,
             }),
             false,
         ))
@@ -2325,26 +2907,50 @@ impl ActionHandler for DisplayDdcSetAction {
         Ok(json!({}))
     }
     fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
-        let dev = input["deviceName"].as_str().unwrap_or("");
-        let b = input["brightness"].as_u64().map(|x| x as u32);
-        let c = input["contrast"].as_u64().map(|x| x as u32);
+        let dev = input["deviceName"].as_str().unwrap_or("").trim();
+        if dev.is_empty() {
+            return Err(AppError::InvalidInput("缺少 deviceName".into()));
+        }
+        let raw_b = input["brightness"].as_u64().map(|x| x as u32);
+        let raw_c = input["contrast"].as_u64().map(|x| x as u32);
+        if raw_b.is_none() && raw_c.is_none() {
+            return Err(AppError::InvalidInput("至少需要指定亮度或对比度之一".into()));
+        }
+        #[cfg(windows)]
+        let (b, c, live_b, live_c) = {
+            let live = win_disp::read_ddc_for_device(dev)?;
+            if !live.supported {
+                return Err(AppError::System("该显示器不支持 DDC/CI 硬件调节".into()));
+            }
+            let clamped_b = raw_b.map(|v| v.clamp(live.b_min, live.b_max.max(live.b_min)));
+            let clamped_c = raw_c.map(|v| v.clamp(live.c_min, live.c_max.max(live.c_min)));
+            (clamped_b, clamped_c, live.brightness, live.contrast)
+        };
+        #[cfg(not(windows))]
+        let (b, c, live_b, live_c) = (
+            raw_b.map(|v| v.min(100)),
+            raw_c.map(|v| v.min(100)),
+            None::<u32>,
+            None::<u32>,
+        );
+        let changed = (b.is_some() && b != live_b) || (c.is_some() && c != live_c);
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
             summary: format!("调节 {dev} 亮度={b:?} 对比度={c:?}"),
             risk: RiskLevel::Safe,
             requires_elevation: false,
-            changed: b.is_some() || c.is_some(),
+            changed,
             before: json!({
                 "deviceName": dev,
-                "brightness": input["prevBrightness"],
-                "contrast": input["prevContrast"],
+                "brightness": live_b,
+                "contrast": live_c,
             }),
             after: json!({ "deviceName": dev, "brightness": b, "contrast": c }),
         })
     }
     fn apply(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let dev = input["deviceName"].as_str().unwrap_or("");
+        let dev = input["deviceName"].as_str().unwrap_or("").trim();
         let b = input["brightness"].as_u64().map(|x| x as u32);
         let c = input["contrast"].as_u64().map(|x| x as u32);
         #[cfg(windows)]
@@ -2352,9 +2958,12 @@ impl ActionHandler for DisplayDdcSetAction {
         Ok(("已更新显示器硬件亮度/对比度".into(), json!({ "brightness": b, "contrast": c }), false))
     }
     fn rollback(&self, snap: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let dev = snap["deviceName"].as_str().unwrap_or("");
+        let dev = snap["deviceName"].as_str().unwrap_or("").trim();
         let b = snap["brightness"].as_u64().map(|x| x as u32);
         let c = snap["contrast"].as_u64().map(|x| x as u32);
+        if dev.is_empty() || (b.is_none() && c.is_none()) {
+            return Err(AppError::RollbackUnavailable("快照未记录有效的原亮度/对比度数值".into()));
+        }
         #[cfg(windows)]
         win_disp::set_ddc(dev, b, c)?;
         Ok(("已还原显示器亮度/对比度".into(), snap.clone(), false))
@@ -2368,17 +2977,23 @@ impl ActionHandler for DisplayNightLightSetAction {
             id: "display.night_light.set".into(),
             module: "display".into(),
             title: "开关护眼夜间模式".into(),
-            description: "切换 Windows 夜间模式（降低蓝光，夜间看屏更护眼）".into(),
+            description: "切换 Windows 夜间模式（降低蓝光，夜间看屏更护眼；快照保存完整原始 CloudStore 二进制以保障无损回滚）".into(),
             risk: RiskLevel::Safe,
             requires_elevation: false,
             reversible: true,
         }
     }
     fn read_state(&self, _ctx: &ExecutionContext<'_>) -> AppResult<Value> {
-        Ok(json!({ "enabled": read_night_light_enabled() }))
+        let raw = read_night_light_raw();
+        let enabled = read_night_light_enabled();
+        Ok(json!({
+            "enabled": enabled,
+            "rawDataHex": raw.as_deref().map(win_util::bytes_to_hex),
+        }))
     }
-    fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
-        let cur = read_night_light_enabled().unwrap_or(false);
+    fn preview(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
+        let before = self.read_state(ctx)?;
+        let cur = before["enabled"].as_bool().unwrap_or(false);
         let next = input["enabled"].as_bool().unwrap_or(!cur);
         Ok(ActionPreview {
             action_id: self.spec().id,
@@ -2387,7 +3002,7 @@ impl ActionHandler for DisplayNightLightSetAction {
             risk: RiskLevel::Safe,
             requires_elevation: false,
             changed: cur != next,
-            before: json!({ "enabled": cur }),
+            before,
             after: json!({ "enabled": next }),
         })
     }
@@ -2401,6 +3016,19 @@ impl ActionHandler for DisplayNightLightSetAction {
         ))
     }
     fn rollback(&self, snap: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
+        if let Some(hex) = snap["rawDataHex"].as_str().filter(|s| !s.trim().is_empty()) {
+            let bytes = win_util::hex_to_bytes(hex)?;
+            write_night_light_raw(&bytes)?;
+            let restored_on = parse_night_light_blob(&bytes)
+                .map(|(on, _, _, _, _, _)| on)
+                .or_else(|| snap["enabled"].as_bool())
+                .unwrap_or(false);
+            return Ok((
+                "已按原始 CloudStore 字节无损还原夜间模式状态".into(),
+                json!({ "enabled": restored_on, "restoredRawBytes": bytes.len() }),
+                false,
+            ));
+        }
         let prev = snap["enabled"].as_bool().unwrap_or(false);
         write_night_light_enabled(prev)?;
         Ok(("已还原夜间模式状态".into(), json!({ "enabled": prev }), false))
@@ -2421,22 +3049,31 @@ impl ActionHandler for AudioDefaultSetAction {
         }
     }
     fn read_state(&self, _ctx: &ExecutionContext<'_>) -> AppResult<Value> {
-        Ok(json!({}))
+        #[cfg(windows)]
+        let (render, capture) = win_audio::read_default_device_ids();
+        #[cfg(not(windows))]
+        let (render, capture): (Option<String>, Option<String>) = (None, None);
+        Ok(json!({ "defaultRenderId": render, "defaultCaptureId": capture }))
     }
     fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
         let id = input["id"]
             .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .ok_or_else(|| AppError::InvalidInput("缺少音频设备 id".into()))?;
         let name = input["name"].as_str().unwrap_or("音频设备");
-        let prev_id = input["prevId"].as_str().unwrap_or("");
+        #[cfg(windows)]
+        let live_prev = win_audio::get_default_device_for_id(id).unwrap_or_default();
+        #[cfg(not(windows))]
+        let live_prev = String::new();
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
             summary: format!("将「{name}」设为默认音频设备"),
             risk: RiskLevel::Safe,
             requires_elevation: false,
-            changed: prev_id != id,
-            before: json!({ "id": prev_id }),
+            changed: !live_prev.eq_ignore_ascii_case(id),
+            before: json!({ "id": live_prev }),
             after: json!({ "id": id, "name": name }),
         })
     }
@@ -2541,7 +3178,7 @@ impl ActionHandler for AudioAppRouteSetAction {
             id: "audio.app.route.set".into(),
             module: "display".into(),
             title: "设置单应用音频输出设备".into(),
-            description: "将指定进程的声音单独路由到耳机/音箱，或恢复跟随系统默认（支持回滚）".into(),
+            description: "将指定进程的声音单独路由到耳机/音箱，或恢复跟随系统默认（支持回滚并校验进程身份防 PID 复用）".into(),
             risk: RiskLevel::Safe,
             requires_elevation: false,
             reversible: true,
@@ -2551,13 +3188,32 @@ impl ActionHandler for AudioAppRouteSetAction {
         Ok(json!({}))
     }
     fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
-        let pid = input["pid"].as_u64().unwrap_or(0) as u32;
+        let pid = input["pid"]
+            .as_u64()
+            .filter(|&p| p > 4)
+            .ok_or_else(|| AppError::InvalidInput("缺少有效的应用 PID".into()))? as u32;
         let app_name = input["appName"].as_str().unwrap_or("应用");
         let dev_name = input["deviceName"].as_str().unwrap_or("跟随系统默认");
         let target_id = input["deviceId"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        // Query true live OS route, process name, and creation timestamp BEFORE snapshot capture.
+        #[cfg(windows)]
+        let (live_prev, proc_name, create_time) = (
+            win_audio::get_app_route(pid),
+            win_audio::pid_process_name(pid),
+            win_util::process_create_time(pid),
+        );
+        #[cfg(not(windows))]
+        let (live_prev, proc_name, create_time): (Option<String>, String, Option<u64>) =
+            (None, app_name.to_string(), None);
+
+        let changed = match (live_prev.as_deref(), target_id) {
+            (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b),
+            (None, None) => false,
+            _ => true,
+        };
         let summary = if target_id.is_some() {
             format!("将「{app_name}」(PID {pid}) 声音输出路由到「{dev_name}」")
         } else {
@@ -2569,8 +3225,14 @@ impl ActionHandler for AudioAppRouteSetAction {
             summary,
             risk: RiskLevel::Safe,
             requires_elevation: false,
-            changed: true,
-            before: json!({ "pid": pid, "appName": app_name, "prevDeviceId": input["prevDeviceId"] }),
+            changed,
+            before: json!({
+                "pid": pid,
+                "appName": app_name,
+                "processName": proc_name,
+                "createTime": create_time,
+                "prevDeviceId": live_prev,
+            }),
             after: json!({ "pid": pid, "deviceId": target_id, "deviceName": dev_name }),
         })
     }
@@ -2590,12 +3252,7 @@ impl ActionHandler for AudioAppRouteSetAction {
             .unwrap_or("跟随系统默认")
             .to_string();
         #[cfg(windows)]
-        let prev_id = input["prevDeviceId"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| win_audio::get_app_route(pid));
+        let prev_id = win_audio::get_app_route(pid);
         #[cfg(not(windows))]
         let prev_id: Option<String> = None;
 
@@ -2631,6 +3288,35 @@ impl ActionHandler for AudioAppRouteSetAction {
         if pid <= 4 {
             return Err(AppError::RollbackUnavailable("快照缺少有效 PID".into()));
         }
+        #[cfg(windows)]
+        {
+            let expected_ct = snapshot["createTime"].as_u64();
+            let expected_proc = snapshot["processName"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let cur_ct = win_util::process_create_time(pid);
+            if cur_ct.is_none() {
+                return Err(AppError::RollbackUnavailable(
+                    "目标进程已退出，无法回滚其音频路由".into(),
+                ));
+            }
+            if let Some(exp_ct) = expected_ct {
+                if cur_ct != Some(exp_ct) {
+                    return Err(AppError::RollbackUnavailable(
+                        "检测到该 PID 已被其他新进程复用，已阻止误修改其他应用的音频路由".into(),
+                    ));
+                }
+            }
+            if let Some(exp_name) = expected_proc {
+                let cur_name = win_audio::pid_process_name(pid);
+                if !cur_name.eq_ignore_ascii_case(exp_name) {
+                    return Err(AppError::RollbackUnavailable(format!(
+                        "PID {pid} 当前对应进程（{cur_name}）与快照记录（{exp_name}）不一致，已阻止误修改"
+                    )));
+                }
+            }
+        }
         let prev = snapshot["prevDeviceId"]
             .as_str()
             .map(str::trim)
@@ -2652,8 +3338,8 @@ impl ActionHandler for AudioAppRouteResetAllAction {
             id: "audio.app.route.reset_all".into(),
             module: "display".into(),
             title: "重置全部应用音频路由".into(),
-            description: "清除所有单应用持久化输出设备覆写，恢复全部程序跟随系统默认".into(),
-            risk: RiskLevel::Safe,
+            description: "清除所有单应用持久化输出设备覆写，恢复全部程序跟随系统默认（此操作不可撤销，请确认后执行）".into(),
+            risk: RiskLevel::Elevated,
             requires_elevation: false,
             reversible: false,
         }
@@ -2665,8 +3351,8 @@ impl ActionHandler for AudioAppRouteResetAllAction {
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
-            summary: "将全部应用的音频输出恢复为跟随系统默认设备".into(),
-            risk: RiskLevel::Safe,
+            summary: "将全部应用的音频输出恢复为跟随系统默认设备（不可撤销）".into(),
+            risk: RiskLevel::Elevated,
             requires_elevation: false,
             changed: true,
             before: json!({}),
@@ -2700,5 +3386,74 @@ mod audio_route_tests {
         assert_eq!(pack_audio_endpoint_id(&packed, false), packed);
         assert_eq!(unpack_audio_endpoint_id(&packed).as_deref(), Some(mm));
         assert_eq!(unpack_audio_endpoint_id("   "), None);
+    }
+
+    #[test]
+    fn varint_roundtrip_and_7f_to_80_boundary() {
+        for v in [0u64, 1, 0x7E, 0x7F, 0x80, 0x3FFF, 0x4000, 1_770_000_000, u64::MAX / 2] {
+            let enc = encode_varint(v);
+            let (dec, consumed) = decode_varint(&enc).expect("decode varint");
+            assert_eq!(dec, v);
+            assert_eq!(consumed, enc.len());
+        }
+        assert_eq!(encode_varint(0x7F), vec![0x7F]);
+        assert_eq!(encode_varint(0x80), vec![0x80, 0x01]);
+    }
+
+    fn make_cloudstore_blob(ts: u64, on: bool) -> Vec<u8> {
+        let mut blob = vec![0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x06];
+        blob.extend_from_slice(&encode_varint(ts));
+        blob.extend_from_slice(&[0x2A, 0x2B, 0x0E, if on { 0x15 } else { 0x13 }]);
+        blob.extend_from_slice(&[0x43, 0x42, 0x01, 0x00]);
+        if on {
+            blob.extend_from_slice(&[0x10, 0x00]);
+        }
+        blob.extend_from_slice(&[0xD0, 0x0A, 0x02, 0xC6, 0x14, 0xAA, 0xBB]);
+        blob
+    }
+
+    #[test]
+    fn night_light_blob_roundtrip_and_varint_boundary() {
+        // Real-world 5-byte timestamp crossing low-byte 0x7F -> 0x80 carry.
+        let ts_carry = (6u64 << 28) | 0x7F;
+        let off_blob = make_cloudstore_blob(ts_carry, false);
+        let on_blob = transform_night_light_blob(&off_blob, true).expect("enable night light");
+        let (is_on, ts_after_on, _, _, _, _) = parse_night_light_blob(&on_blob).expect("parse enabled");
+        assert!(is_on);
+        assert_eq!(ts_after_on, ts_carry + 1);
+        let off_again = transform_night_light_blob(&on_blob, false).expect("disable night light");
+        let (is_on2, ts_after_off, _, _, _, _) = parse_night_light_blob(&off_again).expect("parse disabled");
+        assert!(!is_on2);
+        assert_eq!(ts_after_off, ts_carry + 2);
+
+        // Edge case: 1-byte varint 0x7F -> 2-byte varint 0x80 0x01 without corrupting continuation bits.
+        let edge_off = make_cloudstore_blob(0x7F, false);
+        let edge_on = transform_night_light_blob(&edge_off, true).expect("enable at 0x7F");
+        let (edge_enabled, edge_ts, edge_len, _, _, _) =
+            parse_night_light_blob(&edge_on).expect("parse 0x80 varint blob");
+        assert!(edge_enabled);
+        assert_eq!(edge_ts, 0x80);
+        assert_eq!(edge_len, 2);
+    }
+
+    #[test]
+    fn night_light_blob_rejects_missing_marker_or_shifted_layout() {
+        let mut corrupt = make_cloudstore_blob(1_770_000_000, true);
+        // Corrupt the [0x10, 0x00] marker at offset 23..25.
+        corrupt[23] = 0x99;
+        assert!(transform_night_light_blob(&corrupt, false).is_err());
+
+        // Shifted / unknown Win11 26H2 CloudStore layout must fail safely.
+        let unknown = vec![0x43, 0x42, 0x02, 0x00, 0x00, 0x01, 0x02, 0x03];
+        assert!(transform_night_light_blob(&unknown, true).is_err());
+    }
+
+    #[test]
+    fn validate_monitor_mode_rejects_out_of_range() {
+        assert!(validate_monitor_mode_args("", 1920, 1080, 60, false).is_err());
+        assert!(validate_monitor_mode_args(r"\\.\DISPLAY1", 0, 0, 60, false).is_err());
+        assert!(validate_monitor_mode_args(r"\\.\DISPLAY1", 1920, 1080, 5, false).is_err());
+        assert!(validate_monitor_mode_args(r"\\.\DISPLAY1", 3840, 2160, 144, false).is_ok());
+        assert!(validate_monitor_mode_args(r"\\.\DISPLAY1", 0, 0, 0, true).is_ok());
     }
 }

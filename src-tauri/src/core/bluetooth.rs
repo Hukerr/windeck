@@ -1049,19 +1049,24 @@ mod win_hotplug {
             }
         }
 
-        if inner.stop.load(Ordering::Acquire) {
-            for h in handles {
-                unsafe {
-                    let _ = UnregisterDeviceNotification(h);
+        // Check `stop` atomically under the `hotplug_hwnd` lock before publishing `hwnd`
+        // so `BluetoothGuard::stop()` can never miss the HWND and hang on `join()`.
+        {
+            let mut hwnd_guard = inner.hotplug_hwnd.lock();
+            if inner.stop.load(Ordering::Acquire) {
+                drop(hwnd_guard);
+                for h in handles {
+                    unsafe {
+                        let _ = UnregisterDeviceNotification(h);
+                    }
                 }
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+                return;
             }
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
-            return;
+            *hwnd_guard = hwnd.0 as isize;
         }
-
-        *inner.hotplug_hwnd.lock() = hwnd.0 as isize;
         inner
             .hotplug_active
             .store(!handles.is_empty(), Ordering::Release);
@@ -1102,6 +1107,8 @@ mod win_hotplug {
 
 pub struct BluetoothGuard {
     inner: Arc<Inner>,
+    monitor_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+    hotplug_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl BluetoothGuard {
@@ -1131,16 +1138,22 @@ impl BluetoothGuard {
         });
 
         let mon = inner.clone();
-        let _ = std::thread::Builder::new()
+        let monitor_handle = std::thread::Builder::new()
             .name("windeck-bt-guard".into())
-            .spawn(move || monitor_loop(mon));
+            .spawn(move || monitor_loop(mon))
+            .ok();
 
         let hp = inner.clone();
-        let _ = std::thread::Builder::new()
+        let hotplug_handle = std::thread::Builder::new()
             .name("windeck-usb-hotplug".into())
-            .spawn(move || win_hotplug::run_loop(hp));
+            .spawn(move || win_hotplug::run_loop(hp))
+            .ok();
 
-        Arc::new(Self { inner })
+        Arc::new(Self {
+            inner,
+            monitor_worker: Mutex::new(monitor_handle),
+            hotplug_worker: Mutex::new(hotplug_handle),
+        })
     }
 
     pub fn set_panel_active(&self, active: bool) {
@@ -1357,16 +1370,34 @@ impl BluetoothGuard {
     }
 
     pub fn stop(&self) {
-        self.inner.stop.store(true, Ordering::Release);
+        // Hold `hotplug_hwnd` lock while setting `stop` so `win_hotplug::run_loop` cannot
+        // publish an HWND after we read 0.
+        let hwnd = {
+            let guard = self.inner.hotplug_hwnd.lock();
+            self.inner.stop.store(true, Ordering::Release);
+            *guard
+        };
         self.inner.cvar.notify_all();
-        let hwnd = *self.inner.hotplug_hwnd.lock();
         win_hotplug::close_window(hwnd);
+        let me = std::thread::current().id();
+        if let Some(h) = self.hotplug_worker.lock().take() {
+            if h.thread().id() != me {
+                let _ = h.join();
+            }
+        }
+        if let Some(h) = self.monitor_worker.lock().take() {
+            if h.thread().id() != me {
+                let _ = h.join();
+            }
+        }
     }
 }
 
 fn monitor_loop(inner: Arc<Inner>) {
     let helper = BluetoothGuard {
         inner: inner.clone(),
+        monitor_worker: Mutex::new(None),
+        hotplug_worker: Mutex::new(None),
     };
     loop {
         let (emit_alerts, interval_secs) = {

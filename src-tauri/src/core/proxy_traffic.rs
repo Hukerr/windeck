@@ -244,6 +244,8 @@ pub struct ProxyTrafficGuard {
     store: Arc<Store>,
     state: Arc<(Mutex<GuardInner>, Condvar)>,
     tick_cb: Mutex<Option<ProxyTrafficTickCallback>>,
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+    worker_done: Arc<(Mutex<bool>, Condvar)>,
 }
 
 // ==================== Pure Helpers & Classification (Unit-Tested) ====================
@@ -319,9 +321,27 @@ pub fn sanitize_config(mut cfg: ProxyTrafficConfig) -> ProxyTrafficConfig {
         "controller" => "controller".into(),
         _ => "split".into(),
     };
-    cfg.controller_url = cfg.controller_url.trim().chars().take(200).collect();
-    cfg.controller_secret = cfg.controller_secret.trim().chars().take(256).collect();
-    cfg.pinned_tun_adapter = cfg.pinned_tun_adapter.trim().chars().take(128).collect();
+    cfg.controller_url = cfg
+        .controller_url
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
+    cfg.controller_secret = cfg
+        .controller_secret
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(256)
+        .collect();
+    cfg.pinned_tun_adapter = cfg
+        .pinned_tun_adapter
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(128)
+        .collect();
     cfg.custom_proxy_ports = clean_port_list(cfg.custom_proxy_ports);
     cfg.custom_proxy_processes = clean_proc_list(cfg.custom_proxy_processes);
     if !cfg.daily_quota_gb.is_finite() || cfg.daily_quota_gb < 0.0 {
@@ -741,21 +761,28 @@ fn enumerate_loopback_listen_ports_by_pids(owner_pids: &HashSet<u32>) -> Vec<u16
     let mut sz = 0u32;
     let _ = unsafe { GetExtendedTcpTable(None, &mut sz, false, 2, TCP_TABLE_OWNER_PID_LISTENER, 0) };
     if sz > 0 && sz < 8 * 1024 * 1024 {
-        let mut buf = vec![0u8; sz as usize];
+        let words = (sz as usize).div_ceil(std::mem::size_of::<u64>());
+        let mut buf = vec![0u64; words];
+        let alloc_bytes = words * std::mem::size_of::<u64>();
+        let mut actual_sz = alloc_bytes as u32;
         let r = unsafe {
             GetExtendedTcpTable(
                 Some(buf.as_mut_ptr().cast()),
-                &mut sz,
+                &mut actual_sz,
                 false,
                 2,
                 TCP_TABLE_OWNER_PID_LISTENER,
                 0,
             )
         };
-        if r == 0 {
+        let valid_bytes = (actual_sz as usize).min(alloc_bytes);
+        if r == 0 && valid_bytes >= std::mem::size_of::<u32>() {
             let tbl = unsafe { &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID) };
-            let count = tbl.dwNumEntries as usize;
             let rows_ptr = tbl.table.as_ptr();
+            let header_bytes = (rows_ptr as usize).saturating_sub(buf.as_ptr() as usize);
+            let row_size = std::mem::size_of_val(&tbl.table[0]);
+            let max_rows = valid_bytes.saturating_sub(header_bytes) / row_size;
+            let count = (tbl.dwNumEntries as usize).min(max_rows);
             for i in 0..count {
                 let row = unsafe { &*rows_ptr.add(i) };
                 if !owner_pids.contains(&row.dwOwningPid) {
@@ -776,21 +803,28 @@ fn enumerate_loopback_listen_ports_by_pids(owner_pids: &HashSet<u32>) -> Vec<u16
     let mut sz6 = 0u32;
     let _ = unsafe { GetExtendedTcpTable(None, &mut sz6, false, 23, TCP_TABLE_OWNER_PID_LISTENER, 0) };
     if sz6 > 0 && sz6 < 8 * 1024 * 1024 {
-        let mut buf = vec![0u8; sz6 as usize];
+        let words = (sz6 as usize).div_ceil(std::mem::size_of::<u64>());
+        let mut buf = vec![0u64; words];
+        let alloc_bytes = words * std::mem::size_of::<u64>();
+        let mut actual_sz = alloc_bytes as u32;
         let r = unsafe {
             GetExtendedTcpTable(
                 Some(buf.as_mut_ptr().cast()),
-                &mut sz6,
+                &mut actual_sz,
                 false,
                 23,
                 TCP_TABLE_OWNER_PID_LISTENER,
                 0,
             )
         };
-        if r == 0 {
+        let valid_bytes = (actual_sz as usize).min(alloc_bytes);
+        if r == 0 && valid_bytes >= std::mem::size_of::<u32>() {
             let tbl = unsafe { &*(buf.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID) };
-            let count = tbl.dwNumEntries as usize;
             let rows_ptr = tbl.table.as_ptr();
+            let header_bytes = (rows_ptr as usize).saturating_sub(buf.as_ptr() as usize);
+            let row_size = std::mem::size_of_val(&tbl.table[0]);
+            let max_rows = valid_bytes.saturating_sub(header_bytes) / row_size;
+            let count = (tbl.dwNumEntries as usize).min(max_rows);
             for i in 0..count {
                 let row = unsafe { &*rows_ptr.add(i) };
                 if !owner_pids.contains(&row.dwOwningPid) {
@@ -832,23 +866,30 @@ fn count_active_proxy_connections_by_pid(topo: &TopologyMatcher) -> HashMap<u32,
     if sz == 0 || sz > 16 * 1024 * 1024 {
         return counts;
     }
-    let mut buf = vec![0u8; sz as usize];
+    let words = (sz as usize).div_ceil(std::mem::size_of::<u64>());
+    let mut buf = vec![0u64; words];
+    let alloc_bytes = words * std::mem::size_of::<u64>();
+    let mut actual_sz = alloc_bytes as u32;
     let r = unsafe {
         GetExtendedTcpTable(
             Some(buf.as_mut_ptr().cast()),
-            &mut sz,
+            &mut actual_sz,
             false,
             2,
             TCP_TABLE_OWNER_PID_CONNECTIONS,
             0,
         )
     };
-    if r != 0 {
+    let valid_bytes = (actual_sz as usize).min(alloc_bytes);
+    if r != 0 || valid_bytes < std::mem::size_of::<u32>() {
         return counts;
     }
     let tbl = unsafe { &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID) };
-    let count = tbl.dwNumEntries as usize;
     let rows_ptr = tbl.table.as_ptr();
+    let header_bytes = (rows_ptr as usize).saturating_sub(buf.as_ptr() as usize);
+    let row_size = std::mem::size_of_val(&tbl.table[0]);
+    let max_rows = valid_bytes.saturating_sub(header_bytes) / row_size;
+    let count = (tbl.dwNumEntries as usize).min(max_rows);
     let self_pid = std::process::id();
     for i in 0..count {
         let row = unsafe { &*rows_ptr.add(i) };
@@ -1153,8 +1194,9 @@ fn winhttp_loopback_get(
     }
 
     let mut headers = String::from("Accept: application/json\r\nConnection: close\r\n");
-    if !secret.trim().is_empty() {
-        headers.push_str(&format!("Authorization: Bearer {}\r\n", secret.trim()));
+    let clean_secret: String = secret.trim().chars().filter(|c| !c.is_control()).collect();
+    if !clean_secret.is_empty() {
+        headers.push_str(&format!("Authorization: Bearer {clean_secret}\r\n"));
     }
     let headers_w: Vec<u16> = headers.encode_utf16().collect();
     unsafe {
@@ -1319,13 +1361,15 @@ mod etw_session {
         }
     }
 
-    fn alloc_trace_properties_buf() -> Vec<u8> {
+    fn alloc_trace_properties_buf() -> Vec<u64> {
         let name_bytes = (ETW_SESSION_NAME.encode_utf16().count() + 1) * 2;
         let prop_size = std::mem::size_of::<EVENT_TRACE_PROPERTIES>();
         let total = prop_size + name_bytes + 64;
-        let mut buf = vec![0u8; total];
+        let words = total.div_ceil(std::mem::size_of::<u64>());
+        let mut buf = vec![0u64; words];
+        let alloc_bytes = words * std::mem::size_of::<u64>();
         let props = unsafe { &mut *(buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES) };
-        props.Wnode.BufferSize = total as u32;
+        props.Wnode.BufferSize = alloc_bytes as u32;
         props.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
         props.Wnode.ClientContext = 1; // QPC high-resolution timer
         props.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
@@ -1344,6 +1388,10 @@ mod etw_session {
         unsafe {
             let _ = ControlTraceW(handle, PCWSTR(name_w.as_ptr()), props, EVENT_TRACE_CONTROL_STOP);
         }
+    }
+
+    pub fn stop_session_by_name_now() {
+        stop_session_by_name(CONTROLTRACE_HANDLE { Value: 0 });
     }
 
     unsafe extern "system" fn event_record_callback(record: *mut EVENT_RECORD) {
@@ -1621,16 +1669,33 @@ impl ProxyTrafficGuard {
             ..Default::default()
         };
 
+        let worker_done = Arc::new((Mutex::new(false), Condvar::new()));
         let guard = Arc::new(Self {
             store,
             state: Arc::new((Mutex::new(inner), Condvar::new())),
             tick_cb: Mutex::new(None),
+            worker: Mutex::new(None),
+            worker_done: Arc::clone(&worker_done),
         });
 
         let worker = Arc::clone(&guard);
-        let _ = std::thread::Builder::new()
+        let done_flag = worker_done;
+        let handle = std::thread::Builder::new()
             .name("windeck-proxy-traffic".into())
-            .spawn(move || worker.worker_loop());
+            .spawn(move || {
+                struct DoneNotifier(Arc<(Mutex<bool>, Condvar)>);
+                impl Drop for DoneNotifier {
+                    fn drop(&mut self) {
+                        let mut done = self.0 .0.lock();
+                        *done = true;
+                        self.0 .1.notify_all();
+                    }
+                }
+                let _notifier = DoneNotifier(done_flag);
+                worker.worker_loop();
+            })
+            .ok();
+        *guard.worker.lock() = handle;
 
         guard
     }
@@ -1761,6 +1826,25 @@ impl ProxyTrafficGuard {
             inner.shutdown = true;
             inner.generation = inner.generation.wrapping_add(1);
             cv.notify_all();
+        }
+        // Synchronously terminate the kernel-global ETW session so it NEVER leaks on exit
+        // and any blocked `ProcessTrace` call unblocks immediately.
+        #[cfg(windows)]
+        etw_session::stop_session_by_name_now();
+
+        if let Some(handle) = self.worker.lock().take() {
+            if handle.thread().id() != std::thread::current().id() {
+                let (done_lock, done_cv) = &*self.worker_done;
+                let mut done = done_lock.lock();
+                if !*done {
+                    let _ = done_cv.wait_for(&mut done, Duration::from_secs(3));
+                }
+                let finished = *done;
+                drop(done);
+                if finished {
+                    let _ = handle.join();
+                }
+            }
         }
         self.flush_pending_to_store();
     }
@@ -2691,5 +2775,22 @@ mod tests {
             Some(Ipv4Addr::new(192, 168, 1, 50)),
             24
         ));
+    }
+
+    #[test]
+    fn sanitize_config_strips_crlf_and_control_chars_from_secret() {
+        let raw = ProxyTrafficConfig {
+            controller_secret: "tok123\r\nX-Injected: evil\0\n".into(),
+            controller_url: "http://127.0.0.1:9090\r\n".into(),
+            pinned_tun_adapter: "Meta\r\n".into(),
+            ..Default::default()
+        };
+        let clean = sanitize_config(raw);
+        assert_eq!(clean.controller_secret, "tok123X-Injected: evil");
+        assert!(!clean.controller_secret.contains('\r'));
+        assert!(!clean.controller_secret.contains('\n'));
+        assert!(!clean.controller_secret.contains('\0'));
+        assert_eq!(clean.controller_url, "http://127.0.0.1:9090");
+        assert_eq!(clean.pinned_tun_adapter, "Meta");
     }
 }

@@ -533,6 +533,78 @@ fn hashes_equal_ct(expected: &str, actual: &str) -> bool {
     e.len() == 64 && a.len() == 64 && bool::from(e.as_bytes().ct_eq(a.as_bytes()))
 }
 
+/// Validates a Windows PE executable header (`MZ` -> `e_lfanew` -> `PE\0\0` -> COFF `Machine` ->
+/// Optional Header `Magic`). Portable binaries must be PE32+ x64 (`0x8664` + `0x020B`); NSIS
+/// installers may also be PE32 x86 (`0x014C` + `0x010B`).
+pub fn validate_pe_header_bytes(
+    header: &[u8],
+    total_size: u64,
+    allow_x86_nsis: bool,
+) -> AppResult<()> {
+    if total_size < 64 * 1024 {
+        return Err(AppError::System(
+            "下载的文件体积过小，不是有效的 Windows 可执行程序（PE 校验失败）".into(),
+        ));
+    }
+    if header.len() < 0x40 || &header[0..2] != b"MZ" {
+        return Err(AppError::System(
+            "下载的文件缺少有效 DOS/MZ 文件头（PE 校验失败）".into(),
+        ));
+    }
+    let e_lfanew =
+        u32::from_le_bytes([header[0x3C], header[0x3D], header[0x3E], header[0x3F]]) as usize;
+    // PE signature (4 bytes) + COFF header (20 bytes) + Optional Header magic (2 bytes) = 26 bytes.
+    if e_lfanew < 0x40
+        || e_lfanew > 4096
+        || e_lfanew.checked_add(26).map_or(true, |end| end > header.len())
+    {
+        return Err(AppError::System(
+            "下载的文件 PE 头偏移异常（PE 校验失败）".into(),
+        ));
+    }
+    if &header[e_lfanew..e_lfanew + 4] != b"PE\0\0" {
+        return Err(AppError::System(
+            "下载的文件缺少有效 PE 签名（PE 校验失败）".into(),
+        ));
+    }
+    let machine = u16::from_le_bytes([header[e_lfanew + 4], header[e_lfanew + 5]]);
+    let opt_magic = u16::from_le_bytes([header[e_lfanew + 24], header[e_lfanew + 25]]);
+    let valid_arch = match (machine, opt_magic) {
+        (0x8664, 0x020B) => true,
+        (0x014C, 0x010B) if allow_x86_nsis => true,
+        _ => false,
+    };
+    if !valid_arch {
+        return Err(AppError::System(format!(
+            "下载的文件架构或 PE 格式不符合要求（machine=0x{machine:04X}, magic=0x{opt_magic:04X}）"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn validate_pe_file(path: &Path, allow_x86_nsis: bool) -> AppResult<()> {
+    use std::io::Read;
+    let mut f =
+        fs::File::open(path).map_err(|e| AppError::System(format!("读取更新文件头失败: {e}")))?;
+    let total_size = f
+        .metadata()
+        .map_err(|e| AppError::System(format!("获取更新文件大小失败: {e}")))?
+        .len();
+    let mut header = vec![0u8; 8192];
+    let mut filled = 0usize;
+    while filled < header.len() {
+        let n = f
+            .read(&mut header[filled..])
+            .map_err(|e| AppError::System(format!("读取更新文件头失败: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    validate_pe_header_bytes(&header[..filled], total_size, allow_x86_nsis)
+}
+
 // ---------------------------------------------------------------------------
 // SemVer & GitHub Release JSON Parsing
 // ---------------------------------------------------------------------------
@@ -916,6 +988,17 @@ mod winhttp_io {
         }
         let h_req = HandleGuard(h_req_raw);
 
+        // Disable automatic redirects on API/metadata fetches so captive portals or unexpected
+        // 3xx responses cannot silently redirect requests off `api.github.com`.
+        let disable_flag = WINHTTP_DISABLE_REDIRECTS.to_ne_bytes();
+        unsafe {
+            let _ = WinHttpSetOption(
+                Some(h_req.0),
+                WINHTTP_OPTION_DISABLE_FEATURE,
+                Some(&disable_flag),
+            );
+        }
+
         if !headers.is_empty() {
             let headers_w: Vec<u16> = headers.encode_utf16().collect();
             unsafe {
@@ -1201,7 +1284,11 @@ fn cleanup_stale_update_files(updates_dir: &Path) {
             continue;
         }
         let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
-        if name.ends_with(".part") || name.ends_with(".ps1") || name.ends_with(".bak") {
+        if name.ends_with(".part")
+            || name.ends_with(".ps1")
+            || name.ends_with(".bak")
+            || name.ends_with(".new.tmp")
+        {
             let _ = fs::remove_file(p);
         }
     }
@@ -1249,6 +1336,7 @@ pub fn build_update_overview(
     let is_staged_ready = has_available_update
         && download.phase == "ready"
         && download.can_apply
+        && download.sha256_verified
         && download.tag.as_deref() == latest_tag;
 
     let is_snoozed = latest_tag.is_some()
@@ -1278,8 +1366,9 @@ fn is_path_inside_updates_dir(saved: &Path, data_dir: Option<&Path>) -> bool {
     if !saved.is_file() {
         return false;
     }
+    // Fail closed when `data_dir` is unknown instead of trusting arbitrary paths.
     let Some(dir) = data_dir else {
-        return true;
+        return false;
     };
     let Ok(canon_updates) = fs::canonicalize(dir.join("updates")) else {
         return false;
@@ -1318,8 +1407,14 @@ fn hydrate_and_build_overview(
 
     if let Some(staged) = state.staged_update.clone() {
         let newer = compare_versions(current_version, &staged.version) > 0;
+        let verified_ok = staged.sha256_verified
+            && staged
+                .sha256_expected
+                .as_deref()
+                .is_some_and(|h| h.trim().len() == 64);
         let saved_path = PathBuf::from(&staged.saved_path);
-        let file_ok = newer && is_path_inside_updates_dir(&saved_path, data_dir);
+        let path_ok = is_path_inside_updates_dir(&saved_path, data_dir);
+        let file_ok = newer && verified_ok && path_ok;
         if file_ok {
             let mut dl = dl_state().lock();
             let active = matches!(
@@ -1335,7 +1430,7 @@ fn hydrate_and_build_overview(
                     downloaded_bytes: staged.total_bytes,
                     total_bytes: staged.total_bytes,
                     speed_bytes_per_sec: 0,
-                    sha256_verified: staged.sha256_verified,
+                    sha256_verified: true,
                     sha256_actual: staged.sha256_actual.clone(),
                     sha256_expected: staged.sha256_expected.clone(),
                     saved_path: Some(staged.saved_path.clone()),
@@ -1344,9 +1439,10 @@ fn hydrate_and_build_overview(
                     apply_mode: Some(staged.apply_mode.clone()),
                 };
             }
-        } else {
-            // Already upgraded to >= staged version or cached file was deleted; clean up cleanly.
-            if !newer && is_path_inside_updates_dir(&saved_path, data_dir) {
+        } else if !newer || !verified_ok || data_dir.is_some() {
+            // Already upgraded to >= staged version, unverified legacy metadata, or cached file
+            // was deleted; clean up cleanly.
+            if !newer && path_ok {
                 let _ = fs::remove_file(&saved_path);
             }
             state.staged_update = None;
@@ -1609,16 +1705,25 @@ pub fn start_update_download(
             "仅允许从 WinDeck 官方 GitHub Releases 下载更新包".into(),
         ));
     }
-    let clean_sum_url = match checksum_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let clean_sum_url = match checksum_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(u) => {
             if !is_allowed_release_url(u)
                 || !u.starts_with("https://github.com/Hukerr/windeck/releases/download/")
             {
                 return Err(AppError::InvalidInput("非法的校验文件链接".into()));
             }
-            Some(u.to_string())
+            u.to_string()
         }
-        None => None,
+        None => {
+            return Err(AppError::InvalidInput(
+                "当前发行版缺少官方 SHA256SUMS.txt 校验文件，已拒绝未校验的应用内更新，请前往 GitHub 发行版页面手动核验下载"
+                    .into(),
+            ));
+        }
     };
 
     let clean_tag = validate_tag(&tag)?;
@@ -1651,11 +1756,7 @@ pub fn start_update_download(
     DOWNLOAD_CANCEL.store(false, Ordering::SeqCst);
 
     let initial = UpdateDownloadStatus {
-        phase: if clean_sum_url.is_some() {
-            "fetching_checksum".into()
-        } else {
-            "downloading".into()
-        },
+        phase: "fetching_checksum".into(),
         tag: Some(clean_tag.clone()),
         asset_name: Some(clean_name.clone()),
         asset_kind: Some(asset_kind.clone()),
@@ -1714,7 +1815,7 @@ fn run_download_worker(
     asset_kind: String,
     apply_mode: String,
     download_url: String,
-    checksum_url: Option<String>,
+    checksum_url: String,
     expected_size: u64,
 ) {
     use std::io::{BufWriter, Write};
@@ -1755,50 +1856,47 @@ fn run_download_worker(
     }
     cleanup_stale_update_files(&updates_dir);
 
-    // 1. Fetch & parse SHA256SUMS.txt if present in the release.
-    let mut expected_sha: Option<String> = None;
-    if let Some(ref sum_url) = checksum_url {
-        let mut sum_bytes = Vec::new();
-        let sum_res = winhttp_io::stream_download_checked(
-            sum_url,
-            MAX_CHECKSUM_BYTES as u64,
-            |_| {},
-            |chunk| {
-                if is_cancelled() {
-                    return Err(AppError::System("CANCELLED".into()));
+    // 1. Fetch & parse mandatory SHA256SUMS.txt from the official release.
+    let mut sum_bytes = Vec::new();
+    let sum_res = winhttp_io::stream_download_checked(
+        &checksum_url,
+        MAX_CHECKSUM_BYTES as u64,
+        |_| {},
+        |chunk| {
+            if is_cancelled() {
+                return Err(AppError::System("CANCELLED".into()));
+            }
+            sum_bytes.extend_from_slice(chunk);
+            Ok(())
+        },
+    );
+    if is_cancelled() {
+        return;
+    }
+    let expected_sha = match sum_res {
+        Ok(_) => {
+            let text = String::from_utf8_lossy(&sum_bytes);
+            match parse_sha256sums_for_file(&text, &file_name) {
+                Some(h) => {
+                    let mut st = dl_state().lock();
+                    if DOWNLOAD_GEN.load(Ordering::Relaxed) == my_gen {
+                        st.sha256_expected = Some(h.clone());
+                    }
+                    h
                 }
-                sum_bytes.extend_from_slice(chunk);
-                Ok(())
-            },
-        );
-        if is_cancelled() {
+                None => {
+                    set_failed(format!(
+                        "SHA256SUMS.txt 中未找到 {file_name} 的校验值，已中止下载"
+                    ));
+                    return;
+                }
+            }
+        }
+        Err(e) => {
+            set_failed(format!("获取 SHA256SUMS.txt 校验文件失败：{e}"));
             return;
         }
-        match sum_res {
-            Ok(_) => {
-                let text = String::from_utf8_lossy(&sum_bytes);
-                match parse_sha256sums_for_file(&text, &file_name) {
-                    Some(h) => {
-                        expected_sha = Some(h.clone());
-                        let mut st = dl_state().lock();
-                        if DOWNLOAD_GEN.load(Ordering::Relaxed) == my_gen {
-                            st.sha256_expected = Some(h);
-                        }
-                    }
-                    None => {
-                        set_failed(format!(
-                            "SHA256SUMS.txt 中未找到 {file_name} 的校验值，已中止下载"
-                        ));
-                        return;
-                    }
-                }
-            }
-            Err(e) => {
-                set_failed(format!("获取 SHA256SUMS.txt 校验文件失败：{e}"));
-                return;
-            }
-        }
-    }
+    };
 
     if is_cancelled() {
         return;
@@ -1823,8 +1921,6 @@ fn run_download_worker(
     };
     let mut writer = BufWriter::with_capacity(64 * 1024, file);
     let mut hasher = Sha256::new();
-    let mut first_two: [u8; 2] = [0; 2];
-    let mut first_len: usize = 0;
     let mut downloaded: u64 = 0;
     let started = Instant::now();
     let mut last_tick = started;
@@ -1842,11 +1938,6 @@ fn run_download_worker(
         |chunk| {
             if is_cancelled() {
                 return Err(AppError::System("CANCELLED".into()));
-            }
-            if first_len < 2 {
-                let take = (2 - first_len).min(chunk.len());
-                first_two[first_len..first_len + take].copy_from_slice(&chunk[..take]);
-                first_len += take;
             }
             writer
                 .write_all(chunk)
@@ -1906,29 +1997,26 @@ fn run_download_worker(
         }
     }
 
-    // 2. Verify Windows PE header ("MZ") and non-empty body.
-    if downloaded < 64 * 1024 || first_len < 2 || first_two != *b"MZ" {
+    // 2. Verify full Windows PE32+/PE32 header (MZ -> e_lfanew -> PE\0\0 -> Machine/Magic).
+    let allow_x86_nsis = asset_kind == "installer";
+    if let Err(e) = validate_pe_file(&part_path, allow_x86_nsis) {
         let _ = fs::remove_file(&part_path);
-        set_failed("下载的文件不是有效的 Windows 可执行程序（PE 校验失败），已自动删除".into());
+        set_failed(format!("{e}，已自动删除"));
         return;
     }
 
-    // 3. Verify SHA-256 digest when SHA256SUMS.txt was provided.
+    // 3. Verify mandatory SHA-256 digest against official SHA256SUMS.txt.
     let actual_sha = hasher.finalize_hex();
-    let verified = if let Some(ref exp) = expected_sha {
-        if !hashes_equal_ct(exp, &actual_sha) {
-            let _ = fs::remove_file(&part_path);
-            set_failed(format!(
-                "SHA-256 校验失败，已自动删除异常文件（期望 {}…，实际 {}…）",
-                &exp[..12],
-                &actual_sha[..12]
-            ));
-            return;
-        }
-        true
-    } else {
-        false
-    };
+    if !hashes_equal_ct(&expected_sha, &actual_sha) {
+        let _ = fs::remove_file(&part_path);
+        set_failed(format!(
+            "SHA-256 校验失败，已自动删除异常文件（期望 {}…，实际 {}…）",
+            &expected_sha[..12],
+            &actual_sha[..12]
+        ));
+        return;
+    }
+    let verified = true;
 
     // 4. Replace target cached executable cleanly.
     if final_path.exists() {
@@ -1973,7 +2061,7 @@ fn run_download_worker(
                 total_bytes: downloaded,
                 sha256_verified: verified,
                 sha256_actual: Some(actual_sha),
-                sha256_expected: expected_sha,
+                sha256_expected: Some(expected_sha),
                 staged_at_ts: Utc::now().timestamp(),
             });
             let _ = save_reminder_state(s, &rem);
@@ -1993,37 +2081,76 @@ fn ps_single_quote(raw: &str) -> AppResult<String> {
     Ok(format!("'{}'", raw.replace('\'', "''")))
 }
 
-fn build_portable_apply_script(pid: u32, staged_exe: &str, target_exe: &str) -> AppResult<String> {
+fn build_portable_apply_script(
+    pid: u32,
+    staged_exe: &str,
+    target_exe: &str,
+    expected_sha256: &str,
+    expected_len: u64,
+) -> AppResult<String> {
+    let clean_sha = expected_sha256.trim().to_ascii_lowercase();
+    if clean_sha.len() != 64 || !clean_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AppError::InvalidInput("更新脚本缺少合法的 SHA-256 校验值".into()));
+    }
     let q_src = ps_single_quote(staged_exe)?;
     let q_dst = ps_single_quote(target_exe)?;
+    let q_sha = ps_single_quote(&clean_sha)?;
     Ok(format!(
         r#"$ErrorActionPreference = 'Stop'
 $oldPid = {pid}
 $src = {q_src}
 $dst = {q_dst}
+$tmp = "$dst.new.tmp"
 $bak = "$dst.windeck-old.bak"
+$expectedSha = {q_sha}
+$expectedLen = {expected_len}
 $workDir = Split-Path -Parent $dst
 
+$oldExited = $false
 for ($i = 0; $i -lt 150; $i++) {{
-  if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {{ break }}
+  $proc = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
+  if (-not $proc) {{ $oldExited = $true; break }}
+  if ($proc.ProcessName -notmatch '^(?i)(windeck|pc-control)') {{ $oldExited = $true; break }}
   Start-Sleep -Milliseconds 200
+}}
+if (-not $oldExited) {{
+  Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+  exit 1
 }}
 Start-Sleep -Milliseconds 300
 
 $replaced = $false
 for ($try = 0; $try -lt 20; $try++) {{
   try {{
-    if (Test-Path -LiteralPath $bak) {{
-      Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $tmp) {{
+      Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     }}
-    if (Test-Path -LiteralPath $dst) {{
+    [System.IO.File]::Copy($src, $tmp, $true)
+    $tmpItem = Get-Item -LiteralPath $tmp
+    if ($expectedLen -gt 0 -and $tmpItem.Length -ne $expectedLen) {{
+      throw "Staged temp file length mismatch"
+    }}
+    $tmpHash = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($tmpHash -ne $expectedSha) {{
+      throw "Staged temp file SHA-256 mismatch"
+    }}
+
+    if ((-not (Test-Path -LiteralPath $bak)) -and (Test-Path -LiteralPath $dst)) {{
       [System.IO.File]::Move($dst, $bak)
+    }} elseif (Test-Path -LiteralPath $dst) {{
+      Remove-Item -LiteralPath $dst -Force
     }}
-    [System.IO.File]::Copy($src, $dst, $true)
+    [System.IO.File]::Move($tmp, $dst)
     $replaced = $true
     break
   }} catch {{
-    if ((-not (Test-Path -LiteralPath $dst)) -and (Test-Path -LiteralPath $bak)) {{
+    if (Test-Path -LiteralPath $tmp) {{
+      Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }}
+    if (Test-Path -LiteralPath $bak) {{
+      if (Test-Path -LiteralPath $dst) {{
+        Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+      }}
       try {{ [System.IO.File]::Move($bak, $dst) }} catch {{}}
     }}
     Start-Sleep -Milliseconds 400
@@ -2047,9 +2174,16 @@ fn build_nsis_apply_script(pid: u32, setup_exe: &str) -> AppResult<String> {
     Ok(format!(
         r#"$oldPid = {pid}
 $setup = {q_setup}
+$oldExited = $false
 for ($i = 0; $i -lt 100; $i++) {{
-  if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {{ break }}
+  $proc = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
+  if (-not $proc) {{ $oldExited = $true; break }}
+  if ($proc.ProcessName -notmatch '^(?i)(windeck|pc-control)') {{ $oldExited = $true; break }}
   Start-Sleep -Milliseconds 200
+}}
+if (-not $oldExited) {{
+  Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+  exit 1
 }}
 Start-Sleep -Milliseconds 250
 if (Test-Path -LiteralPath $setup) {{
@@ -2086,11 +2220,19 @@ pub fn launch_downloaded_update(data_dir: &Path) -> AppResult<String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
         let snapshot = dl_state().lock().clone();
-        if snapshot.phase != "ready" || !snapshot.can_apply {
+        if snapshot.phase != "ready" || !snapshot.can_apply || !snapshot.sha256_verified {
             return Err(AppError::InvalidInput(
-                "尚未完成更新包下载与校验，请先点击下载更新".into(),
+                "尚未完成更新包下载与官方 SHA-256 校验，已拒绝安装，请先重新下载更新".into(),
             ));
         }
+        let exp_sha = snapshot
+            .sha256_expected
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| {
+                AppError::System("更新包缺少官方 SHA256SUMS.txt 校验值，已拒绝安装".into())
+            })?;
         let saved_str = snapshot
             .saved_path
             .as_deref()
@@ -2106,19 +2248,22 @@ pub fn launch_downloaded_update(data_dir: &Path) -> AppResult<String> {
             return Err(AppError::InvalidInput("非法的更新文件路径".into()));
         }
 
-        // Re-verify SHA-256 right before applying to guard against on-disk tampering.
-        if let Some(ref exp_sha) = snapshot.sha256_expected.or(snapshot.sha256_actual) {
-            let now_sha = sha256_file_hex(&saved_path)?;
-            if !hashes_equal_ct(exp_sha, &now_sha) {
-                return Err(AppError::System(
-                    "应用更新前二次 SHA-256 校验不一致，已取消安装，请重新下载".into(),
-                ));
-            }
-        }
-
         let pid = std::process::id();
         let asset_kind = snapshot.asset_kind.as_deref().unwrap_or("portable");
         let is_installer = asset_kind == "installer";
+
+        // Re-verify PE32/PE32+ headers and official SHA-256 right before applying to guard
+        // against on-disk tampering.
+        validate_pe_file(&saved_path, is_installer)?;
+        let now_sha = sha256_file_hex(&saved_path)?;
+        if !hashes_equal_ct(exp_sha, &now_sha) {
+            return Err(AppError::System(
+                "应用更新前二次 SHA-256 校验不一致，已取消安装，请重新下载".into(),
+            ));
+        }
+        let saved_len = fs::metadata(&saved_path)
+            .map_err(|e| AppError::System(format!("无法读取更新文件大小: {e}")))?
+            .len();
 
         let (script_path, script_body, needs_runas, message) = if is_installer {
             let sp = updates_dir.join(format!("apply-nsis-{pid}.ps1"));
@@ -2141,6 +2286,8 @@ pub fn launch_downloaded_update(data_dir: &Path) -> AppResult<String> {
                 pid,
                 &saved_path.to_string_lossy(),
                 &target_exe.to_string_lossy(),
+                exp_sha,
+                saved_len,
             )?;
             (
                 sp,
@@ -2339,15 +2486,103 @@ mod tests {
         assert!(validate_release_asset_name("notes.txt").is_err());
         assert!(validate_release_asset_name("bad|name.exe").is_err());
 
+        let sha = "25d383d3af984553f960ce2be9ae7247bf04b1d8bace5209af2978c7acd64a3e";
         let script = build_portable_apply_script(
             1234,
             r"C:\Temp\WinDeck's $new.exe",
             r"C:\妙妙工具\windeck.exe",
+            sha,
+            9_800_000,
         )
         .unwrap();
         assert!(script.contains(r"'C:\Temp\WinDeck''s $new.exe'"));
         assert!(script.contains(r"'C:\妙妙工具\windeck.exe'"));
+        assert!(script.contains("$tmp = \"$dst.new.tmp\""));
+        assert!(script.contains("Get-FileHash -LiteralPath $tmp -Algorithm SHA256"));
+        assert!(script.contains("(-not (Test-Path -LiteralPath $bak))"));
+        assert!(script.contains("windeck|pc-control"));
+        assert!(build_portable_apply_script(
+            1234,
+            r"C:\Temp\a.exe",
+            r"C:\Temp\b.exe",
+            "not-a-hash",
+            100
+        )
+        .is_err());
         assert!(ps_single_quote("bad\npath").is_err());
+    }
+
+    #[test]
+    fn pe_header_validation_enforces_pe32plus_x64_and_allows_x86_nsis() {
+        let mut pe64 = vec![0u8; 512];
+        pe64[0..2].copy_from_slice(b"MZ");
+        pe64[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        pe64[0x80..0x84].copy_from_slice(b"PE\0\0");
+        pe64[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+        pe64[0x80 + 24..0x80 + 26].copy_from_slice(&0x020Bu16.to_le_bytes());
+        assert!(validate_pe_header_bytes(&pe64, 128 * 1024, false).is_ok());
+        // Too small body rejected.
+        assert!(validate_pe_header_bytes(&pe64, 1024, false).is_err());
+
+        // x86 PE32 (NSIS stub) accepted only when `allow_x86_nsis == true`.
+        let mut pe32 = pe64.clone();
+        pe32[0x84..0x86].copy_from_slice(&0x014Cu16.to_le_bytes());
+        pe32[0x80 + 24..0x80 + 26].copy_from_slice(&0x010Bu16.to_le_bytes());
+        assert!(validate_pe_header_bytes(&pe32, 128 * 1024, false).is_err());
+        assert!(validate_pe_header_bytes(&pe32, 128 * 1024, true).is_ok());
+
+        // Raw MZ-prefixed garbage rejected.
+        let mut fake = vec![0u8; 512];
+        fake[0..2].copy_from_slice(b"MZ");
+        assert!(validate_pe_header_bytes(&fake, 128 * 1024, true).is_err());
+
+        // Corrupt PE signature rejected.
+        let mut bad_sig = pe64.clone();
+        bad_sig[0x80..0x84].copy_from_slice(b"NOPE");
+        assert!(validate_pe_header_bytes(&bad_sig, 128 * 1024, true).is_err());
+    }
+
+    #[test]
+    fn updater_fails_closed_without_data_dir_or_sha256_verification() {
+        let exe = std::env::current_exe().unwrap();
+        assert!(!is_path_inside_updates_dir(&exe, None));
+
+        // Unverified ready download must never report `is_staged_ready == true`.
+        let sample = br#"{
+          "tag_name": "v0.9.9",
+          "name": "WinDeck v0.9.9",
+          "html_url": "https://github.com/Hukerr/windeck/releases/tag/v0.9.9",
+          "assets": []
+        }"#;
+        let check =
+            parse_github_release_json(sample, "0.1.0", "2026-12-09 16:00:00", "portable").unwrap();
+        let st = UpdateReminderState {
+            last_check_ts: 1_700_000_000,
+            cached_result: Some(check),
+            ..Default::default()
+        };
+        let unverified_dl = UpdateDownloadStatus {
+            phase: "ready".into(),
+            tag: Some("v0.9.9".into()),
+            can_apply: true,
+            sha256_verified: false,
+            ..idle_download_status()
+        };
+        let ov = build_update_overview(&st, &unverified_dl, "0.1.0", "portable", 1_700_000_100, false);
+        assert!(!ov.is_staged_ready);
+
+        // Missing checksum_url must be rejected up front.
+        let tmp_dir = std::env::temp_dir();
+        let res = start_update_download(
+            tmp_dir,
+            None,
+            "v0.9.9".into(),
+            "WinDeck-0.9.9-x64-portable.exe".into(),
+            "https://github.com/Hukerr/windeck/releases/download/v0.9.9/WinDeck-0.9.9-x64-portable.exe".into(),
+            None,
+            None,
+        );
+        assert!(res.is_err());
     }
 
     #[test]

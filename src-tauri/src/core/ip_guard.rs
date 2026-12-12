@@ -13,6 +13,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -599,8 +600,81 @@ pub fn parse_3322_text(body: &[u8]) -> Option<PublicProbeResult> {
     })
 }
 
+/// Cooperative cancellation handle for in-flight WinHTTP probe requests so app shutdown
+/// returns promptly even when offline (never blocking 18-72s across serial endpoint timeouts).
+struct ProbeCancel {
+    stopped: AtomicBool,
+    #[cfg(windows)]
+    active_handles: Mutex<Vec<Arc<Mutex<Option<usize>>>>>,
+}
+
+impl ProbeCancel {
+    fn new() -> Self {
+        Self {
+            stopped: AtomicBool::new(false),
+            #[cfg(windows)]
+            active_handles: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    #[cfg(windows)]
+    fn register(&self, raw: *mut std::ffi::c_void) -> Option<Arc<Mutex<Option<usize>>>> {
+        let slot = Arc::new(Mutex::new(Some(raw as usize)));
+        let mut list = self.active_handles.lock();
+        if self.stopped.load(Ordering::Acquire) {
+            drop(list);
+            if let Some(addr) = slot.lock().take() {
+                if addr != 0 {
+                    unsafe {
+                        let _ = windows::Win32::Networking::WinHttp::WinHttpCloseHandle(
+                            addr as *mut std::ffi::c_void,
+                        );
+                    }
+                }
+            }
+            return None;
+        }
+        list.retain(|s| s.lock().is_some());
+        list.push(slot.clone());
+        Some(slot)
+    }
+
+    fn abort_all(&self) {
+        self.stopped.store(true, Ordering::Release);
+        #[cfg(windows)]
+        {
+            let slots: Vec<Arc<Mutex<Option<usize>>>> = {
+                let mut list = self.active_handles.lock();
+                std::mem::take(&mut *list)
+            };
+            // Close in reverse registration order (request -> connection -> session) to unblock
+            // any synchronous WinHttpSendRequest/WinHttpReceiveResponse call immediately.
+            for slot in slots.into_iter().rev() {
+                if let Some(addr) = slot.lock().take() {
+                    if addr != 0 {
+                        unsafe {
+                            let _ = windows::Win32::Networking::WinHttp::WinHttpCloseHandle(
+                                addr as *mut std::ffi::c_void,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
-fn winhttp_https_get_no_redirect(host: &str, path: &str, timeout_ms: i32) -> AppResult<Vec<u8>> {
+fn winhttp_https_get_no_redirect(
+    host: &str,
+    path: &str,
+    timeout_ms: i32,
+    cancel: Option<&ProbeCancel>,
+) -> AppResult<Vec<u8>> {
     use std::ffi::c_void;
     use windows::core::PCWSTR;
     use windows::Win32::Networking::WinHttp::{
@@ -614,12 +688,40 @@ fn winhttp_https_get_no_redirect(host: &str, path: &str, timeout_ms: i32) -> App
 
     use crate::core::win_util::to_wide;
 
-    struct HandleGuard(*mut c_void);
+    if cancel.is_some_and(ProbeCancel::is_stopped) {
+        return Err(AppError::System("IP 检测已取消（正在退出）".into()));
+    }
+
+    struct HandleGuard {
+        slot: Arc<Mutex<Option<usize>>>,
+    }
+    impl HandleGuard {
+        fn new(raw: *mut c_void, cancel: Option<&ProbeCancel>) -> AppResult<Self> {
+            if let Some(c) = cancel {
+                match c.register(raw) {
+                    Some(slot) => Ok(Self { slot }),
+                    None => Err(AppError::System("IP 检测已取消（正在退出）".into())),
+                }
+            } else {
+                Ok(Self {
+                    slot: Arc::new(Mutex::new(Some(raw as usize))),
+                })
+            }
+        }
+        fn raw(&self) -> AppResult<*mut c_void> {
+            match *self.slot.lock() {
+                Some(addr) if addr != 0 => Ok(addr as *mut c_void),
+                _ => Err(AppError::System("IP 检测已取消（正在退出）".into())),
+            }
+        }
+    }
     impl Drop for HandleGuard {
         fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe {
-                    let _ = WinHttpCloseHandle(self.0);
+            if let Some(addr) = self.slot.lock().take() {
+                if addr != 0 {
+                    unsafe {
+                        let _ = WinHttpCloseHandle(addr as *mut c_void);
+                    }
                 }
             }
         }
@@ -649,23 +751,29 @@ fn winhttp_https_get_no_redirect(host: &str, path: &str, timeout_ms: i32) -> App
     if h_sess_raw.is_null() {
         return Err(AppError::System("无法初始化 WinHTTP".into()));
     }
-    let h_sess = HandleGuard(h_sess_raw);
+    let h_sess = HandleGuard::new(h_sess_raw, cancel)?;
     unsafe {
-        let _ = WinHttpSetTimeouts(h_sess.0, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
+        let _ = WinHttpSetTimeouts(
+            h_sess.raw()?,
+            timeout_ms,
+            timeout_ms,
+            timeout_ms,
+            timeout_ms,
+        );
     }
 
     let host_w = to_wide(host);
-    let h_conn_raw = unsafe { WinHttpConnect(h_sess.0, PCWSTR(host_w.as_ptr()), 443, 0) };
+    let h_conn_raw = unsafe { WinHttpConnect(h_sess.raw()?, PCWSTR(host_w.as_ptr()), 443, 0) };
     if h_conn_raw.is_null() {
         return Err(AppError::System(format!("无法连接 {host}")));
     }
-    let h_conn = HandleGuard(h_conn_raw);
+    let h_conn = HandleGuard::new(h_conn_raw, cancel)?;
 
     let verb_w = to_wide("GET");
     let path_w = to_wide(path);
     let h_req_raw = unsafe {
         WinHttpOpenRequest(
-            h_conn.0,
+            h_conn.raw()?,
             PCWSTR(verb_w.as_ptr()),
             PCWSTR(path_w.as_ptr()),
             PCWSTR::null(),
@@ -677,13 +785,13 @@ fn winhttp_https_get_no_redirect(host: &str, path: &str, timeout_ms: i32) -> App
     if h_req_raw.is_null() {
         return Err(AppError::System(format!("创建请求失败: {host}")));
     }
-    let h_req = HandleGuard(h_req_raw);
+    let h_req = HandleGuard::new(h_req_raw, cancel)?;
 
     // Reject redirects strictly so captive portals cannot redirect to unexpected hosts.
     let mut disable_redir: u32 = WINHTTP_DISABLE_REDIRECTS;
     unsafe {
         let _ = WinHttpSetOption(
-            Some(h_req.0),
+            Some(h_req.raw()?),
             WINHTTP_OPTION_DISABLE_FEATURE,
             Some(std::slice::from_raw_parts(
                 (&mut disable_redir as *mut u32).cast::<u8>(),
@@ -697,10 +805,14 @@ fn winhttp_https_get_no_redirect(host: &str, path: &str, timeout_ms: i32) -> App
             .encode_utf16()
             .collect();
     unsafe {
-        let _ = WinHttpAddRequestHeaders(h_req.0, &hdr_w, WINHTTP_ADDREQ_FLAG_ADD);
-        WinHttpSendRequest(h_req.0, None, None, 0, 0, 0)
+        let req = h_req.raw()?;
+        let _ = WinHttpAddRequestHeaders(req, &hdr_w, WINHTTP_ADDREQ_FLAG_ADD);
+        WinHttpSendRequest(req, None, None, 0, 0, 0)
             .map_err(|_| AppError::System(format!("{host} 连接超时或失败")))?;
-        WinHttpReceiveResponse(h_req.0, std::ptr::null_mut())
+        if cancel.is_some_and(ProbeCancel::is_stopped) {
+            return Err(AppError::System("IP 检测已取消（正在退出）".into()));
+        }
+        WinHttpReceiveResponse(h_req.raw()?, std::ptr::null_mut())
             .map_err(|_| AppError::System(format!("{host} 响应超时")))?;
     }
 
@@ -708,7 +820,7 @@ fn winhttp_https_get_no_redirect(host: &str, path: &str, timeout_ms: i32) -> App
     let mut status_len: u32 = std::mem::size_of::<u32>() as u32;
     unsafe {
         WinHttpQueryHeaders(
-            h_req.0,
+            h_req.raw()?,
             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
             PCWSTR::null(),
             Some((&mut status_code as *mut u32).cast()),
@@ -723,9 +835,12 @@ fn winhttp_https_get_no_redirect(host: &str, path: &str, timeout_ms: i32) -> App
 
     let mut body = Vec::new();
     loop {
+        if cancel.is_some_and(ProbeCancel::is_stopped) {
+            return Err(AppError::System("IP 检测已取消（正在退出）".into()));
+        }
         let mut avail: u32 = 0;
         unsafe {
-            WinHttpQueryDataAvailable(h_req.0, &mut avail)
+            WinHttpQueryDataAvailable(h_req.raw()?, &mut avail)
                 .map_err(|_| AppError::System(format!("{host} 读取响应失败")))?;
         }
         if avail == 0 {
@@ -739,7 +854,7 @@ fn winhttp_https_get_no_redirect(host: &str, path: &str, timeout_ms: i32) -> App
         let mut chunk = vec![0u8; want];
         let mut got: u32 = 0;
         unsafe {
-            WinHttpReadData(h_req.0, chunk.as_mut_ptr().cast(), want as u32, &mut got)
+            WinHttpReadData(h_req.raw()?, chunk.as_mut_ptr().cast(), want as u32, &mut got)
                 .map_err(|_| AppError::System(format!("{host} 读取数据失败")))?;
         }
         if got == 0 {
@@ -751,7 +866,12 @@ fn winhttp_https_get_no_redirect(host: &str, path: &str, timeout_ms: i32) -> App
 }
 
 #[cfg(not(windows))]
-fn winhttp_https_get_no_redirect(_host: &str, _path: &str, _timeout_ms: i32) -> AppResult<Vec<u8>> {
+fn winhttp_https_get_no_redirect(
+    _host: &str,
+    _path: &str,
+    _timeout_ms: i32,
+    _cancel: Option<&ProbeCancel>,
+) -> AppResult<Vec<u8>> {
     Err(AppError::System("当前平台不支持 WinHTTP".into()))
 }
 
@@ -760,10 +880,14 @@ type ProbeParser = fn(&[u8]) -> Option<PublicProbeResult>;
 fn probe_endpoint_list(
     endpoints: &[(&str, &str, ProbeParser)],
     channel_label: &str,
+    cancel: Option<&ProbeCancel>,
 ) -> AppResult<PublicProbeResult> {
     let mut last_err = String::new();
     for &(host, path, parser) in endpoints {
-        match winhttp_https_get_no_redirect(host, path, 4_500) {
+        if cancel.is_some_and(ProbeCancel::is_stopped) {
+            return Err(AppError::System("IP 检测已取消（正在退出）".into()));
+        }
+        match winhttp_https_get_no_redirect(host, path, 4_500, cancel) {
             Ok(bytes) => {
                 if let Some(res) = parser(&bytes) {
                     return Ok(res);
@@ -772,6 +896,9 @@ fn probe_endpoint_list(
             }
             Err(e) => {
                 last_err = e.to_string();
+                if cancel.is_some_and(ProbeCancel::is_stopped) {
+                    return Err(e);
+                }
             }
         }
     }
@@ -782,9 +909,7 @@ fn probe_endpoint_list(
     }))
 }
 
-/// Strictly domestic China HTTPS-443 endpoints. Never falls back to overseas hosts, so a
-/// transient timeout under split-routing VPN/TUN cannot trigger a false IP-change alert.
-pub fn probe_cn_public_ip() -> AppResult<PublicProbeResult> {
+fn probe_cn_public_ip_with_cancel(cancel: Option<&ProbeCancel>) -> AppResult<PublicProbeResult> {
     const CN_ENDPOINTS: &[(&str, &str, ProbeParser)] = &[
         ("myip.ipip.net", "/json", parse_ipip_json),
         (
@@ -795,18 +920,28 @@ pub fn probe_cn_public_ip() -> AppResult<PublicProbeResult> {
         ("ddns.oray.com", "/checkip", parse_oray_text),
         ("ip.3322.net", "/", parse_3322_text),
     ];
-    probe_endpoint_list(CN_ENDPOINTS, "国内直连")
+    probe_endpoint_list(CN_ENDPOINTS, "国内直连", cancel)
 }
 
-/// Strictly international/overseas HTTPS-443 endpoints (honors system proxy & TUN/VPN).
-/// Never falls back to domestic hosts to prevent cross-zone false alerts.
-pub fn probe_global_public_ip() -> AppResult<PublicProbeResult> {
+fn probe_global_public_ip_with_cancel(cancel: Option<&ProbeCancel>) -> AppResult<PublicProbeResult> {
     const GLOBAL_ENDPOINTS: &[(&str, &str, ProbeParser)] = &[
         ("ipinfo.io", "/json", parse_ipinfo_json),
         ("api-ipv4.ip.sb", "/geoip", parse_ipsb_json),
         ("api4.ipify.org", "/?format=json", parse_ipify_json),
     ];
-    probe_endpoint_list(GLOBAL_ENDPOINTS, "海外/代理")
+    probe_endpoint_list(GLOBAL_ENDPOINTS, "海外/代理", cancel)
+}
+
+/// Strictly domestic China HTTPS-443 endpoints. Never falls back to overseas hosts, so a
+/// transient timeout under split-routing VPN/TUN cannot trigger a false IP-change alert.
+pub fn probe_cn_public_ip() -> AppResult<PublicProbeResult> {
+    probe_cn_public_ip_with_cancel(None)
+}
+
+/// Strictly international/overseas HTTPS-443 endpoints (honors system proxy & TUN/VPN).
+/// Never falls back to domestic hosts to prevent cross-zone false alerts.
+pub fn probe_global_public_ip() -> AppResult<PublicProbeResult> {
+    probe_global_public_ip_with_cancel(None)
 }
 
 fn elapsed_since_iso(iso: Option<&str>, now: DateTime<Local>) -> Option<u64> {
@@ -941,6 +1076,8 @@ struct Inner {
 pub struct IpGuard {
     store: Arc<Store>,
     state: Arc<(Mutex<Inner>, Condvar)>,
+    cancel: Arc<ProbeCancel>,
+    worker_done: Arc<(Mutex<bool>, Condvar)>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -1040,17 +1177,30 @@ impl IpGuard {
             callback: None,
         };
         let state = Arc::new((Mutex::new(inner), Condvar::new()));
+        let cancel = Arc::new(ProbeCancel::new());
+        let worker_done = Arc::new((Mutex::new(false), Condvar::new()));
         let guard = Arc::new(Self {
             store: store.clone(),
             state: state.clone(),
+            cancel,
+            worker_done: worker_done.clone(),
             worker: Mutex::new(None),
         });
 
         let weak = Arc::downgrade(&guard);
+        let done_signal = worker_done;
         let handle = std::thread::Builder::new()
             .name("windeck-ip-guard".into())
-            .spawn(move || Self::worker_loop(weak, state))
+            .spawn(move || {
+                Self::worker_loop(weak, state);
+                let (d_lock, d_cvar) = &*done_signal;
+                *d_lock.lock() = true;
+                d_cvar.notify_all();
+            })
             .ok();
+        if handle.is_none() {
+            *guard.worker_done.0.lock() = true;
+        }
         *guard.worker.lock() = handle;
         guard
     }
@@ -1158,9 +1308,23 @@ impl IpGuard {
             let mut g = self.state.0.lock();
             g.stopping = true;
         }
+        self.cancel.abort_all();
         self.state.1.notify_all();
-        if let Some(h) = self.worker.lock().take() {
-            let _ = h.join();
+        // Bound the join wait so a wedged offline DNS resolver can never stall app exit for 18-72s.
+        let (d_lock, d_cvar) = &*self.worker_done;
+        let finished = {
+            let mut done = d_lock.lock();
+            if !*done {
+                let _ = d_cvar.wait_for(&mut done, Duration::from_secs(2));
+            }
+            *done
+        };
+        if finished {
+            if let Some(h) = self.worker.lock().take() {
+                if h.thread().id() != std::thread::current().id() {
+                    let _ = h.join();
+                }
+            }
         }
     }
 
@@ -1202,19 +1366,26 @@ impl IpGuard {
     }
 
     fn run_probe_cycle(&self, cfg: &IpGuardConfig, do_public: bool, do_lan: bool) {
+        if self.cancel.is_stopped() {
+            return;
+        }
         let lan_res = if do_lan {
             Some(detect_local_ipv4_detailed())
         } else {
             None
         };
+        if self.cancel.is_stopped() {
+            return;
+        }
         let do_cn = do_public && matches!(cfg.probe_mode.as_str(), "both" | "cn");
         let do_global = do_public && matches!(cfg.probe_mode.as_str(), "both" | "global");
 
         // Probe domestic direct and overseas/proxy channels in parallel so dual checks stay fast.
+        let cancel_ref = self.cancel.as_ref();
         let (cn_res, global_res) = if do_cn && do_global {
             std::thread::scope(|s| {
-                let h_cn = s.spawn(probe_cn_public_ip);
-                let h_gl = s.spawn(probe_global_public_ip);
+                let h_cn = s.spawn(|| probe_cn_public_ip_with_cancel(Some(cancel_ref)));
+                let h_gl = s.spawn(|| probe_global_public_ip_with_cancel(Some(cancel_ref)));
                 let r_cn = h_cn
                     .join()
                     .unwrap_or_else(|_| Err(AppError::System("国内直连检测线程异常".into())));
@@ -1226,17 +1397,21 @@ impl IpGuard {
         } else {
             (
                 if do_cn {
-                    Some(probe_cn_public_ip())
+                    Some(probe_cn_public_ip_with_cancel(Some(cancel_ref)))
                 } else {
                     None
                 },
                 if do_global {
-                    Some(probe_global_public_ip())
+                    Some(probe_global_public_ip_with_cancel(Some(cancel_ref)))
                 } else {
                     None
                 },
             )
         };
+
+        if self.cancel.is_stopped() {
+            return;
+        }
 
         let now = Local::now();
         let now_iso = now.to_rfc3339();

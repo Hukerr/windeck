@@ -285,6 +285,7 @@ struct Inner {
     total_auto_releases: u64,
     total_freed_bytes: u64,
     worker_running: bool,
+    worker_handle: Option<std::thread::JoinHandle<()>>,
     on_tick: Option<TickCallback>,
 }
 
@@ -328,6 +329,7 @@ impl MemoryGuard {
                 total_auto_releases,
                 total_freed_bytes,
                 worker_running: false,
+                worker_handle: None,
                 on_tick: None,
             }),
             wake_cv: Condvar::new(),
@@ -358,7 +360,16 @@ impl MemoryGuard {
 
     pub fn stop(&self) {
         self.shutdown.store(true, Ordering::SeqCst);
+        let handle = {
+            let mut g = self.inner.lock();
+            g.worker_handle.take()
+        };
         self.wake_cv.notify_all();
+        if let Some(h) = handle {
+            if h.thread().id() != std::thread::current().id() {
+                let _ = h.join();
+            }
+        }
     }
 
     pub fn update_config(
@@ -473,20 +484,40 @@ impl MemoryGuard {
 
     fn spawn_worker(self: &Arc<Self>) {
         let guard_arc = Arc::clone(self);
-        {
+        let old_handle = {
             let mut g = self.inner.lock();
             if g.worker_running || !g.config.monitor_enabled || self.shutdown.load(Ordering::SeqCst)
             {
                 return;
             }
             g.worker_running = true;
+            g.worker_handle.take()
+        };
+        if let Some(oh) = old_handle {
+            if oh.thread().id() != std::thread::current().id() {
+                let _ = oh.join();
+            }
         }
 
-        let _ = std::thread::Builder::new()
+        match std::thread::Builder::new()
             .name("windeck-mem-guard".into())
             .spawn(move || {
                 guard_arc.worker_loop();
-            });
+            }) {
+            Ok(h) => {
+                let mut g = self.inner.lock();
+                if self.shutdown.load(Ordering::SeqCst) {
+                    drop(g);
+                    let _ = h.join();
+                } else {
+                    g.worker_handle = Some(h);
+                }
+            }
+            Err(_) => {
+                let mut g = self.inner.lock();
+                g.worker_running = false;
+            }
+        }
     }
 
     fn worker_loop(&self) {

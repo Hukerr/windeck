@@ -75,6 +75,13 @@
   let portSearch = $state('');
   let confirmKillPid = $state<number | null>(null);
 
+  // Guard modal for risky TUN/VPN or default-route adapter changes
+  let pendingNetConfirm = $state<{
+    title: string;
+    detail: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+
   // Firewall rule form
   let fwPort = $state(8080);
   let fwProto = $state<'TCP' | 'UDP'>('TCP');
@@ -115,13 +122,20 @@
     }
   }
 
-  async function toggleAdapter(a: NetAdapterInfo) {
+  function isVirtualOrTunAdapter(a: NetAdapterInfo): boolean {
+    if (a.friendlyType === '虚拟网卡') return true;
+    const hay = `${a.name} ${a.description}`.toLowerCase();
+    return ['wintun', 'wireguard', 'clash', 'mihomo', 'sing-box', 'singbox', 'tun', 'tap', 'vpn', 'tailscale', 'zerotier'].some((k) => hay.includes(k));
+  }
+
+  async function runToggleAdapter(a: NetAdapterInfo, allowVirtual = false) {
     appStore.busyLabel = `${a.enabled ? '正在禁用' : '正在启用'}网卡「${a.name}」…`;
     try {
       const res = await api.executeAction('network.adapter.toggle', {
         name: a.name,
         enabled: !a.enabled,
         currentEnabled: a.enabled,
+        allowVirtual,
       });
       await Promise.all([refresh(), appStore.refreshElevation()]);
       appStore.pushToast('ok', res.message);
@@ -132,7 +146,27 @@
     }
   }
 
-  async function applyDns(a: NetAdapterInfo, mode: string, servers: string[]) {
+  async function toggleAdapter(a: NetAdapterInfo) {
+    if (a.enabled && isVirtualOrTunAdapter(a)) {
+      pendingNetConfirm = {
+        title: `确认禁用虚拟 / TUN 网卡「${a.name}」？`,
+        detail: '该网卡疑似为代理软件（Clash/Mihomo/Sing-box/VPN）或虚拟化隧道。直接禁用可能导致代理断网或 Fake-IP 异常，建议先在对应软件中断开。确定仍要禁用吗？',
+        onConfirm: () => runToggleAdapter(a, true),
+      };
+      return;
+    }
+    if (a.enabled && a.gateway.length > 0) {
+      pendingNetConfirm = {
+        title: `确认禁用当前默认上网网卡「${a.name}」？`,
+        detail: `该网卡当前承载默认网关 (${a.gateway.join(', ')})，禁用后本机将立即断开网络连接（可随后点击启用或回滚恢复）。`,
+        onConfirm: () => runToggleAdapter(a, false),
+      };
+      return;
+    }
+    await runToggleAdapter(a, false);
+  }
+
+  async function runApplyDns(a: NetAdapterInfo, mode: string, servers: string[], allowVirtual = false) {
     appStore.busyLabel = `正在切换「${a.name}」DNS…`;
     try {
       const res = await api.executeAction('network.dns.set', {
@@ -141,6 +175,7 @@
         servers,
         prevIsDhcp: a.dnsIsDhcp,
         prevServers: a.dnsServers,
+        allowVirtual,
       });
       customDnsAlias = null;
       await Promise.all([refresh(), appStore.refreshElevation()]);
@@ -150,6 +185,18 @@
     } finally {
       appStore.busyLabel = null;
     }
+  }
+
+  async function applyDns(a: NetAdapterInfo, mode: string, servers: string[]) {
+    if (a.enabled && isVirtualOrTunAdapter(a)) {
+      pendingNetConfirm = {
+        title: `确认修改虚拟 / TUN 网卡「${a.name}」的 DNS？`,
+        detail: '直接修改活跃 TUN/VPN 网卡的 DNS 往往会破坏代理 Fake-IP 分流或导致无法解析域名；通常只需修改物理网卡 DNS。确定仍要覆盖吗？',
+        onConfirm: () => runApplyDns(a, mode, servers, true),
+      };
+      return;
+    }
+    await runApplyDns(a, mode, servers, false);
   }
 
   async function flushDns() {
@@ -815,8 +862,8 @@
           <h3 class="text-[14.5px] font-semibold text-ink">{isSimple ? '网址跳转规则 (Hosts)' : 'Hosts 分组与原文编辑器'}</h3>
           <p class="text-[12px] text-ink-subtle">
             {isSimple
-              ? '可以把某个域名直接指向指定 IP（例如加速本地开发或屏蔽广告域名），保存前自动备份旧文件。'
-              : `路径：${netData.hosts.path}（保存时自动备份原内容并执行 ipconfig /flushdns）`}
+              ? '可以把某个域名直接指向指定 IP（例如加速本地开发或屏蔽广告域名），自动保留 Docker/WSL 与原注释，保存前无损备份旧文件。'
+              : `路径：${netData.hosts.path}（保存时按原始字节无损备份旧文件，兼容 UTF-8/GBK，并自动执行 ipconfig /flushdns）`}
           </p>
         </div>
         <button type="button" onclick={() => void saveHosts(!isSimple)} disabled={!!appStore.busyLabel} class="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-1.5 text-[12.5px] font-medium text-accent-ink cursor-pointer">
@@ -931,3 +978,35 @@
     </div>
   {/if}
 </div>
+
+{#if pendingNetConfirm}
+  <div role="dialog" aria-modal="true" class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]">
+    <div class="w-full max-w-md rounded-xl border border-warn/40 bg-panel p-5 shadow-2xl space-y-3">
+      <div class="flex items-center gap-2 text-warn">
+        <ShieldAlert size={18} />
+        <h4 class="text-[15px] font-semibold text-ink">{pendingNetConfirm.title}</h4>
+      </div>
+      <p class="text-[12.5px] leading-relaxed text-ink-muted">{pendingNetConfirm.detail}</p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button
+          type="button"
+          onclick={() => (pendingNetConfirm = null)}
+          class="rounded-lg border border-border bg-surface px-3.5 py-1.5 text-[12.5px] text-ink hover:border-accent/50 cursor-pointer"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            const fn = pendingNetConfirm?.onConfirm;
+            pendingNetConfirm = null;
+            if (fn) void fn();
+          }}
+          class="rounded-lg bg-warn px-4 py-1.5 text-[12.5px] font-semibold text-white hover:brightness-110 cursor-pointer"
+        >
+          我已知晓风险，继续执行
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
