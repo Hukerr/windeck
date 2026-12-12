@@ -1062,6 +1062,267 @@ const EXACT: Record<string, string> = {
   '删除后如需找回，可在审计日志中一键撤销恢复。':
     'You can restore it anytime via one-click rollback in the Audit Log.',
   '确认删除': 'Confirm Delete',
+  '吗？': '?',
+  '恢复启用': 'Re-enable',
+
+  // ---- Wave 2C Full EN Coverage for SecurityView, Repair, CertBlocker, UWP & AuditView ----
+  '安全、Windows 更新与隐私勿扰': 'Security, Windows Update & Privacy',
+  '可以临时暂停烦人的系统更新、防止更新后半夜自动重启、关掉系统广告推荐，所有改动都可一键撤销。':
+    'Pause Windows updates safely, block surprise reboots, and disable built-in ads — all changes are one-click reversible.',
+  '安全与更新策略 · 专业模式（Update / UAC / Defender / 隐私）':
+    'Security & Update Policies · Expert Mode (Update / UAC / Defender / Privacy)',
+  '完整显示 UAC 注册表值、Windows Update 暂停期限与组策略防重启、Microsoft Defender 排除路径（拦截盘符根目录与系统目录）。':
+    'Shows raw UAC registry values, Windows Update pause windows, anti-reboot policy, and Defender exclusions (blocks drive roots & system dirs).',
+  '正在读取系统安全与更新策略…': 'Loading security and update policies…',
+  'Windows 系统更新控制': 'Windows Update Controls',
+  '正常自动更新': 'Automatic Updates Active',
+  '不建议彻底破坏更新服务；用微软官方「暂停更新」最安全，到期或随时都可以一键恢复。':
+    'Avoid breaking Windows Update services; use Microsoft’s official Pause Updates instead and resume anytime with one click.',
+  '暂停 7 天': 'Pause 7 Days',
+  '暂停 14 天': 'Pause 14 Days',
+  '暂停 35 天': 'Pause 35 Days',
+  '立即恢复': 'Resume Now',
+  '平时用电脑的时间段（不打扰重启）：': 'Active Hours (no automatic restarts):',
+  '到': 'to',
+  '禁止更新后在已登录时擅自自动重启': 'Prevent auto-restart while signed in after updates',
+  '保存更新策略': 'Save Update Policy',
+  '隐私清理、去推荐与通知勿扰': 'Privacy, Ad-Free & Quiet Notifications',
+  '剪贴板历史记录 (Win + V)': 'Clipboard History (Win + V)',
+  '自动记住最近复制过的多条文字和截图，按 Win+V 随时粘贴历史内容。':
+    'Remember recent text snippets and screenshots; press Win+V anytime to paste from history.',
+  '强烈推荐': 'Highly Rec',
+  '系统横幅通知静音（勿扰）': 'Mute System Toast Notifications (DND)',
+  '开启后不再在屏幕右下角弹出打扰性的系统通知横幅。':
+    'Suppresses distracting Windows notification banners in the bottom-right corner.',
+  '开始菜单应用推荐与广告': 'Start Menu App Suggestions & Ads',
+  '微软在开始菜单里推送的推广应用和提示，一般建议关闭更清爽。':
+    'Promoted apps and tips pushed by Microsoft in the Start menu; turning off keeps Start clean.',
+  '建议关闭': 'Rec Off',
+  '锁屏界面趣闻与小提示': 'Lock Screen Fun Facts & Tips',
+  '锁屏壁纸上显示的文字提示与资讯链接，关闭后锁屏更干净。':
+    'Text tips and Spotlight links overlaid on the lock screen wallpaper.',
+  'Windows 使用技巧弹窗': 'Windows Tips & Suggestions Popups',
+  '偶尔弹出的系统功能推广建议，不需要时可关闭。':
+    'Occasional Windows feature promotion prompts you can safely turn off.',
+  '个性化广告追踪 ID': 'Personalized Advertising ID',
+  '允许应用使用设备广告 ID 展示定向广告，注重隐私建议关闭。':
+    'Lets apps use your device Advertising ID for targeted ads; recommended off for privacy.',
+  'Xbox Game Bar 后台录制': 'Xbox Game Bar Background Capture',
+  '不用 Win+G 录屏的话，关掉可减少游戏时的轻微后台开销。':
+    'Turn off to reduce minor gaming overhead if you do not use Win+G capture.',
+  '资源管理器 OneDrive 推广横幅': 'File Explorer OneDrive Promo Banners',
+  '去掉文件资源管理器顶部弹出的 OneDrive 备份/会员订阅提示条。':
+    'Removes OneDrive sync and subscription promo bars from File Explorer.',
+  'Windows 设置页推广与推荐内容': 'Windows Settings Promo & Suggested Content',
+  '隐藏系统「设置」中的微软账号、Office 365 和 Game Pass 推荐卡片。':
+    'Hides Microsoft Account, Office 365, and Game Pass recommendation cards in Settings.',
+  '基于诊断数据的个性化推荐': 'Tailored Experiences from Diagnostic Data',
+  '不允许微软用你的使用习惯数据来推送提示和广告建议。':
+    'Prevents Microsoft from using diagnostic telemetry to personalize tips and ads.',
+  '需管理员': 'Admin',
+  '当前检测到组策略': 'Residual policy detected:',
+  '。在 Win11 24H2/26H2 上该策略易与 SearchHost 冲突导致任务栏搜索框失灵，建议立即移除残留策略并恢复搜索。':
+    '. On Win11 24H2/26H2 this policy can conflict with SearchHost and break taskbar search. Removing it now is strongly recommended.',
+  '易导致任务栏 SearchHost 异常，已禁用写入。请改用系统原生「搜索权限」设置关闭云内容搜索与搜索亮点。':
+    'can break taskbar SearchHost, so writing it is disabled. Use Windows "Search permissions" Settings to disable cloud content search and highlights instead.',
+  '通过组策略控制搜索框网页建议；也可直接前往 Windows 原生「搜索权限」设置管理。':
+    'Controls search box web suggestions via Group Policy, or manage directly in Windows Search permissions Settings.',
+  'HKCU\\Software\\Policies\\Microsoft\\Windows\\Explorer\\DisableSearchBoxSuggestions（不触碰受 UCPD 保护的 BingSearchEnabled）':
+    'HKCU\\Software\\Policies\\Microsoft\\Windows\\Explorer\\DisableSearchBoxSuggestions (never touches UCPD-protected BingSearchEnabled)',
+  '开始菜单 Bing 网页搜索策略': 'Start Menu Bing Web Search Policy',
+  '通过组策略禁用 Copilot 侧边栏入口（恢复开启时自动删除策略值，不留残留）。':
+    'Disables the Copilot sidebar via policy (restoring deletes the value cleanly with zero leftovers).',
+  '禁止系统定期截屏记录操作历史用于 AI 回溯，保护隐私与磁盘寿命（恢复时删除策略值）。':
+    'Disables periodic AI Recall screen snapshots to protect privacy and SSD longevity (restoring deletes the policy value).',
+  '将 Windows 诊断遥测上报降至最低': 'Minimize Windows Diagnostic Telemetry',
+  '隐私加固': 'Privacy Hardening',
+  '通过微软官方组策略将诊断数据收集降至最低档（可随时一键还原）。':
+    'Lowers diagnostic telemetry to the minimum allowed policy level (one-click reversible).',
+  '已最小化': 'Minimized',
+  '禁止插硬件时自动安装厂商 App': 'Block Auto-Installed Vendor Apps on Hardware Plug-in',
+  '防全家桶': 'Anti-Bloatware',
+  '关闭 Device Metadata 联网下载，防止插入鼠标、打印机或主板驱动更新时自动弹出厂商推广软件。':
+    'Disables online Device Metadata downloads to prevent vendor bloatware popups when plugging in peripherals.',
+  '已禁止': 'Blocked',
+  '允许默认': 'System Default',
+  '离开自动锁屏': 'Auto Lock on Idle',
+  '睡眠唤醒需要密码：': 'Password on wake:',
+  '（可在': '(change in',
+  '电源页': 'Power',
+  '修改）。': 'settings).',
+  '空闲多久后触发屏保锁屏': 'Lock screen after idle timeout',
+  '不自动屏保锁屏': 'Never auto-lock',
+  '保存锁屏时间': 'Save Lock Timeout',
+  '系统管理员弹窗保护等级': 'Administrator UAC Protection Level',
+  'UAC 用户账户控制等级': 'UAC (User Account Control) Level',
+  '始终通知（最严格）': 'Always Notify (Strictest)',
+  '高安全': 'High Security',
+  '不管是软件还是你自己改 Windows 设置，都会暗屏弹窗确认。':
+    'Prompts on the secure desktop whenever apps or you change Windows settings.',
+  '默认推荐（平衡）': 'Default (Balanced)',
+  '最推荐': 'Recommended',
+  '只在程序尝试修改系统时暗屏弹窗确认，日常最安心也不烦人。':
+    'Prompts on the secure desktop only when apps attempt system changes.',
+  '仅弹窗不暗屏': 'Notify Without Dimming',
+  '较宽松': 'Relaxed',
+  '同样会提示确认，但屏幕不会变暗（如果黑屏闪烁卡顿可选这项）。':
+    'Still prompts for confirmation without dimming the desktop (useful if secure desktop flickers).',
+  '从不通知（不推荐）': 'Never Notify (Not Recommended)',
+  '关闭所有管理员确认弹窗，恶意软件可能静默修改系统。':
+    'Disables all UAC prompts; malware could modify system settings silently.',
+  '高风险提醒：': 'High-Risk Warning:',
+  '关闭所有管理员确认弹窗会显著降低系统安全性，确定要设为「从不通知」吗？':
+    'Disabling all UAC prompts significantly reduces system security. Switch to "Never Notify" anyway?',
+  '保持安全': 'Keep Protected',
+  '仍要关闭': 'Disable Anyway',
+  'Windows 杀毒软件白名单目录（防编译卡顿）': 'Windows Defender Exclusion Folders (Build Speed)',
+  'Microsoft Defender 排除目录管理': 'Microsoft Defender Exclusions',
+  '实时防护：运行中': 'Real-Time Protection: Active',
+  '实时防护：未开启': 'Real-Time Protection: Off',
+  '可以把自己信任的代码仓库或编译缓存文件夹加入白名单以提速；已内置安全锁，禁止排除整个盘符（如':
+    'Exclude trusted code repos or build caches for faster compiles. Safety locks block excluding entire drives (like',
+  '）或系统目录。': ') or system directories.',
+  '授权查看当前白名单': 'Authorize to View Exclusions',
+  '提权刷新列表 (UAC)': 'Refresh List (UAC)',
+  '粘贴文件夹完整路径，例如 D:\\Projects 或 C:\\Users\\YourName\\.cargo\\registry':
+    'Paste full folder path, e.g. D:\\Projects or C:\\Users\\YourName\\.cargo\\registry',
+  '浏览…': 'Browse…',
+  '加入白名单': 'Add Exclusion',
+  '本机已检测到的常用编译 / 包缓存目录（一键加入白名单）':
+    'Detected Build / Package Cache Folders (One-Click Exclude)',
+  '仅展示当前电脑实际存在的目录；也可点「浏览…」添加代码工作区':
+    'Only shows folders existing on this PC; click "Browse…" to add custom code workspaces',
+  '已排除': 'Excluded',
+  '+ 加入': '+ Add',
+  '已自动隐藏 UAC 底层注册表数值与组策略技术标记；不确定某项作用时保持「最推荐」即可。':
+    'Raw UAC registry values and Group Policy paths are hidden in Simple Mode; keep "Recommended" if unsure.',
+  '流氓软件签名拦截（源头禁装）': 'Untrusted Publisher Blocker',
+  '不受信任发布者证书管理 (Disallowed Store)': 'Untrusted Publisher Certificates (Disallowed Store)',
+  '把流氓软件/全家桶厂商的代码签名证书拉入系统黑名单后，Windows 会从源头阻止该厂商签名的安装包和程序运行。':
+    'Adding a publisher’s code-signing certificate to Windows Disallowed Store blocks all installers and binaries signed by it at the OS level.',
+  '根/中间 CA 证书、非代码签名证书与微软/WHQL 官方证书均已硬锁定禁止拉黑':
+    'Root/Intermediate CA certs, non-code-signing certs, and Microsoft/WHQL certs are hard-locked against blocking',
+  '，所有拦截均可一键撤销。': ', and every block is one-click reversible.',
+  '非 WinDeck 添加，极可能为 Windows Update 吊销的恶意或受损证书':
+    'Not added by WinDeck — likely a malicious or compromised certificate revoked by Windows Update',
+  '整机生效': 'Machine-Wide',
+  '仅当前用户': 'Current User Only',
+  '当前系统的「不受信任的证书」存储为空。': 'The Windows Untrusted Certificates store is currently empty.',
+  '收藏到首页': 'Pin to Home',
+  'Windows 预装应用精简（安全去臃肿）': 'Win11 Preinstalled App Debloat (Safe)',
+  'UWP / Appx 预装包管理（核心硬锁定）': 'UWP / Appx Package Manager (Core Hard-Locked)',
+  '默认只显示「安全可删」的预装冗余软件（如 Copilot、微软资讯、天气、纸牌等）。微软商店、安全中心、任务栏搜索 (BingSearch)、开始菜单与 WinUI 3 运行时等核心组件已彻底锁定，不怕误删。':
+    'Defaults to safe-to-remove preinstalled apps (Copilot, News, Weather, Solitaire, etc.). Microsoft Store, Security Center, Taskbar Search (BingSearch), Start Menu, and WinUI 3 runtimes are permanently locked.',
+  '自动过滤 Framework / Resource 包；前后端与提权 Worker 双重校验 `NonRemovable`、`IsFramework`、`IsResourcePackage`、`SignatureKind=System` 与 Win11 26H2 核心白名单锁。':
+    'Filters out Framework/Resource packages automatically; both UI and elevated worker enforce NonRemovable, IsFramework, IsResourcePackage, SignatureKind=System, and Win11 26H2 core locks.',
+  '将同时从所有用户及本地暂存移除该应用包，卸载后本地 PowerShell 离线注册将无法恢复，日后必须联网通过':
+    'Removes this package for all users and deletes its local staged copy; offline PowerShell re-registration will no longer work and future reinstall requires',
+  '重新安装。': 'online.',
+  '-AllUsers（需管理员）': '-AllUsers (Admin)',
+  '刷新列表': 'Refresh List',
+  '搜索应用名称…': 'Search app name…',
+  '正在读取已安装的 UWP 预装应用…': 'Loading installed UWP apps…',
+  '太干净了！当前没有检测到常见的冗余预装应用。': 'All clean! No common preinstalled bloatware detected.',
+  '没有匹配的 UWP 应用。': 'No matching UWP apps.',
+  'Windows 系统急救与健康修复': 'Windows System Repair & Health Rescue',
+  '全部调用微软官方自带修复命令，不装第三方驱动、不改个人文件。任务栏搜索失灵可直接点「修复任务栏搜索」；系统卡顿报错推荐顺序：「快速体检」→「SFC 校验修复」→「DISM 联网修复」。':
+    'Runs official built-in Microsoft repair utilities without touching personal files or installing drivers. For broken taskbar search use "Repair Taskbar Search"; for OS errors run Quick Check → SFC → DISM Restore.',
+  '受控白名单执行任务栏搜索两阶段修复、`dism.exe`、`sfc.exe`（自动解码 UTF-16LE 输出）、标准权限图标库重建与安全校验版 WU 缓存重置，每次执行均记入 SQLite 审计日志。':
+    'Whitelisted runner for 2-phase SearchHost repair, dism.exe, sfc.exe (auto UTF-16LE decode), medium-IL icon cache rebuild, and verified WU cache reset, logged to SQLite audit.',
+  '阶段 1(提权): 删除 DisableSearchBoxSuggestions + 恢复 WSearch → 阶段 2(当前会话): 重注册 Client.CBS / StartExperiences / BingSearch + 清理 AC\\INetCache':
+    'Phase 1 (Admin): Remove DisableSearchBoxSuggestions + restore WSearch → Phase 2 (Session): Re-register Client.CBS / StartExperiences / BingSearch + clear AC\\INetCache',
+  '约 15–30 秒': '~15–30s',
+  '· 需管理员': '· Admin',
+  '重建图标与缩略图缓存': 'Rebuild Icon & Thumbnail Cache',
+  '桌面快捷方式变成白纸、图片不显示缩略图时点这个。会瞬间重启一下桌面任务栏，几秒钟恢复。':
+    'Fixes blank desktop icons or missing image thumbnails by clearing caches and briefly restarting Explorer.',
+  '删除 IconCache.db / iconcache_*.db / thumbcache_*.db 并以标准权限重启 explorer.exe':
+    'Delete IconCache.db / iconcache_*.db / thumbcache_*.db and restart explorer.exe at Medium IL',
+  '约 3 秒 · 免管理员': '~3s · No Admin',
+  '高频急救': 'Quick Fix',
+  '系统映像快速体检': 'DISM Quick Health Check',
+  '只读检查 Windows 系统底层组件有没有损坏标记，不改动任何文件。':
+    'Read-only check for Windows component store corruption flags without modifying any files.',
+  '约 5 秒': '~5s',
+  '只读': 'Read-Only',
+  '分析 WinSxS 更新备份体积': 'Analyze WinSxS Component Store',
+  '看看 C:\\Windows\\WinSxS 占了多少空间，以及微软官方建不建议清理。':
+    'Inspects how much space C:\\Windows\\WinSxS uses and whether Windows recommends cleanup.',
+  '约 20–60 秒': '~20–60s',
+  'SFC 系统文件校验与修复': 'SFC System File Check & Repair',
+  '遇到系统报错、设置打不开、开始菜单失灵或蓝屏后，自动扫描并替换损坏的 Windows 系统文件。':
+    'Scans and repairs corrupted Windows system files after OS errors, broken Settings/Start, or BSODs.',
+  '约 2–6 分钟': '~2–6 min',
+  '经典修复': 'Classic Repair',
+  'DISM 深度完整性扫描': 'DISM Deep Integrity Scan',
+  '比快速体检更彻底地逐一校验系统映像文件是否损坏（仅扫描不修改）。':
+    'Thoroughly scans Windows image files for corruption (read-only, no modifications).',
+  '约 2–5 分钟': '~2–5 min',
+  'DISM 联网修复系统映像': 'DISM Online Image Restore',
+  '如果 SFC 提示“发现损坏但无法修复”，先点这个从微软服务器拉取完好组件修复，再重跑 SFC。':
+    'Downloads healthy components from Windows Update to repair image corruption when SFC cannot fix it.',
+  '约 3–10 分钟（需联网）': '~3–10 min (Online)',
+  '深度修复': 'Deep Repair',
+  '清理 WinSxS 旧版更新组件': 'Clean Up Superseded WinSxS Updates',
+  '安全清理已被新补丁取代的旧版 Windows 更新备份，通常可帮 C 盘释放 1–5 GB 空间。':
+    'Safely removes superseded Windows Update backups, typically reclaiming 1–5 GB on C:.',
+  '约 2–8 分钟': '~2–8 min',
+  '释放 C 盘': 'Free C: Space',
+  '重置 Windows 更新组件缓存': 'Reset Windows Update Cache',
+  'Windows 更新一直卡在 0%/100% 或反复报错时使用：校验停止更新服务后清空下载队列并安全备份重建签名库。':
+    'Use when Windows Update is stuck at 0%/100% or fails repeatedly: verifies stopped update services, clears download queue, and safely backs up & rebuilds catroot2.',
+  '校验停止 UsoSvc/bits/wuauserv/cryptsvc → 清空 Download & 重命名 catroot2.bak → 校验重启服务':
+    'Verify stop UsoSvc/bits/wuauserv/cryptsvc → Clear Download & rename catroot2.bak → Verify service restart',
+  '高阶急救': 'Advanced Fix',
+  '立即运行': 'Run Now',
+  '执行中…': 'Running…',
+  '确认执行': 'Confirm Run',
+  '建议稍后重启电脑，让修复后的系统组件完全生效。':
+    'Restart your PC later so the repaired system components take full effect.',
+  '展开原始输出': 'Show Raw Output',
+  '收起原始输出': 'Hide Raw Output',
+  '操作记录与一键撤销': 'Action History & One-Click Undo',
+  'SQLite 审计日志与快照回滚': 'SQLite Audit Log & Snapshot Rollback',
+  '蓝屏与崩溃解读': 'BSOD & Crash Analysis',
+  'BSOD Minidump 与崩溃日志': 'BSOD Minidump & Crash Logs',
+  '给 Windows 拍一张“系统保险快照”（还原点）': 'Create a Windows System Restore Point',
+  '打算大幅改动服务、网络或系统更新前，可以先点一下备份；万一系统异常可退回此刻（不影响你的文档照片）。':
+    'Create a restore point before major service, network, or update changes (personal files are unaffected).',
+  '给这次备份起个名字…': 'Name this restore point…',
+  '立即创建还原点': 'Create Restore Point',
+  '审计与快照回滚 · 专业模式（SQLite 事务记录）':
+    'Audit & Snapshot Rollback · Expert Mode (SQLite Transactions)',
+  '包含零风险沙盒 Diff 演练、按需提权通道只读 Ping、系统还原点创建与完整 Before/After JSON 快照对比。':
+    'Includes zero-risk sandbox diff drill, read-only UAC elevation ping, restore point creation, and full Before/After JSON snapshots.',
+  '点击任意行可展开修改前后 JSON 快照对比': 'Click any row to expand Before/After JSON snapshots',
+  '搜索改过什么…': 'Search changes…',
+  '过滤标题 / Action ID…': 'Filter title / Action ID…',
+  '还没有修改记录。你在其他页面做的更改都会自动出现在这里。':
+    'No recorded changes yet. Actions executed across WinDeck will appear here automatically.',
+  '撤销这次修改': 'Undo Change',
+  '撤销记录': 'Rollback Record',
+  '无变化': 'No Change',
+  '修改前 (Before)': 'Before',
+  '修改后 (After)': 'After',
+  '已自动隐藏修改前后 JSON 代码对比、沙盒演练与 UAC 提权通道调试。':
+    'Before/After JSON diffs, sandbox drill, and UAC channel diagnostics are hidden in Simple Mode.',
+  '全部功能': 'All Modules',
+  '一键场景': 'Quick Scenes',
+  '电源与休眠': 'Power & Sleep',
+  '定时开关机': 'Schedules',
+  '服务与任务': 'Services & Tasks',
+  '网络与远程': 'Network & Remote',
+  '显示与音频': 'Display & Audio',
+  '软件与驱动': 'Software & Drivers',
+  '磁盘、内存与清理': 'Disk, RAM & Cleanup',
+  '系统偏好 / 右键': 'Tweaks & Context Menu',
+  '安全与证书拦截': 'Security & Cert Blocker',
+  '配置备份与设置': 'Config Backup & Settings',
+  '备份与自检': 'Audit & Diagnostics',
+  '后悔药中心 · 当前有': 'Undo Center ·',
+  '条记录可一键撤销': 'reversible changes available',
+  '你在这里做的每一次重要修改都会自动留底；如果改完觉得不习惯，直接点右侧「撤销这次修改」就能恢复原样。':
+    'Every important change you make is backed up automatically; click "Undo Change" anytime to restore the previous state.',
 };
 
 type RegexRule = [RegExp, string | ((...args: string[]) => string)];
@@ -1184,6 +1445,17 @@ const PATTERNS: RegexRule[] = [
   [/^已将「(.+)」添加到首页$/, 'Pinned "$1" to Overview'],
   [/^已从首页移除「(.+)」$/, 'Removed "$1" from Overview'],
   // Wave 2 Security, Cert Blocker, Network, Display & Repair dynamic labels
+  [/^Win11 24H2\/26H2（Build\s*(\d+)）写入$/, 'On Win11 24H2/26H2 (Build $1), writing'],
+  [/^已暂停至\s*(.+)$/, 'Paused until $1'],
+  [/^耗时\s*([0-9.]+s)\s*·\s*返回码\s*(-?\d+)$/, 'Elapsed $1 · Exit Code $2'],
+  [/^(.+)\s*·\s*需管理员$/, (_, a) => `${translateZhToEn(a.trim())} · Admin`],
+  [/^安全可删\s*\((\d+)\)$/, 'Safe to Remove ($1)'],
+  [/^谨慎卸载\s*\((\d+)\)$/, 'Caution ($1)'],
+  [/^核心锁定\s*\((\d+)\)$/, 'Locked Core ($1)'],
+  [/^过期时间：(.+)$/, 'Expires: $1'],
+  [/^(.+)显示模式$/, '$1 display mode'],
+  [/^最近修改记录（共\s*(\d+)\s*条）$/, 'Recent Changes ($1 total)'],
+  [/^操作审计日志（共\s*(\d+)\s*条）$/, 'Audit Log ($1 entries)'],
   [/^跨度\s*(\d+)\s*小时（Win11\s*限制\s*1[–-]18\s*小时）$/, 'Span $1h (Win11 requires 1–18h)'],
   [/^跨度\s*(\d+)\s*小时$/, 'Span $1h'],
   [

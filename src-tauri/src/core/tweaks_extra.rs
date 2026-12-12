@@ -472,16 +472,6 @@ impl ActionHandler for EnvVarDeleteAction {
                 "用户核心临时目录变量 {name} 受保护，禁止删除"
             )));
         }
-        if scope == "system" && is_protected_system_var(&name) {
-            return Err(AppError::InvalidInput(format!(
-                "系统核心变量 {name} 受保护，禁止删除"
-            )));
-        }
-        if scope == "user" && is_protected_user_var(&name) {
-            return Err(AppError::InvalidInput(format!(
-                "用户核心临时目录变量 {name} 受保护，禁止删除"
-            )));
-        }
         let prev = if scope == "system" {
             reg::read_string(RegHive::Hklm, SYSTEM_ENV_KEY, &name, false)
         } else {

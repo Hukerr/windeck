@@ -2075,10 +2075,7 @@ fn run_download_worker(
 // ---------------------------------------------------------------------------
 
 fn ps_single_quote(raw: &str) -> AppResult<String> {
-    if raw.contains(['\0', '\r', '\n']) {
-        return Err(AppError::InvalidInput("路径包含非法控制字符".into()));
-    }
-    Ok(format!("'{}'", raw.replace('\'', "''")))
+    crate::core::win_util::ps_quote(raw)
 }
 
 fn build_portable_apply_script(
@@ -2297,13 +2294,14 @@ pub fn launch_downloaded_update(data_dir: &Path) -> AppResult<String> {
             )
         };
 
-        // Write UTF-8 with BOM so Windows PowerShell 5.1 reads non-ASCII (Chinese) folder paths accurately.
+        // Write UTF-8 with BOM via safe atomic writer (rejects reparse points on parent/target).
         let mut bom_bytes = Vec::with_capacity(3 + script_body.len());
         bom_bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
         bom_bytes.extend_from_slice(script_body.as_bytes());
-        fs::write(&script_path, &bom_bytes)
+        crate::core::win_util::atomic_write_bytes(&script_path, &bom_bytes)
             .map_err(|e| AppError::System(format!("写入更新脚本失败: {e}")))?;
 
+        let ps_exe = crate::core::win_util::resolve_powershell_exe();
         let script_str = script_path.to_string_lossy().into_owned();
         if needs_runas {
             use crate::core::win_util::to_wide;
@@ -2312,7 +2310,8 @@ pub fn launch_downloaded_update(data_dir: &Path) -> AppResult<String> {
             use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
             let verb_w = to_wide("runas");
-            let file_w = to_wide("powershell.exe");
+            let ps_exe_str = ps_exe.to_string_lossy();
+            let file_w = to_wide(&ps_exe_str);
             let params = format!(
                 "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{script_str}\""
             );
@@ -2335,7 +2334,7 @@ pub fn launch_downloaded_update(data_dir: &Path) -> AppResult<String> {
                 )));
             }
         } else {
-            let mut cmd = std::process::Command::new("powershell.exe");
+            let mut cmd = std::process::Command::new(&ps_exe);
             cmd.args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -2510,6 +2509,12 @@ mod tests {
         )
         .is_err());
         assert!(ps_single_quote("bad\npath").is_err());
+        // PowerShell 5.1 treats Unicode smart single quotes (U+2018..U+201B) as string delimiters.
+        let smart_q = ps_single_quote("C:\\Users\\O\u{2019}Neil\\WinDeck\u{2018}test\u{201B}.exe").unwrap();
+        assert_eq!(
+            smart_q,
+            "'C:\\Users\\O\u{2019}\u{2019}Neil\\WinDeck\u{2018}\u{2018}test\u{201B}\u{201B}.exe'"
+        );
     }
 
     #[test]

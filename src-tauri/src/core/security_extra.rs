@@ -507,6 +507,50 @@ try {{
                 .map_err(|e| AppError::System(format!("解析拉黑证书返回结果失败: {e}")))?;
             Ok(parsed)
         }
+        // Rollback-only restore path for re-inserting a previously snapshotted Disallowed cert
+        // (including Windows-revoked CA / non-CodeSigning / Microsoft certs that were unblocked
+        // with explicit confirmation). Strictly requires BOTH `cert_base64` AND matching 40-hex
+        // SHA-1 `thumbprint`; `"add"` stays hard-locked against CA/non-CS/Microsoft certs.
+        "restore" => {
+            let b64 = validate_cert_base64(
+                cert_base64.ok_or_else(|| AppError::InvalidInput("缺少原始证书 DER 数据".into()))?,
+            )?;
+            let expected_tp = validate_thumbprint(
+                thumbprint
+                    .ok_or_else(|| AppError::InvalidInput("恢复证书必须提供 40 位 SHA-1 指纹".into()))?,
+            )?;
+            let b64_expr = win_util::ps_utf8_expr(&b64);
+            let script = format!(
+                r#"
+$b64 = {b64_expr}
+$bytes = [Convert]::FromBase64String($b64)
+$cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(,$bytes)
+$actualTp = ([string]$cert.Thumbprint).Trim().ToUpperInvariant()
+if ($actualTp.Length -ne 40 -or $actualTp -ne '{expected_tp}') {{
+  throw "安全拦截：快照指纹 ({expected_tp}) 与 DER 证书实际 SHA-1 指纹 ($actualTp) 不一致，已拒绝恢复！"
+}}
+$store = New-Object System.Security.Cryptography.X509Certificates.X509Store('Disallowed', '{store_loc}')
+$store.Open('ReadWrite')
+try {{
+  $existing = $store.Certificates.Find('FindByThumbprint', $actualTp, $false)
+  if ($existing.Count -eq 0) {{
+    $store.Add($cert)
+  }}
+}} finally {{ $store.Close() }}
+[PSCustomObject]@{{ thumbprint = $actualTp; subject = [string]$cert.Subject; restored = $true }} | ConvertTo-Json -Compress
+"#
+            );
+            let out = win_util::run_powershell_utf8(&script)?;
+            if out.code != 0 {
+                return Err(AppError::System(format!(
+                    "恢复拦截证书失败: {}",
+                    out.stderr.trim()
+                )));
+            }
+            let parsed: Value = serde_json::from_str(out.stdout.trim())
+                .map_err(|e| AppError::System(format!("解析恢复证书返回结果失败: {e}")))?;
+            Ok(parsed)
+        }
         "remove" => {
             let tp = validate_thumbprint(
                 thumbprint
@@ -832,20 +876,21 @@ impl ActionHandler for CertUnblockAction {
         let tp = snapshot
             .get("thumbprint")
             .and_then(Value::as_str)
-            .and_then(|s| validate_thumbprint(s).ok());
+            .and_then(|s| validate_thumbprint(s).ok())
+            .ok_or_else(|| AppError::RollbackUnavailable("快照缺少有效的 40 位证书指纹".into()))?;
         let scope = snapshot
             .get("scope")
             .and_then(Value::as_str)
             .unwrap_or("machine");
         let used_elev = if scope == "machine" {
             ctx.elevated.execute(ElevatedCommand::CertDisallowedOp {
-                op: "add".into(),
-                thumbprint: tp.clone(),
+                op: "restore".into(),
+                thumbprint: Some(tp.clone()),
                 cert_base64: Some(b64.to_string()),
             })?;
             true
         } else {
-            cert_disallowed_op_direct("add", tp.as_deref(), Some(b64), "user")?;
+            cert_disallowed_op_direct("restore", Some(&tp), Some(b64), "user")?;
             false
         };
         if snapshot
@@ -853,9 +898,7 @@ impl ActionHandler for CertUnblockAction {
             .and_then(Value::as_bool)
             .unwrap_or(false)
         {
-            if let Some(ref thumb) = tp {
-                let _ = record_windeck_tracked_cert(ctx.store, thumb);
-            }
+            let _ = record_windeck_tracked_cert(ctx.store, &tp);
         }
         Ok(("已重新加回被解除的拦截证书".into(), snapshot.clone(), used_elev))
     }
@@ -963,5 +1006,62 @@ mod tests {
 
         remove_windeck_tracked_cert(&store, tp).unwrap();
         assert!(!is_windeck_tracked_cert(&store, tp));
+    }
+
+    #[test]
+    fn cert_unblock_rollback_uses_restore_op_with_mandatory_thumbprint() {
+        use parking_lot::{Mutex, RwLock};
+        use crate::core::actions::ElevatedExecutor;
+        use crate::core::types::KeepAwakeMode;
+
+        // `restore` MUST reject missing or invalid thumbprints before invoking PowerShell.
+        assert!(cert_disallowed_op_direct("restore", None, Some("AQID"), "user").is_err());
+        assert!(cert_disallowed_op_direct("restore", Some("not-a-sha1"), Some("AQID"), "user").is_err());
+        assert!(cert_disallowed_op_direct("restore", Some("AABBCCDDEE00112233445566778899AABBCCDDEE"), None, "user").is_err());
+
+        struct RecordingElevated(Mutex<Vec<ElevatedCommand>>);
+        impl ElevatedExecutor for RecordingElevated {
+            fn execute(&self, cmd: ElevatedCommand) -> AppResult<Value> {
+                self.0.lock().push(cmd);
+                Ok(json!({ "restored": true }))
+            }
+        }
+
+        let store = Store::open_in_memory().unwrap();
+        let rec = RecordingElevated(Mutex::new(Vec::new()));
+        let keep_awake = RwLock::new(KeepAwakeMode::Off);
+        let pending_power = RwLock::new(None);
+        let ctx = ExecutionContext {
+            store: &store,
+            elevated: &rec,
+            keep_awake: &keep_awake,
+            pending_power: &pending_power,
+        };
+        let tp = "AABBCCDDEE00112233445566778899AABBCCDDEE";
+        let snap = json!({
+            "thumbprint": tp,
+            "scope": "machine",
+            "certBase64": "AQIDBA==",
+            "wasWindeckTracked": false,
+        });
+
+        let (_, _, used_elev) = CertUnblockAction.rollback(&snap, &ctx).unwrap();
+        assert!(used_elev);
+        // System-revoked cert stays NOT marked as WinDeck-tracked after rollback.
+        assert!(!is_windeck_tracked_cert(&store, tp));
+        let calls = rec.0.lock();
+        assert_eq!(calls.len(), 1);
+        match &calls[0] {
+            ElevatedCommand::CertDisallowedOp {
+                op,
+                thumbprint,
+                cert_base64,
+            } => {
+                assert_eq!(op, "restore");
+                assert_eq!(thumbprint.as_deref(), Some(tp));
+                assert_eq!(cert_base64.as_deref(), Some("AQIDBA=="));
+            }
+            other => panic!("unexpected elevated command: {other:?}"),
+        }
     }
 }

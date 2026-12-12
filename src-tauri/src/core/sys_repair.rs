@@ -191,7 +191,35 @@ fn run_sfc_scannow() -> AppResult<(i32, String)> {
     Ok((code, text))
 }
 
+const MAX_REPAIR_CLEAN_DEPTH: usize = 16;
+
+fn is_safe_repair_clean_root(dir: &Path) -> bool {
+    let raw = dir.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with(r"\\") || !dir.is_absolute() {
+        return false;
+    }
+    // Reject drive roots (e.g. `C:\`) or bare roots with no parent directory.
+    if dir.parent().is_none() {
+        return false;
+    }
+    if win_util::is_reparse_point_or_symlink(dir) {
+        return false;
+    }
+    true
+}
+
 fn clear_dir_best_effort(dir: &Path) -> (u64, u64) {
+    if !is_safe_repair_clean_root(dir) {
+        return (0, 1);
+    }
+    clear_dir_best_effort_depth(dir, 0)
+}
+
+fn clear_dir_best_effort_depth(dir: &Path, depth: usize) -> (u64, u64) {
+    if depth >= MAX_REPAIR_CLEAN_DEPTH {
+        return (0, 1);
+    }
     let mut removed = 0u64;
     let mut skipped = 0u64;
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -203,17 +231,19 @@ fn clear_dir_best_effort(dir: &Path) -> (u64, u64) {
             continue;
         };
         if meta.file_type().is_symlink() {
+            skipped += 1;
             continue;
         }
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
             if (meta.file_attributes() & 0x0400) != 0 {
+                skipped += 1;
                 continue;
             }
         }
         if meta.is_dir() {
-            let (r, s) = clear_dir_best_effort(&p);
+            let (r, s) = clear_dir_best_effort_depth(&p, depth + 1);
             removed += r;
             skipped += s;
             let _ = std::fs::remove_dir(&p);
@@ -554,11 +584,15 @@ fn run_wu_reset_elevated(started: Instant, label: &str) -> SystemRepairResult {
     let mut catroot_warning = false;
 
     if *stopped_map.get("wuauserv").unwrap_or(&false) {
-        let (r1, s1) = clear_dir_best_effort(&sd_dl);
-        cleaned_sd = r1;
-        logs.push(format!(
-            "清理 SoftwareDistribution\\Download: 删除 {r1}，跳过 {s1}"
-        ));
+        if win_util::is_reparse_point_or_symlink(&sd_dl) {
+            logs.push("警告：SoftwareDistribution\\Download 为重解析点/符号链接，已安全跳过".into());
+        } else {
+            let (r1, s1) = clear_dir_best_effort(&sd_dl);
+            cleaned_sd = r1;
+            logs.push(format!(
+                "清理 SoftwareDistribution\\Download: 删除 {r1}，跳过 {s1}"
+            ));
+        }
     } else {
         logs.push("警告：wuauserv 未完全停止，已跳过清理 SoftwareDistribution\\Download".into());
     }
@@ -2221,5 +2255,19 @@ mod tests {
         );
         assert_eq!(extract_event_data_fallback(sample), "0x0000009F & test");
         assert_eq!(truncate_chars("中文截断安全测试", 4), "中文截断");
+    }
+
+    #[test]
+    fn clear_dir_best_effort_rejects_unsafe_roots_and_caps_depth() {
+        assert!(!is_safe_repair_clean_root(Path::new("")));
+        assert!(!is_safe_repair_clean_root(Path::new("relative\\dir")));
+        assert!(!is_safe_repair_clean_root(Path::new(r"C:\")));
+        assert!(!is_safe_repair_clean_root(Path::new(r"\\server\share\dir")));
+        assert_eq!(clear_dir_best_effort(Path::new(r"C:\")), (0, 1));
+        assert_eq!(clear_dir_best_effort(Path::new("relative")), (0, 1));
+        assert_eq!(
+            clear_dir_best_effort_depth(Path::new(r"C:\NonExistent"), MAX_REPAIR_CLEAN_DEPTH),
+            (0, 1)
+        );
     }
 }
