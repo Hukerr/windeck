@@ -1,15 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
+    AlertTriangle,
     BellOff,
     Check,
     Clock,
+    ExternalLink,
     FolderOpen,
     FolderPlus,
     Lock,
     Pause,
     Play,
     RefreshCw,
+    RotateCcw,
     Save,
     Shield,
     ShieldAlert,
@@ -20,7 +23,11 @@
   import CertBlockerPanel from '../components/panels/CertBlockerPanel.svelte';
   import { api, formatApiError } from '../lib/api';
   import { appStore } from '../lib/stores/app.svelte';
-  import type { RecommendedDefenderExclusion, SecuritySnapshot } from '../lib/types';
+  import type {
+    DefenderInfo,
+    RecommendedDefenderExclusion,
+    SecuritySnapshot,
+  } from '../lib/types';
 
   let secData = $state<SecuritySnapshot | null>(null);
   let loading = $state(false);
@@ -28,6 +35,8 @@
   let endHour = $state(23);
   let noAutoReboot = $state(false);
   let screenLockMins = $state(0);
+  let screenLockSaving = $state(false);
+  let privacyBusyKey = $state<string | null>(null);
   let newExclPath = $state('');
   let recExcls = $state<RecommendedDefenderExclusion[]>([]);
   let confirmUacLevel = $state<number | null>(null);
@@ -45,6 +54,19 @@
   });
 
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
+
+  let osBuildNumber = $derived.by(() => {
+    const raw = appStore.overview?.osBuild ?? '';
+    const major = parseInt(raw.split('.')[0] ?? '0', 10);
+    return Number.isFinite(major) ? major : 0;
+  });
+
+  let isWin11_24H2Plus = $derived(osBuildNumber >= 26100);
+
+  let activeHoursSpan = $derived((Number(endHour) + 24 - Number(startHour)) % 24);
+  let activeHoursValid = $derived(activeHoursSpan >= 1 && activeHoursSpan <= 18);
+
+  let anySwitchBusy = $derived(!!privacyBusyKey || !!appStore.busyLabel);
 
   const uacLevels = [
     {
@@ -77,7 +99,8 @@
     },
   ];
 
-  const privacyItems: {
+  // Strictly non-admin HKCU preference items (no UAC prompt required).
+  const nonAdminPrivacyItems: {
     key: keyof SecuritySnapshot['privacy'];
     title: string;
     desc: string;
@@ -131,27 +154,6 @@
       goodState: 'any',
     },
     {
-      key: 'bingSearchEnabled',
-      title: '开始菜单 Bing 网页搜索建议',
-      desc: '关闭后按 Win 键搜索只查本机软件和文件，速度更快、不弹网页热搜（重启桌面生效）。',
-      goodState: 'off',
-      badge: '强烈建议关闭',
-    },
-    {
-      key: 'copilotEnabled',
-      title: 'Windows Copilot AI 入口',
-      desc: '禁用系统级 Copilot 侧边栏策略（国内网络通常不可用，关闭更清爽）。',
-      goodState: 'off',
-      badge: '建议关闭',
-    },
-    {
-      key: 'recallEnabled',
-      title: 'Windows Recall AI 屏幕快照',
-      desc: '禁止系统定期截屏记录操作历史用于 AI 回溯，保护隐私与磁盘寿命。',
-      goodState: 'off',
-      badge: '隐私推荐关闭',
-    },
-    {
       key: 'explorerSyncAds',
       title: '资源管理器 OneDrive 推广横幅',
       desc: '去掉文件资源管理器顶部弹出的 OneDrive 备份/会员订阅提示条。',
@@ -173,6 +175,30 @@
     },
   ];
 
+  // Admin-policy HKCU\Software\Policies\Microsoft\Windows\* toggles (require elevation on Win11).
+  const adminUserPolicyItems: {
+    key: 'copilotEnabled' | 'recallEnabled';
+    title: string;
+    desc: string;
+    regPath: string;
+    badge: string;
+  }[] = [
+    {
+      key: 'copilotEnabled',
+      title: 'Windows Copilot AI 入口',
+      desc: '通过组策略禁用 Copilot 侧边栏入口（恢复开启时自动删除策略值，不留残留）。',
+      regPath: 'HKCU\\Software\\Policies\\Microsoft\\Windows\\WindowsCopilot\\TurnOffWindowsCopilot',
+      badge: '建议关闭',
+    },
+    {
+      key: 'recallEnabled',
+      title: 'Windows Recall AI 屏幕快照',
+      desc: '禁止系统定期截屏记录操作历史用于 AI 回溯，保护隐私与磁盘寿命（恢复时删除策略值）。',
+      regPath: 'HKCU\\Software\\Policies\\Microsoft\\Windows\\WindowsAI\\DisableAIDataAnalysis',
+      badge: '隐私推荐关闭',
+    },
+  ];
+
   const lockPresets = [
     { mins: 0, label: '不自动屏保锁屏' },
     { mins: 5, label: '5 分钟' },
@@ -182,11 +208,15 @@
     { mins: 60, label: '1 小时' },
   ];
 
+  let isCustomLockMins = $derived(
+    !lockPresets.some((lp) => lp.mins === Number(screenLockMins)),
+  );
+
   async function refresh() {
     if (!appStore.inTauri) return;
     loading = true;
     try {
-      const snap = await api.getSecuritySnapshot();
+      const snap = await api.getSecuritySnapshot(true);
       secData = snap;
       startHour = snap.windowsUpdate.activeHoursStart;
       endHour = snap.windowsUpdate.activeHoursEnd;
@@ -202,6 +232,7 @@
   }
 
   async function pauseUpdates(days: number) {
+    if (appStore.busyLabel) return;
     appStore.busyLabel = days === 0 ? '正在恢复 Windows 自动更新…' : `正在暂停更新 ${days} 天…`;
     try {
       const res = await api.executeAction('security.update.pause', { days });
@@ -215,6 +246,14 @@
   }
 
   async function saveUpdatePolicy() {
+    if (appStore.busyLabel) return;
+    if (!activeHoursValid) {
+      appStore.pushToast(
+        'warn',
+        `Windows 11 活跃时间跨度必须在 1–18 小时之间（当前为 ${activeHoursSpan} 小时）`,
+      );
+      return;
+    }
     appStore.busyLabel = '正在保存更新活跃时间与防重启策略…';
     try {
       const res = await api.executeAction('security.update.policy', {
@@ -232,6 +271,7 @@
   }
 
   async function setUacLevel(level: number) {
+    if (appStore.busyLabel) return;
     confirmUacLevel = null;
     appStore.busyLabel = '正在调整管理员确认弹窗等级…';
     try {
@@ -268,6 +308,7 @@
   }
 
   async function loadDefenderElevated() {
+    if (appStore.busyLabel) return;
     appStore.busyLabel = '正在以管理员权限读取杀毒排除目录…';
     try {
       const info = await api.queryDefenderElevated();
@@ -282,6 +323,7 @@
   }
 
   async function modifyDefenderExcl(op: 'add' | 'remove', path: string) {
+    if (appStore.busyLabel) return;
     const clean = path.trim().replace(/^"+|"+$/g, '');
     if (!clean) {
       appStore.pushToast('warn', '请输入完整的文件夹绝对路径（如 D:\\Code）');
@@ -291,7 +333,16 @@
     try {
       const res = await api.executeAction('security.defender.exclusion', { op, path: clean });
       if (op === 'add') newExclPath = '';
-      await loadDefenderElevated();
+      const after = res.after as { defender?: DefenderInfo | null } | null;
+      if (after?.defender && secData) {
+        secData = { ...secData, defender: after.defender };
+        await Promise.all([
+          appStore.refreshElevation(),
+          refreshRecExcls(after.defender.exclusionPaths),
+        ]);
+      } else {
+        await Promise.all([refresh(), appStore.refreshElevation()]);
+      }
       appStore.pushToast('ok', res.message);
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
@@ -300,17 +351,36 @@
     }
   }
 
-  async function togglePrivacy(key: string, enabled: boolean) {
+  async function togglePrivacy(key: string, enabled: boolean, isAdminPolicy = false) {
+    if (privacyBusyKey || appStore.busyLabel) return;
+    privacyBusyKey = key;
+    if (isAdminPolicy) {
+      appStore.busyLabel =
+        key === 'bingSearchEnabled' && enabled
+          ? '正在移除残留搜索策略（需管理员）…'
+          : '正在应用用户组策略（需管理员）…';
+    }
     try {
       const res = await api.executeAction('security.privacy.set', { key, enabled });
-      await refresh();
+      await Promise.all([
+        refresh(),
+        isAdminPolicy ? appStore.refreshElevation() : Promise.resolve(),
+      ]);
       appStore.pushToast('ok', res.message);
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
+    } finally {
+      privacyBusyKey = null;
+      if (isAdminPolicy) appStore.busyLabel = null;
     }
   }
 
-  async function togglePolicyTweak(key: 'telemetryMinimal' | 'deviceMetadataBlocked', enabled: boolean) {
+  async function togglePolicyTweak(
+    key: 'telemetryMinimal' | 'deviceMetadataBlocked',
+    enabled: boolean,
+  ) {
+    if (privacyBusyKey || appStore.busyLabel) return;
+    privacyBusyKey = key;
     appStore.busyLabel = '正在应用系统级隐私策略（需管理员）…';
     try {
       const res = await api.executeAction('security.policy_tweak.set', { key, enabled });
@@ -319,20 +389,26 @@
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
     } finally {
+      privacyBusyKey = null;
       appStore.busyLabel = null;
     }
   }
 
   async function saveScreenLock() {
+    if (screenLockSaving || appStore.busyLabel) return;
+    screenLockSaving = true;
     try {
+      const timeoutSecs = Math.max(0, Number(screenLockMins) || 0) * 60;
       const res = await api.executeAction('security.screen_lock.set', {
-        timeoutSecs: Math.max(0, Number(screenLockMins) || 0) * 60,
-        secure: true,
+        timeoutSecs,
+        secure: timeoutSecs > 0 ? true : (secData?.login.screenSaverSecure ?? true),
       });
       await refresh();
       appStore.pushToast('ok', res.message);
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
+    } finally {
+      screenLockSaving = false;
     }
   }
 
@@ -391,17 +467,17 @@
         </div>
 
         <div class="flex flex-wrap gap-1.5 text-[12px]">
-          <button type="button" onclick={() => void pauseUpdates(7)} disabled={!!appStore.busyLabel} class="flex items-center gap-1 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-medium text-ink hover:border-accent/50 cursor-pointer"><Pause size={12} /><span>暂停 7 天</span></button>
-          <button type="button" onclick={() => void pauseUpdates(14)} disabled={!!appStore.busyLabel} class="flex items-center gap-1 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-medium text-ink hover:border-accent/50 cursor-pointer"><Pause size={12} /><span>暂停 14 天</span></button>
-          <button type="button" onclick={() => void pauseUpdates(35)} disabled={!!appStore.busyLabel} class="flex items-center gap-1 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-medium text-ink hover:border-warn/50 cursor-pointer"><Pause size={12} /><span>暂停 35 天</span></button>
+          <button type="button" onclick={() => void pauseUpdates(7)} disabled={!!appStore.busyLabel} class="flex items-center gap-1 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-medium text-ink hover:border-accent/50 disabled:opacity-50 cursor-pointer"><Pause size={12} /><span>暂停 7 天</span></button>
+          <button type="button" onclick={() => void pauseUpdates(14)} disabled={!!appStore.busyLabel} class="flex items-center gap-1 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-medium text-ink hover:border-accent/50 disabled:opacity-50 cursor-pointer"><Pause size={12} /><span>暂停 14 天</span></button>
+          <button type="button" onclick={() => void pauseUpdates(35)} disabled={!!appStore.busyLabel} class="flex items-center gap-1 rounded-lg border border-border bg-panel-alt px-2.5 py-1.5 font-medium text-ink hover:border-warn/50 disabled:opacity-50 cursor-pointer"><Pause size={12} /><span>暂停 35 天</span></button>
           {#if secData.windowsUpdate.pausedUntil}
-            <button type="button" onclick={() => void pauseUpdates(0)} disabled={!!appStore.busyLabel} class="flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 font-medium text-accent-ink cursor-pointer"><Play size={12} /><span>立即恢复</span></button>
+            <button type="button" onclick={() => void pauseUpdates(0)} disabled={!!appStore.busyLabel} class="flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 font-medium text-accent-ink disabled:opacity-50 cursor-pointer"><Play size={12} /><span>立即恢复</span></button>
           {/if}
         </div>
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4 text-[12.5px]">
-        <div class="flex flex-wrap items-center gap-3">
+        <div class="flex flex-wrap items-center gap-2.5">
           <span class="text-ink-muted">平时用电脑的时间段（不打扰重启）：</span>
           <select bind:value={startHour} class="rounded-lg border border-border bg-surface px-2 py-1 font-mono text-ink outline-none">
             {#each Array.from({ length: 24 }, (_, i) => i) as h}
@@ -414,6 +490,11 @@
               <option value={h}>{String(h).padStart(2, '0')}:00</option>
             {/each}
           </select>
+          <span class="text-[11px] {activeHoursValid ? 'text-ink-subtle' : 'font-medium text-danger'}">
+            {activeHoursValid
+              ? `跨度 ${activeHoursSpan} 小时`
+              : `跨度 ${activeHoursSpan} 小时（Win11 限制 1–18 小时）`}
+          </span>
         </div>
 
         <label class="flex items-center gap-2 text-ink cursor-pointer">
@@ -421,23 +502,29 @@
           <span>禁止更新后在已登录时擅自自动重启</span>
         </label>
 
-        <button type="button" onclick={() => void saveUpdatePolicy()} disabled={!!appStore.busyLabel} class="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[12px] font-medium text-accent-ink cursor-pointer">
+        <button
+          type="button"
+          onclick={() => void saveUpdatePolicy()}
+          disabled={!!appStore.busyLabel || !activeHoursValid}
+          class="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[12px] font-medium text-accent-ink disabled:opacity-45 cursor-pointer"
+        >
           <Save size={13.5} /><span>保存更新策略</span>
         </button>
       </div>
     </section>
 
-    <!-- 2. Privacy & Do Not Disturb -->
+    <!-- 2A. Non-Admin Privacy & Do Not Disturb -->
     <section class="overflow-hidden rounded-xl border border-border bg-panel">
       <div class="border-b border-border px-5 py-3.5">
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <BellOff size={16} class="text-accent" />
           <h3 class="text-[14.5px] font-semibold text-ink">隐私清理、去推荐与通知勿扰</h3>
+          <span class="rounded-full bg-ok/15 px-2 py-0.5 text-[10px] font-medium text-ok">免管理员弹窗</span>
         </div>
-        <p class="text-[12px] text-ink-subtle">关掉 Windows 自带的小广告与推荐提示，免管理员弹窗，即时生效。</p>
+        <p class="text-[12px] text-ink-subtle">当前用户偏好设置，关掉 Windows 自带小广告与推荐提示，免 UAC 弹窗、即时生效。</p>
       </div>
       <div class="divide-y divide-border">
-        {#each privacyItems as item (item.key)}
+        {#each nonAdminPrivacyItems as item (item.key)}
           {@const on = secData.privacy[item.key]}
           <div class="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-panel-alt/60">
             <div class="space-y-0.5">
@@ -458,8 +545,141 @@
                 role="switch"
                 aria-checked={on}
                 aria-label={item.title}
-                onclick={() => void togglePrivacy(item.key, !on)}
-                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer {on ? 'bg-accent' : 'bg-border-strong'}"
+                disabled={anySwitchBusy}
+                onclick={() => void togglePrivacy(item.key, !on, false)}
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 cursor-pointer {on ? 'bg-accent' : 'bg-border-strong'}"
+              >
+                <span class="inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform {on ? 'translate-x-5.5' : 'translate-x-0.5'}"></span>
+              </button>
+            </div>
+          </div>
+        {/each}
+      </div>
+    </section>
+
+    <!-- 2B. Admin-Only Policy Toggles (HKCU\Software\Policies & HKLM\SOFTWARE\Policies) -->
+    <section class="overflow-hidden rounded-xl border border-border bg-panel">
+      <div class="border-b border-border px-5 py-3.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <Shield size={16} class="text-warn" />
+          <h3 class="text-[14.5px] font-semibold text-ink">Windows 组策略开关（搜索 / AI / 遥测）</h3>
+          <span class="rounded bg-warn/15 px-1.5 py-0.5 text-[10px] font-medium text-warn">需管理员权限 (UAC)</span>
+        </div>
+        <p class="text-[12px] text-ink-subtle">
+          Windows 11 已锁定 Policies 注册表分支权限，下列策略需通过管理员提权写入；恢复默认时会彻底删除策略值，不留「由组织管理」残留。
+        </p>
+      </div>
+      <div class="divide-y divide-border">
+        <!-- Taskbar / Start Bing Search Policy (26H2-safe handling) -->
+        <div class="flex flex-wrap items-center justify-between gap-4 bg-surface/35 px-5 py-3.5 hover:bg-panel-alt/60">
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[13.5px] font-semibold text-ink">开始菜单 / 任务栏网页搜索策略</span>
+              <span class="rounded bg-warn/15 px-1.5 py-0.5 text-[10px] text-warn">需管理员</span>
+              {#if !secData.privacy.bingSearchEnabled}
+                <span class="inline-flex items-center gap-1 rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-medium text-danger">
+                  <AlertTriangle size={10.5} /> 检测到禁用策略残留
+                </span>
+              {:else if isWin11_24H2Plus}
+                <span class="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">
+                  Win11 24H2/26H2 安全保护
+                </span>
+              {/if}
+            </div>
+            {#if !secData.privacy.bingSearchEnabled}
+              <p class="text-[12px] text-danger">
+                当前检测到组策略 <code class="font-mono">DisableSearchBoxSuggestions = 1</code>。在 Win11 24H2/26H2 上该策略易与 SearchHost 冲突导致任务栏搜索框失灵，建议立即移除残留策略并恢复搜索。
+              </p>
+            {:else if isWin11_24H2Plus}
+              <p class="text-[12px] text-ink-muted">
+                Win11 24H2/26H2（Build {osBuildNumber}）写入 <code class="font-mono">DisableSearchBoxSuggestions=1</code> 易导致任务栏 SearchHost 异常，已禁用写入。请改用系统原生「搜索权限」设置关闭云内容搜索与搜索亮点。
+              </p>
+            {:else}
+              <p class="text-[12px] text-ink-muted">
+                通过组策略控制搜索框网页建议；也可直接前往 Windows 原生「搜索权限」设置管理。
+              </p>
+            {/if}
+            {#if !isSimple}
+              <div class="font-mono text-[10.5px] text-ink-subtle">
+                HKCU\Software\Policies\Microsoft\Windows\Explorer\DisableSearchBoxSuggestions（不触碰受 UCPD 保护的 BingSearchEnabled）
+              </div>
+            {/if}
+          </div>
+          <div class="flex shrink-0 flex-wrap items-center gap-2">
+            {#if !secData.privacy.bingSearchEnabled}
+              <button
+                type="button"
+                disabled={anySwitchBusy}
+                onclick={() => void togglePrivacy('bingSearchEnabled', true, true)}
+                class="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-accent-ink disabled:opacity-50 cursor-pointer"
+              >
+                <RotateCcw size={13} />
+                <span>移除残留策略并恢复搜索</span>
+              </button>
+              <button
+                type="button"
+                onclick={() => appStore.navigate('system', 'repair')}
+                class="rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11.5px] text-ink-muted hover:text-ink cursor-pointer"
+              >
+                搜索急救 →
+              </button>
+            {:else if isWin11_24H2Plus}
+              <a
+                href="ms-settings:search-permissions"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-accent/50 bg-accent-soft px-3 py-1.5 text-[12px] font-medium text-accent hover:bg-accent hover:text-white"
+              >
+                <ExternalLink size={13} />
+                <span>去系统设置关闭</span>
+              </a>
+            {:else}
+              <a
+                href="ms-settings:search-permissions"
+                class="inline-flex items-center gap-1 rounded-md border border-border bg-panel px-2.5 py-1 text-[11.5px] text-ink-subtle hover:text-accent"
+              >
+                <ExternalLink size={12} />
+                <span>去系统设置关闭</span>
+              </a>
+              <span class="hidden text-[11.5px] sm:inline text-accent">已开启</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={secData.privacy.bingSearchEnabled}
+                aria-label="开始菜单 Bing 网页搜索策略"
+                disabled={anySwitchBusy}
+                onclick={() => void togglePrivacy('bingSearchEnabled', false, true)}
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 cursor-pointer bg-accent"
+              >
+                <span class="inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform translate-x-5.5"></span>
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        <!-- Admin User Policy Toggles: Copilot & Recall -->
+        {#each adminUserPolicyItems as item (item.key)}
+          {@const on = secData.privacy[item.key]}
+          <div class="flex items-center justify-between gap-4 bg-surface/35 px-5 py-3.5 hover:bg-panel-alt/60">
+            <div class="space-y-0.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[13.5px] font-semibold text-ink">{item.title}</span>
+                <span class="rounded-full bg-warn/15 px-2 py-0.5 text-[10px] font-medium text-warn">{item.badge}</span>
+                <span class="rounded bg-warn/15 px-1.5 py-0.5 text-[10px] text-warn">需管理员</span>
+              </div>
+              <p class="text-[12px] text-ink-muted">{item.desc}</p>
+              {#if !isSimple}
+                <div class="font-mono text-[10.5px] text-ink-subtle">{item.regPath}</div>
+              {/if}
+            </div>
+            <div class="flex shrink-0 items-center gap-2.5">
+              <span class="hidden text-[11.5px] sm:inline {on ? 'text-accent' : 'text-ink-subtle'}">{on ? '系统默认' : '策略已禁'}</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={on}
+                aria-label={item.title}
+                disabled={anySwitchBusy}
+                onclick={() => void togglePrivacy(item.key, !on, true)}
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 cursor-pointer {on ? 'bg-accent' : 'bg-border-strong'}"
               >
                 <span class="inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform {on ? 'translate-x-5.5' : 'translate-x-0.5'}"></span>
               </button>
@@ -489,8 +709,9 @@
               role="switch"
               aria-checked={secData.policyTweaks.telemetryMinimal}
               aria-label="将 Windows 诊断遥测上报降至最低"
+              disabled={anySwitchBusy}
               onclick={() => secData && void togglePolicyTweak('telemetryMinimal', !secData.policyTweaks.telemetryMinimal)}
-              class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer {secData.policyTweaks.telemetryMinimal ? 'bg-accent' : 'bg-border-strong'}"
+              class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 cursor-pointer {secData.policyTweaks.telemetryMinimal ? 'bg-accent' : 'bg-border-strong'}"
             >
               <span class="inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform {secData.policyTweaks.telemetryMinimal ? 'translate-x-5.5' : 'translate-x-0.5'}"></span>
             </button>
@@ -518,8 +739,9 @@
               role="switch"
               aria-checked={secData.policyTweaks.deviceMetadataBlocked}
               aria-label="禁止插硬件时自动安装厂商 App"
+              disabled={anySwitchBusy}
               onclick={() => secData && void togglePolicyTweak('deviceMetadataBlocked', !secData.policyTweaks.deviceMetadataBlocked)}
-              class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer {secData.policyTweaks.deviceMetadataBlocked ? 'bg-accent' : 'bg-border-strong'}"
+              class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 cursor-pointer {secData.policyTweaks.deviceMetadataBlocked ? 'bg-accent' : 'bg-border-strong'}"
             >
               <span class="inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform {secData.policyTweaks.deviceMetadataBlocked ? 'translate-x-5.5' : 'translate-x-0.5'}"></span>
             </button>
@@ -542,13 +764,21 @@
         <div class="space-y-1.5 pt-1 text-[12px]">
           <label class="block text-ink-muted" for="sl-mins">空闲多久后触发屏保锁屏</label>
           <select id="sl-mins" bind:value={screenLockMins} class="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-ink outline-none">
+            {#if isCustomLockMins}
+              <option value={screenLockMins}>自定义（{screenLockMins} 分钟）</option>
+            {/if}
             {#each lockPresets as lp}
               <option value={lp.mins}>{lp.label}</option>
             {/each}
           </select>
         </div>
-        <button type="button" onclick={() => void saveScreenLock()} class="w-full rounded-lg border border-border bg-panel-alt px-3 py-1.5 text-[12px] font-medium text-ink hover:border-accent cursor-pointer">
-          保存锁屏时间
+        <button
+          type="button"
+          onclick={() => void saveScreenLock()}
+          disabled={screenLockSaving || !!appStore.busyLabel}
+          class="w-full rounded-lg border border-border bg-panel-alt px-3 py-1.5 text-[12px] font-medium text-ink hover:border-accent disabled:opacity-50 cursor-pointer"
+        >
+          {screenLockSaving ? '保存中…' : '保存锁屏时间'}
         </button>
       </section>
 
@@ -577,7 +807,7 @@
                 else void setUacLevel(u.level);
               }}
               disabled={!!appStore.busyLabel}
-              class="rounded-xl border p-3 text-left transition-all cursor-pointer {cur
+              class="rounded-xl border p-3 text-left transition-all disabled:opacity-50 cursor-pointer {cur
                 ? 'border-accent bg-accent-soft ring-1 ring-accent/25'
                 : 'border-border bg-panel-alt hover:border-border-strong'}"
             >
@@ -626,7 +856,7 @@
             可以把自己信任的代码仓库或编译缓存文件夹加入白名单以提速；已内置安全锁，禁止排除整个盘符（如 <code class="font-mono">C:\</code>）或系统目录。
           </p>
         </div>
-        <button type="button" onclick={() => void loadDefenderElevated()} disabled={!!appStore.busyLabel} class="rounded-lg border border-border bg-panel-alt px-3 py-1.5 text-[12px] font-medium text-ink hover:border-accent/50 cursor-pointer">
+        <button type="button" onclick={() => void loadDefenderElevated()} disabled={!!appStore.busyLabel} class="rounded-lg border border-border bg-panel-alt px-3 py-1.5 text-[12px] font-medium text-ink hover:border-accent/50 disabled:opacity-50 cursor-pointer">
           {isSimple ? '授权查看当前白名单' : '提权刷新列表 (UAC)'}
         </button>
       </div>
@@ -634,18 +864,18 @@
       <div class="flex flex-wrap gap-2">
         <input
           bind:value={newExclPath}
-          placeholder="粘贴文件夹完整路径，例如 D:\Projects 或 C:\Users\YourName\.cargo"
+          placeholder="粘贴文件夹完整路径，例如 D:\Projects 或 C:\Users\YourName\.cargo\registry"
           class="min-w-64 flex-1 rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-[12px] text-ink outline-none focus:border-accent"
         />
         <button
           type="button"
           onclick={() => void pickDefenderFolder()}
           disabled={!!appStore.busyLabel}
-          class="flex items-center gap-1.5 rounded-lg border border-border bg-panel-alt px-3 py-1.5 text-[12px] font-medium text-ink hover:border-accent cursor-pointer"
+          class="flex items-center gap-1.5 rounded-lg border border-border bg-panel-alt px-3 py-1.5 text-[12px] font-medium text-ink hover:border-accent disabled:opacity-50 cursor-pointer"
         >
           <FolderOpen size={14} /><span>浏览…</span>
         </button>
-        <button type="button" onclick={() => void modifyDefenderExcl('add', newExclPath)} disabled={!!appStore.busyLabel} class="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[12px] font-medium text-accent-ink cursor-pointer">
+        <button type="button" onclick={() => void modifyDefenderExcl('add', newExclPath)} disabled={!!appStore.busyLabel} class="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[12px] font-medium text-accent-ink disabled:opacity-50 cursor-pointer">
           <FolderPlus size={14} /><span>加入白名单</span>
         </button>
       </div>
@@ -693,7 +923,15 @@
           {#each secData.defender.exclusionPaths as p (p)}
             <div class="flex items-center justify-between gap-3 px-4 py-2 text-[12px]">
               <span class="truncate font-mono text-ink">{p}</span>
-              <button type="button" onclick={() => void modifyDefenderExcl('remove', p)} class="shrink-0 text-ink-subtle hover:text-danger cursor-pointer" title="移除"><Trash2 size={13} /></button>
+              <button
+                type="button"
+                disabled={!!appStore.busyLabel}
+                onclick={() => void modifyDefenderExcl('remove', p)}
+                class="shrink-0 text-ink-subtle hover:text-danger disabled:opacity-40 cursor-pointer"
+                title="移除"
+              >
+                <Trash2 size={13} />
+              </button>
             </div>
           {/each}
         </div>

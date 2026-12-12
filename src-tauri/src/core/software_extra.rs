@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
@@ -31,6 +31,21 @@ const LOCKED_CORE_EXACT_OR_PREFIX: &[&str] = &[
     "microsoft.windows.shellexperiencehost",
     "microsoft.windows.startmenuexperiencehost",
     "microsoft.windows.search",
+    // Win11 24H2/25H2/26H2 core Search, Start, Widgets, WinUI 3, IME, Language & Runtime packages
+    "microsoft.bingsearch",
+    "microsoft.startexperiencesapp",
+    "microsoft.widgetsplatformruntime",
+    "microsoftcorporationii.winappruntime",
+    "microsoft.winappruntime.ddlm",
+    "microsoft.languageexperiencepack",
+    "microsoft.ink.handwriting",
+    "microsoft.applicationcompatibilityenhancements",
+    "microsoftwindows.crossdevice",
+    "microsoftcorporationii.windowssubsystemforlinux",
+    "microsoft.xboxgamecallableui",
+    "microsoft.gamingservices",
+    "microsoft.winget.client",
+    "microsoft.microsoftedgedevtoolsclient",
     "microsoft.lockapp",
     "microsoft.accountscontrol",
     "microsoft.aad.brokerplugin",
@@ -53,7 +68,7 @@ const LOCKED_CORE_EXACT_OR_PREFIX: &[&str] = &[
     "microsoft.microsoftedgewebview",
     "microsoft.microsoftedge.stable",
     "microsoft.ecapp",
-    "microsoft.asyncTextService",
+    "microsoft.asynctextservice",
     "microsoft.vclibs",
     "microsoft.ui.xaml",
     "microsoft.net.native",
@@ -65,7 +80,7 @@ const LOCKED_CORE_EXACT_OR_PREFIX: &[&str] = &[
     "microsoftwindows.undockeddevkit",
     "windows.immersivecontrolpanel",
     "windows.printdialog",
-    "windows.cbsPreview",
+    "windows.cbspreview",
     "c5e2524a-ea46-4f67-841f-6a9465d9d515", // File Explorer UWP
     "e2a4f912-2574-4a75-9bb0-0d023378592b", // App Resolver UX
     "f46d4000-fd22-4db4-ac8e-4e1ddde828fe", // Add Folders Dialog
@@ -77,7 +92,6 @@ const UWP_CATALOG: &[UwpMeta] = &[
     UwpMeta { prefix: "microsoft.copilot", display_name: "Microsoft Copilot", category: "AI / 推广", tier: "safe", desc: "微软内置 AI 侧边栏应用，国内网络通常无法直接使用，卸载不影响系统。", store_id: Some("9NHT9RB2F4HD") },
     UwpMeta { prefix: "microsoft.bingnews", display_name: "微软资讯 (News)", category: "资讯 / 推广", tier: "safe", desc: "预装新闻聚合应用，经常在后台推送与刷新，安全可删。", store_id: Some("9WZDNCRFHVFW") },
     UwpMeta { prefix: "microsoft.bingweather", display_name: "微软天气 (Weather)", category: "资讯 / 推广", tier: "safe", desc: "预装天气应用，平时不用可安全卸载（不影响网页查天气）。", store_id: Some("9WZDNCRFJ3Q2") },
-    UwpMeta { prefix: "microsoft.bingsearch", display_name: "Bing 网页搜索扩展", category: "资讯 / 推广", tier: "safe", desc: "向 Windows 搜索栏提供必应网页推荐结果，安全可删。", store_id: None },
     UwpMeta { prefix: "microsoft.bingfinance", display_name: "微软财经 (Money)", category: "资讯 / 推广", tier: "safe", desc: "预装股票财经应用，不用可安全卸载。", store_id: None },
     UwpMeta { prefix: "microsoft.bingsports", display_name: "微软体育 (Sports)", category: "资讯 / 推广", tier: "safe", desc: "预装体育新闻应用，不用可安全卸载。", store_id: None },
     UwpMeta { prefix: "microsoft.microsoftsolitairecollection", display_name: "微软纸牌合集", category: "娱乐 / 游戏", tier: "safe", desc: "预装休闲纸牌游戏（含广告内购），安全可删。", store_id: Some("9WZDNCRFHWD2") },
@@ -86,10 +100,8 @@ const UWP_CATALOG: &[UwpMeta] = &[
     UwpMeta { prefix: "microsoft.microsoftofficehub", display_name: "Microsoft 365 (Office 中心)", category: "办公 / 推广", tier: "safe", desc: "引导订阅 Office 365 的启动壳，不影响本地已装的 Office/WPS。", store_id: Some("9WZDNCRD29V9") },
     UwpMeta { prefix: "microsoft.outlookforwindows", display_name: "新版 Outlook 邮件", category: "办公 / 推广", tier: "safe", desc: "网页封装版免费邮箱客户端（带广告），不用可安全卸载。", store_id: Some("9NRX63209R7B") },
     UwpMeta { prefix: "microsoft.windowscommunicationsapps", display_name: "邮件和日历", category: "办公 / 推广", tier: "safe", desc: "旧版系统内置邮件与日历，不用可安全卸载。", store_id: None },
-    UwpMeta { prefix: "microsoftteams", display_name: "Microsoft Teams (个人版)", category: "社交 / 办公", tier: "safe", desc: "预装聊天会议软件，日常不用可安全卸载。", store_id: Some("XP8BT8DW290MPQ") },
-    UwpMeta { prefix: "msteams", display_name: "Microsoft Teams", category: "社交 / 办公", tier: "safe", desc: "微软会议聊天软件，不用可安全卸载。", store_id: Some("XP8BT8DW290MPQ") },
+    UwpMeta { prefix: "microsoftteams", display_name: "Microsoft Teams (个人版)", category: "社交 / 办公", tier: "safe", desc: "预装个人版聊天会议软件，日常不用可安全卸载。", store_id: Some("XP8BT8DW290MPQ") },
     UwpMeta { prefix: "microsoft.todos", display_name: "Microsoft To Do", category: "办公 / 推广", tier: "safe", desc: "微软待办清单应用，不用可安全卸载。", store_id: Some("9NBLGGH5R558") },
-    UwpMeta { prefix: "microsoft.microsoftstickynotes", display_name: "微软便笺 (Sticky Notes)", category: "预装工具", tier: "safe", desc: "桌面便利贴，不用可安全卸载。", store_id: Some("9NBLGGH4QGHW") },
     UwpMeta { prefix: "microsoft.windowsfeedbackhub", display_name: "反馈中心 (Feedback Hub)", category: "系统附属", tier: "safe", desc: "向微软提交 Bug 反馈的工具，平时很少用到。", store_id: Some("9NBLGGH4R32N") },
     UwpMeta { prefix: "microsoft.gethelp", display_name: "获取帮助 (Get Help)", category: "系统附属", tier: "safe", desc: "微软在线客服与引导助手，安全可删。", store_id: Some("9PKDZBMV1H3T") },
     UwpMeta { prefix: "microsoft.getstarted", display_name: "入门提示 (Tips)", category: "资讯 / 推广", tier: "safe", desc: "Win11 新手引导与弹窗提示应用，安全可删。", store_id: Some("9WZDNCRDTBJJ") },
@@ -100,9 +112,6 @@ const UWP_CATALOG: &[UwpMeta] = &[
     UwpMeta { prefix: "microsoft.windowsmaps", display_name: "Windows 地图", category: "资讯 / 推广", tier: "safe", desc: "内置离线地图（国内数据较旧），安全可删。", store_id: Some("9WZDNCRDTBVB") },
     UwpMeta { prefix: "microsoft.549981c3f5f10", display_name: "Cortana (小娜)", category: "AI / 推广", tier: "safe", desc: "已停服的旧版微软语音助手，推荐卸载。", store_id: None },
     UwpMeta { prefix: "microsoft.yourphone", display_name: "手机连接 (Phone Link)", category: "预装工具", tier: "safe", desc: "连接安卓/iPhone 同步短信与通知的后台应用，不用可删。", store_id: Some("9NMPJ99VJBWV") },
-    UwpMeta { prefix: "microsoft.windowsalarms", display_name: "时钟与闹钟", category: "预装工具", tier: "safe", desc: "专注时段、秒表与闹钟，不用可卸载。", store_id: Some("9WZDNCRFJ3PR") },
-    UwpMeta { prefix: "microsoft.windowssoundrecorder", display_name: "录音机", category: "预装工具", tier: "safe", desc: "简易麦克风录音工具，不用可卸载。", store_id: Some("9WZDNCRFHWKN") },
-    UwpMeta { prefix: "microsoft.zunemusic", display_name: "媒体播放器 (Media Player)", category: "影音 / 娱乐", tier: "safe", desc: "内置音视频播放器，常用 PotPlayer/VLC 可卸载。", store_id: Some("9WZDNCRFJ3PT") },
     UwpMeta { prefix: "microsoft.zunevideo", display_name: "电影和电视", category: "影音 / 娱乐", tier: "safe", desc: "旧版视频播放器，安全可删。", store_id: Some("9WZDNCRFJ3P2") },
     UwpMeta { prefix: "microsoft.mixedreality.portal", display_name: "混合现实门户", category: "娱乐 / 游戏", tier: "safe", desc: "VR 头显门户（已弃用），不用可安全卸载。", store_id: None },
     UwpMeta { prefix: "microsoft.microsoftjournal", display_name: "Microsoft Journal", category: "办公 / 推广", tier: "safe", desc: "手写笔笔记软件，台式机可安全卸载。", store_id: Some("9N318R854RHH") },
@@ -111,12 +120,17 @@ const UWP_CATALOG: &[UwpMeta] = &[
     UwpMeta { prefix: "spotifyab.spotifymusic", display_name: "Spotify 音乐", category: "影音 / 娱乐", tier: "safe", desc: "商店预装音乐客户端，不用可卸载。", store_id: Some("9NCBCSZSJRSB") },
     UwpMeta { prefix: "disney", display_name: "Disney+ 推广应用", category: "影音 / 娱乐", tier: "safe", desc: "预装流媒体快捷应用，安全可删。", store_id: None },
     UwpMeta { prefix: "bytedance", display_name: "TikTok / 字节预装应用", category: "资讯 / 推广", tier: "safe", desc: "预装推广应用，不用可卸载。", store_id: None },
+    UwpMeta { prefix: "microsoft.xboxspeechtotextoverlay", display_name: "Xbox 语音转文字", category: "娱乐 / 游戏", tier: "safe", desc: "Xbox 辅助语音字幕组件，不用可删。", store_id: None },
+    // Caution: useful built-in tools / user-data apps / work apps / codecs / OEM panels
+    UwpMeta { prefix: "msteams", display_name: "Microsoft Teams (工作/学校版)", category: "社交 / 办公", tier: "caution", desc: "新版微软会议与工作协同客户端，确认工作/学校不使用后再卸载。", store_id: Some("XP8BT8DW290MPQ") },
+    UwpMeta { prefix: "microsoft.microsoftstickynotes", display_name: "微软便笺 (Sticky Notes)", category: "常用工具", tier: "caution", desc: "桌面便利贴（可能存有本地未同步笔记），确认已备份或不用后再卸载。", store_id: Some("9NBLGGH4QGHW") },
+    UwpMeta { prefix: "microsoft.zunemusic", display_name: "媒体播放器 (Media Player)", category: "影音 / 娱乐", tier: "caution", desc: "Win11 默认音视频播放器，常用 PotPlayer/VLC 且无需系统默认播放器时可卸载。", store_id: Some("9WZDNCRFJ3PT") },
+    UwpMeta { prefix: "microsoft.windowsalarms", display_name: "时钟与闹钟", category: "常用工具", tier: "caution", desc: "内置专注时段、秒表、计时器与闹钟工具，确认不用后再卸载。", store_id: Some("9WZDNCRFJ3PR") },
+    UwpMeta { prefix: "microsoft.windowssoundrecorder", display_name: "录音机", category: "常用工具", tier: "caution", desc: "系统自带麦克风录音工具，确认不用后再卸载。", store_id: Some("9WZDNCRFHWKN") },
     UwpMeta { prefix: "microsoft.xbox.tcui", display_name: "Xbox Live 界面组件", category: "娱乐 / 游戏", tier: "caution", desc: "若不玩 XGP/微软商店联机游戏（如地平线/Minecraft）可删；玩则建议保留。", store_id: None },
     UwpMeta { prefix: "microsoft.xboxgamingoverlay", display_name: "Xbox Game Bar (Win+G)", category: "娱乐 / 游戏", tier: "caution", desc: "游戏浮层与录屏工具；部分双 CCD/大小核调度或游戏录屏可能用到。", store_id: Some("9NZKPSTSNW4P") },
     UwpMeta { prefix: "microsoft.gamingapp", display_name: "Xbox 客户端", category: "娱乐 / 游戏", tier: "caution", desc: "XGP 与微软商店游戏启动器，不玩 XGP 可卸载。", store_id: Some("9MV0B5HZVK9Z") },
-    UwpMeta { prefix: "microsoft.xboxspeechtotextoverlay", display_name: "Xbox 语音转文字", category: "娱乐 / 游戏", tier: "safe", desc: "Xbox 辅助语音字幕组件，不用可删。", store_id: None },
     UwpMeta { prefix: "microsoft.xboxidentityprovider", display_name: "Xbox 账号登录组件", category: "娱乐 / 游戏", tier: "caution", desc: "玩 Minecraft/XGP/微软商店游戏登录必需，玩游戏请保留。", store_id: Some("9WZDNCRD1HKW") },
-    // Caution: useful built-in tools / codecs / OEM panels
     UwpMeta { prefix: "microsoft.windows.photos", display_name: "Windows 照片", category: "常用工具", tier: "caution", desc: "系统默认看图软件，除非已装 Honeyview/ImageGlass 等替代品否则建议保留。", store_id: Some("9WZDNCRFJBH4") },
     UwpMeta { prefix: "microsoft.windowscalculator", display_name: "Windows 计算器", category: "常用工具", tier: "caution", desc: "轻量高频自带计算器，建议保留。", store_id: Some("9WZDNCRFHVN5") },
     UwpMeta { prefix: "microsoft.windowscamera", display_name: "相机 (Camera)", category: "常用工具", tier: "caution", desc: "自带摄像头拍照录像工具，无摄像头可卸载。", store_id: Some("9WZDNCRFJBBG") },
@@ -134,14 +148,15 @@ const UWP_CATALOG: &[UwpMeta] = &[
     UwpMeta { prefix: "nvidiacorp.nvidiacontrolpanel", display_name: "NVIDIA 控制面板", category: "硬件控制", tier: "caution", desc: "N 卡驱动核心设置面板，强烈建议保留。", store_id: Some("9NF8H0H7WMLT") },
     UwpMeta { prefix: "realteksemiconductorcorp.realtekaudiocontrol", display_name: "Realtek 音频控制台", category: "硬件控制", tier: "caution", desc: "主板声卡控制台（前后插孔/均衡器），建议保留。", store_id: None },
     UwpMeta { prefix: "appup.intelgraphicsexperience", display_name: "Intel 显卡控制中心", category: "硬件控制", tier: "caution", desc: "核显控制面板，建议保留。", store_id: Some("9PLFNLNT3G5G") },
-    UwpMeta { prefix: "b9ecedc6.armourycrate", display_name: "华硕 Armoury Crate (奥创)", category: "硬件控制", tier: "caution", desc: "华硕主板灯效/驱动套件，如不用建议改用官方卸载工具清理。", store_id: None },
+    UwpMeta { prefix: "appup.intelarcsoftware", display_name: "Intel Arc 控制中心", category: "硬件控制", tier: "caution", desc: "Intel 锐炫显卡控制面板，建议保留。", store_id: None },
+    UwpMeta { prefix: "b9eced6f.armourycrate", display_name: "华硕 Armoury Crate (奥创)", category: "硬件控制", tier: "caution", desc: "华硕主板灯效/驱动套件，如不用建议改用官方卸载工具清理。", store_id: None },
 ];
 
 pub fn is_locked_uwp_name(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     LOCKED_CORE_EXACT_OR_PREFIX
         .iter()
-        .any(|p| lower == p.to_ascii_lowercase() || lower.starts_with(&p.to_ascii_lowercase()))
+        .any(|p| lower == *p || lower.starts_with(p))
 }
 
 pub fn validate_package_full_name(raw: &str) -> AppResult<String> {
@@ -164,27 +179,82 @@ pub fn validate_package_full_name(raw: &str) -> AppResult<String> {
     Ok(clean.to_string())
 }
 
-fn classify_uwp(name: &str, non_removable: bool, sig_kind: &str) -> (&'static str, &'static str, String, String, String, Option<String>) {
+fn classify_uwp(
+    name: &str,
+    non_removable: bool,
+    sig_kind: &str,
+) -> (&'static str, &'static str, String, String, String, Option<String>) {
     let lower = name.to_ascii_lowercase();
-    let is_core = non_removable || sig_kind.eq_ignore_ascii_case("System") || is_locked_uwp_name(&lower);
+    let is_core = non_removable
+        || sig_kind.eq_ignore_ascii_case("System")
+        || is_locked_uwp_name(&lower);
     if is_core {
         let friendly = if lower.contains("windowsstore") {
-            ("Microsoft Store (微软商店)".into(), "安装和恢复系统内置应用的官方商店，已锁定保护。".into())
-        } else if lower.contains("desktopappinstaller") {
-            ("应用安装程序 (WinGet)".into(), "提供 WinGet 命令行与 .msix 安装支持，已锁定保护。".into())
+            (
+                "Microsoft Store (微软商店)".into(),
+                "安装和恢复系统内置应用的官方商店，已锁定保护。".into(),
+            )
+        } else if lower.contains("desktopappinstaller") || lower.starts_with("microsoft.winget.") {
+            (
+                "应用安装程序 (WinGet)".into(),
+                "提供 WinGet 命令行与 .msix 安装支持，已锁定保护。".into(),
+            )
         } else if lower.contains("sechealthui") {
-            ("Windows 安全中心".into(), "系统防火墙与 Defender 界面，已锁定保护。".into())
+            (
+                "Windows 安全中心".into(),
+                "系统防火墙与 Defender 界面，已锁定保护。".into(),
+            )
+        } else if lower.starts_with("microsoft.bingsearch") {
+            (
+                "Windows 搜索提供程序 (BingSearch)".into(),
+                "Win11 24H2/26H2 任务栏 SearchHost 核心依赖包，卸载会导致搜索框异常，已锁定保护。".into(),
+            )
+        } else if lower.starts_with("microsoft.startexperiencesapp") {
+            (
+                "Windows 开始菜单体验组件".into(),
+                "Win11 开始菜单核心体验组件，已锁定保护。".into(),
+            )
+        } else if lower.starts_with("microsoftcorporationii.winappruntime")
+            || lower.starts_with("microsoft.winappruntime.ddlm")
+        {
+            (
+                "Windows App Runtime (WinUI 3 运行时)".into(),
+                "Win11 现代内置应用与系统组件共享的 WinUI 3 运行时，已锁定保护。".into(),
+            )
+        } else if lower.starts_with("microsoftcorporationii.windowssubsystemforlinux") {
+            (
+                "适用于 Linux 的 Windows 子系统 (WSL2)".into(),
+                "微软商店版 WSL2 内核与发行版运行时，已锁定保护。".into(),
+            )
+        } else if lower.starts_with("microsoft.languageexperiencepack") {
+            (
+                "Windows 系统语言体验包".into(),
+                "当前系统界面显示语言资源包，已锁定保护。".into(),
+            )
+        } else if lower.starts_with("microsoft.widgetsplatformruntime") {
+            (
+                "Windows 小组件平台运行时".into(),
+                "系统小组件与桌面宿主运行时，已锁定保护。".into(),
+            )
         } else {
             (
                 name.rsplit('.').next().unwrap_or(name).to_string(),
-                "Windows 系统关键运行组件，卸载会导致开始菜单、商店或桌面异常，已锁定保护。".into(),
+                "Windows 系统关键运行组件，卸载会导致开始菜单、搜索、商店或桌面异常，已锁定保护。"
+                    .into(),
             )
         };
-        return ("locked", "核心锁定", friendly.0, "系统核心".into(), friendly.1, None);
+        return (
+            "locked",
+            "核心锁定",
+            friendly.0,
+            "系统核心".into(),
+            friendly.1,
+            None,
+        );
     }
 
     for m in UWP_CATALOG {
-        if lower == m.prefix || lower.starts_with(m.prefix) {
+        if lower == m.prefix || lower.starts_with(&format!("{}.", m.prefix)) {
             let tier_label = match m.tier {
                 "safe" => "安全可删",
                 "caution" => "谨慎卸载",
@@ -196,18 +266,34 @@ fn classify_uwp(name: &str, non_removable: bool, sig_kind: &str) -> (&'static st
                 m.display_name.into(),
                 m.category.into(),
                 m.desc.into(),
-                m.store_id.map(|id| format!("ms-windows-store://pdp/?productid={id}")),
+                m.store_id
+                    .map(|id| format!("ms-windows-store://pdp/?productid={id}")),
             );
         }
     }
 
     let short = name.rsplit('.').next().unwrap_or(name).to_string();
     let (tier, tier_label, desc) = if lower.starts_with("microsoft.xbox") {
-        ("caution", "谨慎卸载", "Xbox 游戏相关组件；不玩微软商店游戏可卸载。".into())
-    } else if lower.starts_with("microsoft.") {
-        ("caution", "谨慎卸载", "微软商店/系统附加应用，确认日常不用后再卸载。".into())
+        (
+            "caution",
+            "谨慎卸载",
+            "Xbox 游戏相关组件；不玩微软商店游戏可卸载。".into(),
+        )
+    } else if lower.starts_with("microsoft.")
+        || lower.starts_with("microsoftcorporationii.")
+        || lower.starts_with("microsoftwindows.")
+    {
+        (
+            "caution",
+            "谨慎卸载",
+            "微软商店/系统附加应用，确认日常不用后再卸载。".into(),
+        )
     } else {
-        ("caution", "第三方商店应用", "通过 Microsoft Store 或厂商驱动安装的 UWP 应用。".into())
+        (
+            "caution",
+            "第三方商店应用",
+            "通过 Microsoft Store 或厂商驱动安装的 UWP 应用。".into(),
+        )
     };
     (tier, tier_label, short, "其他应用".into(), desc, None)
 }
@@ -258,7 +344,7 @@ pub fn list_uwp_apps() -> AppResult<Vec<UwpAppItem>> {
             "卸载后随时可在 Microsoft Store 一键重新免费安装。".into()
         } else {
             format!(
-                "PowerShell 尝试恢复：Get-AppxPackage -AllUsers *{name}* | ForEach {{ Add-AppxPackage -DisableDevelopmentMode -Register \"$($_.InstallLocation)\\AppXManifest.xml\" }}"
+                "PowerShell 尝试恢复（仅限未勾选 -AllUsers 时）：Get-AppxPackage -AllUsers *{name}* | ForEach {{ Add-AppxPackage -DisableDevelopmentMode -Register \"$($_.InstallLocation)\\AppXManifest.xml\" }}"
             )
         };
         items.push(UwpAppItem {
@@ -293,16 +379,31 @@ pub fn list_uwp_apps() -> AppResult<Vec<UwpAppItem>> {
 
 pub fn remove_uwp_direct(package_full_name: &str, all_users: bool) -> AppResult<Value> {
     let clean = validate_package_full_name(package_full_name)?;
-    let q = win_util::ps_quote(&clean)?;
+    let pkg_expr = win_util::ps_utf8_expr(&clean);
+    let locked_ps: Vec<String> = LOCKED_CORE_EXACT_OR_PREFIX
+        .iter()
+        .map(|p| format!("'{p}'"))
+        .collect();
     let flag = if all_users { " -AllUsers" } else { "" };
     let ps = format!(
         r#"
-$pkg = Get-AppxPackage{flag} | Where-Object {{ $_.PackageFullName -eq {q} }} | Select-Object -First 1
+$target = {pkg_expr}
+$locked = @({locked_list})
+$pkg = Get-AppxPackage{flag} | Where-Object {{ $_.PackageFullName -eq $target }} | Select-Object -First 1
 if (-not $pkg) {{ throw "未找到该应用包（可能已卸载）" }}
-if ($pkg.NonRemovable -or [string]$pkg.SignatureKind -eq 'System') {{ throw "安全拦截：该应用为系统不可移除核心组件" }}
+if ($pkg.NonRemovable -or $pkg.IsFramework -or $pkg.IsResourcePackage -or [string]$pkg.SignatureKind -eq 'System') {{
+  throw "安全拦截：该应用为系统不可移除或框架/资源核心组件"
+}}
+$pkgLower = ([string]$pkg.Name).Trim().ToLowerInvariant()
+foreach ($p in $locked) {{
+  if ($pkgLower -eq $p -or $pkgLower.StartsWith($p)) {{
+    throw "安全拦截：$($pkg.Name) 属于 Windows 核心系统组件，已锁定禁止卸载"
+  }}
+}}
 Remove-AppxPackage -Package $pkg.PackageFullName{flag} -ErrorAction Stop
 [pscustomobject]@{{ ok=$true; removed=$pkg.PackageFullName; name=$pkg.Name }} | ConvertTo-Json -Compress
-"#
+"#,
+        locked_list = locked_ps.join(",")
     );
     let out = win_util::run_powershell_utf8(&ps)?;
     if out.code != 0 {
@@ -384,28 +485,82 @@ impl ActionHandler for UwpRemoveAction {
 
 // ==================== One-Click DriverStore Export Backup ====================
 
-pub fn validate_export_dir(raw: &str) -> AppResult<String> {
-    let clean = raw.trim().trim_matches('"').trim();
-    if clean.is_empty() || clean.len() > 230 || clean.chars().any(char::is_control) {
-        return Err(AppError::InvalidInput("驱动备份目录路径不合法".into()));
-    }
-    let p = Path::new(clean);
-    if !p.is_absolute() {
-        return Err(AppError::InvalidInput("请选择完整的绝对路径目录".into()));
-    }
-    let norm = clean.trim_end_matches(['\\', '/']).to_ascii_lowercase();
+fn normalize_lower_path_for_guard(p: &str) -> String {
+    p.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+fn check_not_protected_system_write_dir(canon_str: &str) -> AppResult<()> {
+    let norm = normalize_lower_path_for_guard(canon_str);
     if norm.len() <= 2 && norm.ends_with(':') {
         return Err(AppError::InvalidInput(
-            "请新建一个子文件夹存放驱动备份（例如 D:\\DriversBackup），避免散落在磁盘根目录".into(),
+            "请新建一个子文件夹存放备份（例如 D:\\DriversBackup），避免散落在磁盘根目录".into(),
         ));
     }
-    if norm.starts_with(r"c:\windows")
-        || norm.starts_with(r"c:\program files")
-        || norm == r"c:\users"
-    {
-        return Err(AppError::InvalidInput("禁止将驱动备份写入系统核心目录".into()));
+
+    let mut protected_prefixes: Vec<String> = vec![
+        r"c:\windows".into(),
+        r"c:\program files".into(),
+        r"c:\program files (x86)".into(),
+        r"c:\programdata".into(),
+    ];
+    for env_key in ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
+        if let Ok(v) = std::env::var(env_key) {
+            let n = normalize_lower_path_for_guard(&v);
+            if !n.is_empty() {
+                protected_prefixes.push(n);
+            }
+        }
     }
-    Ok(clean.to_string())
+    if protected_prefixes
+        .iter()
+        .any(|p| norm == *p || norm.starts_with(&format!(r"{p}\")))
+    {
+        return Err(AppError::InvalidInput(
+            "安全保护：禁止将备份或导出文件写入 Windows 系统核心目录".into(),
+        ));
+    }
+
+    let mut exact_forbidden: Vec<String> = vec![r"c:\users".into()];
+    if let Ok(sys_drive) = std::env::var("SystemDrive") {
+        let d = normalize_lower_path_for_guard(&sys_drive);
+        if d.len() == 2 && d.ends_with(':') {
+            exact_forbidden.push(format!(r"{d}\users"));
+        }
+    }
+    if exact_forbidden.iter().any(|p| norm == *p) {
+        return Err(AppError::InvalidInput(
+            "安全保护：禁止将备份直接写入 Users 根目录".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_export_dir(raw: &str) -> AppResult<String> {
+    let clean = raw.trim().trim_matches('"').trim();
+    if clean.is_empty() || clean.len() > 230 {
+        return Err(AppError::InvalidInput("驱动备份目录路径不合法".into()));
+    }
+    let normalized = win_util::canonical_safe_path(clean, false)?;
+    let norm_str = normalized.to_string_lossy().into_owned();
+    check_not_protected_system_write_dir(&norm_str)?;
+
+    // If the directory already exists, resolve any symlink/junction and re-verify!
+    if normalized.exists() {
+        if win_util::is_reparse_point_or_symlink(&normalized) {
+            return Err(AppError::InvalidInput(
+                "安全保护：拒绝将备份写入符号链接或目录联接点".into(),
+            ));
+        }
+        let canon = win_util::canonical_safe_path(&norm_str, true)?;
+        let canon_str = canon.to_string_lossy().into_owned();
+        check_not_protected_system_write_dir(&canon_str)?;
+        return Ok(canon_str);
+    }
+
+    Ok(norm_str)
 }
 
 pub fn export_drivers_direct(dest_dir: &str) -> AppResult<Value> {
@@ -414,28 +569,53 @@ pub fn export_drivers_direct(dest_dir: &str) -> AppResult<Value> {
     std::fs::create_dir_all(&path)
         .map_err(|e| AppError::System(format!("无法创建备份目录 {clean}: {e}")))?;
 
-    let out = win_util::run_hidden_oem("pnputil.exe", &["/export-driver", "*", &clean])?;
+    // Re-verify resolved canonical path after creation (blocks TOCTOU / pre-existing junctions).
+    if win_util::is_reparse_point_or_symlink(&path) {
+        return Err(AppError::InvalidInput(
+            "安全保护：拒绝将驱动备份写入符号链接或目录联接点".into(),
+        ));
+    }
+    let canon = win_util::canonical_safe_path(&clean, true)?;
+    let canon_str = canon.to_string_lossy().into_owned();
+    check_not_protected_system_write_dir(&canon_str)?;
+
+    let pre_existing: HashSet<String> = std::fs::read_dir(&canon)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().is_dir())
+                .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let out = win_util::run_hidden_oem("pnputil.exe", &["/export-driver", "*", &canon_str])?;
     if out.code != 0 && out.code != 259 {
-        // pnputil occasionally returns non-zero if 1 unsigned driver skips, check if dirs were written.
-        let folder_count = std::fs::read_dir(&path)
-            .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).count())
-            .unwrap_or(0);
-        if folder_count == 0 {
-            return Err(AppError::System(format!(
-                "导出驱动失败（返回码 {}）：{} {}",
-                out.code,
-                out.stdout.trim(),
-                out.stderr.trim()
-            )));
+        return Err(AppError::System(format!(
+            "导出驱动失败（返回码 {}）：{} {}",
+            out.code,
+            out.stdout.trim(),
+            out.stderr.trim()
+        )));
+    }
+
+    let mut total_folders = 0usize;
+    let mut newly_exported = 0usize;
+    if let Ok(rd) = std::fs::read_dir(&canon) {
+        for ent in rd.flatten() {
+            if ent.path().is_dir() {
+                total_folders += 1;
+                let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
+                if !pre_existing.contains(&name) {
+                    newly_exported += 1;
+                }
+            }
         }
     }
-    let folder_count = std::fs::read_dir(&path)
-        .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).count())
-        .unwrap_or(0);
-    let (total_bytes, file_count) = win_util::dir_size_limited(&path, 5, 100_000);
+    let (total_bytes, file_count) = win_util::dir_size_limited(&canon, 5, 100_000);
     Ok(json!({
-        "destDir": clean,
-        "driverFolders": folder_count,
+        "destDir": canon_str,
+        "driverFolders": total_folders,
+        "newlyExportedFolders": newly_exported,
         "fileCount": file_count,
         "totalBytes": total_bytes,
         "exitCode": out.code,
@@ -450,7 +630,9 @@ impl ActionHandler for DriverExportAction {
             id: "software.driver.export".into(),
             module: "software".into(),
             title: "一键备份全部第三方驱动".into(),
-            description: "通过 pnputil /export-driver 导出本机已安装的第三方硬件驱动包，方便重装系统恢复".into(),
+            description:
+                "通过 pnputil /export-driver 导出本机已安装的第三方硬件驱动包，方便重装系统恢复"
+                    .into(),
             risk: RiskLevel::Safe,
             requires_elevation: true,
             reversible: false,
@@ -485,9 +667,9 @@ impl ActionHandler for DriverExportAction {
                 .as_str()
                 .ok_or_else(|| AppError::InvalidInput("请选择备份目标文件夹".into()))?,
         )?;
-        let res = ctx
-            .elevated
-            .execute(ElevatedCommand::DriverStoreExport { dest_dir: dest.clone() })?;
+        let res = ctx.elevated.execute(ElevatedCommand::DriverStoreExport {
+            dest_dir: dest.clone(),
+        })?;
         let folders = res["driverFolders"].as_u64().unwrap_or(0);
         let mb = res["totalBytes"].as_u64().unwrap_or(0) as f64 / (1024.0 * 1024.0);
         Ok((
@@ -502,21 +684,18 @@ impl ActionHandler for DriverExportAction {
 
 pub fn validate_json_export_path(raw: &str) -> AppResult<String> {
     let clean = raw.trim().trim_matches('"').trim();
-    if clean.is_empty() || clean.len() > 240 || clean.chars().any(char::is_control) {
+    if clean.is_empty() || clean.len() > 240 {
         return Err(AppError::InvalidInput("文件路径不合法".into()));
     }
-    let p = Path::new(clean);
-    if !p.is_absolute() {
-        return Err(AppError::InvalidInput("请提供完整的绝对路径".into()));
+    let normalized = win_util::canonical_safe_path(clean, false)?;
+    let norm_str = normalized.to_string_lossy().into_owned();
+    if !norm_str.to_ascii_lowercase().ends_with(".json") {
+        return Err(AppError::InvalidInput(
+            "WinGet 清单文件必须为 .json 格式".into(),
+        ));
     }
-    if !clean.to_ascii_lowercase().ends_with(".json") {
-        return Err(AppError::InvalidInput("WinGet 清单文件必须为 .json 格式".into()));
-    }
-    let norm = clean.to_ascii_lowercase();
-    if norm.starts_with(r"c:\windows") {
-        return Err(AppError::InvalidInput("禁止写入系统目录".into()));
-    }
-    Ok(clean.to_string())
+    check_not_protected_system_write_dir(&norm_str)?;
+    Ok(norm_str)
 }
 
 pub fn parse_winget_export_json(
@@ -628,7 +807,8 @@ impl ActionHandler for WingetExportAction {
             id: "software.winget.export".into(),
             module: "software".into(),
             title: "导出已装软件装机清单 (WinGet)".into(),
-            description: "通过 winget export 生成 JSON 软件清单，重装系统后可一键批量勾选装回".into(),
+            description:
+                "通过 winget export 生成 JSON 软件清单，重装系统后可一键批量勾选装回".into(),
             risk: RiskLevel::Safe,
             requires_elevation: false,
             reversible: false,
@@ -645,19 +825,14 @@ impl ActionHandler for WingetExportAction {
                 .as_str()
                 .ok_or_else(|| AppError::InvalidInput("请选择保存文件夹".into()))?,
         )?;
-        let fname = format!(
-            "winget-apps-{}.json",
-            chrono::Local::now().format("%Y%m%d-%H%M%S")
-        );
-        let full = PathBuf::from(&dir).join(fname);
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
-            summary: format!("导出本机 WinGet 软件清单至 {}", full.display()),
+            summary: format!("导出本机 WinGet 软件清单至目录 {dir}"),
             requires_elevation: false,
             risk: RiskLevel::Safe,
             before: json!({}),
-            after: json!({ "path": full.to_string_lossy() }),
+            after: json!({ "destDir": dir }),
             changed: true,
         })
     }
@@ -718,11 +893,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn uwp_validator_blocks_core_and_shell_injection() {
-        assert!(validate_package_full_name("Microsoft.WindowsStore_22401.1401.0.0_x64__8wekyb3d8bbwe").is_err());
-        assert!(validate_package_full_name("Microsoft.DesktopAppInstaller_1.24.0_x64__8wekyb3d8bbwe").is_err());
+    fn uwp_validator_blocks_core_win11_26h2_packages_and_injection() {
+        for locked_pkg in [
+            "Microsoft.WindowsStore_22401.1401.0.0_x64__8wekyb3d8bbwe",
+            "Microsoft.DesktopAppInstaller_1.24.0_x64__8wekyb3d8bbwe",
+            "Microsoft.BingSearch_1.1.25.0_x64__8wekyb3d8bbwe",
+            "Microsoft.StartExperiencesApp_1.2504.0.0_x64__8wekyb3d8bbwe",
+            "Microsoft.WidgetsPlatformRuntime_1.6.1.0_x64__8wekyb3d8bbwe",
+            "MicrosoftCorporationII.WinAppRuntime.Main.1.5_5001.178.1908.0_x64__8wekyb3d8bbwe",
+            "MicrosoftCorporationII.WinAppRuntime.Singleton_5001.178.1908.0_x64__8wekyb3d8bbwe",
+            "Microsoft.WinAppRuntime.DDLM.5001.178.1908-x6_5001.178.1908.0_x64__8wekyb3d8bbwe",
+            "Microsoft.LanguageExperiencePackzh-CN_26100.1.1.0_neutral__8wekyb3d8bbwe",
+            "Microsoft.Ink.Handwriting.zh-CN.1.0_0.1.0.0_x64__8wekyb3d8bbwe",
+            "Microsoft.ApplicationCompatibilityEnhancements_1.24.0.0_x64__8wekyb3d8bbwe",
+            "MicrosoftWindows.CrossDevice_1.2501.0.0_x64__cw5n1h2txyewy",
+            "MicrosoftCorporationII.WindowsSubsystemForLinux_2.4.11.0_x64__8wekyb3d8bbwe",
+            "Microsoft.XboxGameCallableUI_1000.26100.1.0_neutral_neutral_cw5n1h2txyewy",
+            "Microsoft.GamingServices_25.95.0.0_x64__8wekyb3d8bbwe",
+            "Microsoft.Winget.Client_1.9.0.0_x64__8wekyb3d8bbwe",
+            "Microsoft.MicrosoftEdgeDevToolsClient_1000.26100.1.0_neutral_neutral_8wekyb3d8bbwe",
+        ] {
+            assert!(
+                validate_package_full_name(locked_pkg).is_err(),
+                "expected {locked_pkg} to be locked"
+            );
+        }
         assert!(validate_package_full_name("foo; calc.exe").is_err());
-        assert!(validate_package_full_name("Microsoft.BingNews_4.55.62231.0_x64__8wekyb3d8bbwe").is_ok());
+        assert!(
+            validate_package_full_name("Microsoft.BingNews_4.55.62231.0_x64__8wekyb3d8bbwe")
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn uwp_catalog_boundary_tiers_and_microsoft_prefixes() {
+        // BingSearch must be locked, never in safe catalog.
+        let (tier, _, _, _, _, _) = classify_uwp("Microsoft.BingSearch", false, "Store");
+        assert_eq!(tier, "locked");
+
+        // Dot-boundary prevents unrelated user apps starting with "bytedance" or "disney" from being marked safe.
+        let (tier_bd_other, _, _, _, _, _) =
+            classify_uwp("ByteDancePte.CapCutDesktop", false, "Store");
+        assert_eq!(tier_bd_other, "caution");
+        let (tier_bd_exact, _, _, _, _, _) = classify_uwp("ByteDance.TikTok", false, "Store");
+        assert_eq!(tier_bd_exact, "safe");
+        let (tier_dis_other, _, _, _, _, _) = classify_uwp("DisneyPlusCustomApp", false, "Store");
+        assert_eq!(tier_dis_other, "caution");
+
+        // Moved from safe -> caution
+        for pkg in [
+            "MSTeams",
+            "Microsoft.MicrosoftStickyNotes",
+            "Microsoft.ZuneMusic",
+            "Microsoft.WindowsAlarms",
+            "Microsoft.WindowsSoundRecorder",
+        ] {
+            let (t, _, _, _, _, _) = classify_uwp(pkg, false, "Store");
+            assert_eq!(t, "caution", "expected {pkg} to be caution");
+        }
+
+        // Fixed Armoury Crate typo
+        let (t_ac, _, name_ac, _, _, _) = classify_uwp("B9ECED6F.ArmouryCrate", false, "Store");
+        assert_eq!(t_ac, "caution");
+        assert!(name_ac.contains("Armoury Crate"));
+
+        // MicrosoftCorporationII.* and MicrosoftWindows.* are not labeled as 第三方商店应用
+        let (_, lbl_corp, _, _, _, _) =
+            classify_uwp("MicrosoftCorporationII.SomeHelper", false, "Store");
+        assert_eq!(lbl_corp, "谨慎卸载");
+        let (_, lbl_mw, _, _, _, _) =
+            classify_uwp("MicrosoftWindows.SomeUtility", false, "Store");
+        assert_eq!(lbl_mw, "谨慎卸载");
     }
 
     #[test]
@@ -747,9 +988,17 @@ mod tests {
     }
 
     #[test]
-    fn export_dir_rejects_drive_root_and_windows() {
+    fn export_dir_rejects_drive_root_windows_and_bypasses() {
         assert!(validate_export_dir("C:\\").is_err());
+        assert!(validate_export_dir("D:/").is_err());
         assert!(validate_export_dir("C:\\Windows\\System32").is_err());
-        assert!(validate_export_dir("D:\\Backups\\Drivers").is_ok());
+        assert!(validate_export_dir("C:/Windows").is_err());
+        assert!(validate_export_dir("C:\\Users\\..\\Windows\\Temp").is_err());
+        assert!(validate_export_dir(r"\\?\C:\Windows").is_err());
+        assert!(validate_export_dir("C:\\ProgramData\\Test").is_err());
+        assert_eq!(
+            validate_export_dir("d:/Backups/Drivers/").unwrap(),
+            r"D:\Backups\Drivers"
+        );
     }
 }

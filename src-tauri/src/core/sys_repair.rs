@@ -1,5 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local};
 use serde_json::{json, Value};
@@ -73,11 +74,18 @@ const REPAIR_OPS: &[RepairMeta] = &[
         preview: "临时重启资源管理器，清空损坏的桌面图标与缩略图缓存数据库（解决图标变白纸）",
     },
     RepairMeta {
+        op: "taskbar_search_repair",
+        label: "修复任务栏搜索 (SearchHost)",
+        needs_elevation: true,
+        risk: RiskLevel::Elevated,
+        preview: "清理残留的搜索禁用策略、恢复 Windows Search 服务、重新注册 SearchHost / BingSearch 组件并清理搜索缓存（修复 Win11 任务栏搜索打不开或无响应）",
+    },
+    RepairMeta {
         op: "wu_reset",
         label: "重置 Windows 更新组件缓存",
         needs_elevation: true,
         risk: RiskLevel::High,
-        preview: "停止更新服务、清理 SoftwareDistribution\\Download 与 catroot2 缓存并重新启动服务（修复更新卡死/报错）",
+        preview: "安全停止更新相关服务并核验已停止后，清理 SoftwareDistribution\\Download、备份重命名 catroot2 并校验所有服务重启恢复",
     },
 ];
 
@@ -86,6 +94,36 @@ fn find_repair_meta(op: &str) -> AppResult<&'static RepairMeta> {
         .iter()
         .find(|m| m.op == op)
         .ok_or_else(|| AppError::InvalidInput(format!("不支持的系统修复项: {op}")))
+}
+
+fn is_valid_windows_sid(sid: &str) -> bool {
+    sid.starts_with("S-1-")
+        && sid.len() >= 7
+        && sid.len() <= 128
+        && sid[4..]
+            .split('-')
+            .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Parses `ElevatedCommand::SystemRepairOp { op }`, allowing an optional `|<user_sid>` suffix
+/// strictly for `"taskbar_search_repair"` so Phase 1 can clean the invoking user's HKU hive under OTS UAC.
+pub fn parse_repair_op_and_sid(raw_op: &str) -> AppResult<(&str, Option<&str>)> {
+    let trimmed = raw_op.trim();
+    if let Some((base, sid)) = trimmed.split_once('|') {
+        if base != "taskbar_search_repair" {
+            return Err(AppError::InvalidInput(format!(
+                "修复项 {base} 不接受附加 SID 参数"
+            )));
+        }
+        let clean_sid = sid.trim();
+        if !is_valid_windows_sid(clean_sid) {
+            return Err(AppError::InvalidInput(format!(
+                "无效的用户 SID 参数: {clean_sid}"
+            )));
+        }
+        return Ok((base, Some(clean_sid)));
+    }
+    Ok((trimmed, None))
 }
 
 fn truncate_output(raw: &str, max_chars: usize) -> String {
@@ -188,6 +226,19 @@ fn clear_dir_best_effort(dir: &Path) -> (u64, u64) {
     (removed, skipped)
 }
 
+fn is_explorer_running_in_current_session() -> bool {
+    let cur_sid = win_util::current_session_id();
+    win_util::list_processes_basic(false).into_iter().any(|p| {
+        if !p.name.eq_ignore_ascii_case("explorer.exe") {
+            return false;
+        }
+        match (cur_sid, win_util::process_session_id(p.pid)) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
+    })
+}
+
 pub fn rebuild_icon_cache_local() -> AppResult<SystemRepairResult> {
     let started = Instant::now();
     let local = std::env::var("LOCALAPPDATA")
@@ -195,14 +246,18 @@ pub fn rebuild_icon_cache_local() -> AppResult<SystemRepairResult> {
     let local_path = PathBuf::from(&local);
     let explorer_dir = local_path.join(r"Microsoft\Windows\Explorer");
 
-    let _ = win_util::run_hidden_oem("taskkill.exe", &["/F", "/IM", "explorer.exe"]);
-    std::thread::sleep(std::time::Duration::from_millis(600));
+    let _ = win_util::run_hidden_oem_timeout(
+        "taskkill.exe",
+        &["/F", "/IM", "explorer.exe"],
+        Duration::from_secs(10),
+    );
+    std::thread::sleep(Duration::from_millis(600));
 
     let mut deleted = 0u64;
     let mut skipped = 0u64;
 
     let legacy = local_path.join("IconCache.db");
-    if legacy.exists() {
+    if legacy.exists() && !win_util::is_reparse_point_or_symlink(&legacy) {
         if std::fs::remove_file(&legacy).is_ok() {
             deleted += 1;
         } else {
@@ -212,11 +267,15 @@ pub fn rebuild_icon_cache_local() -> AppResult<SystemRepairResult> {
 
     if let Ok(rd) = std::fs::read_dir(&explorer_dir) {
         for ent in rd.flatten() {
+            let p = ent.path();
+            if win_util::is_reparse_point_or_symlink(&p) {
+                continue;
+            }
             let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
             if (name.starts_with("iconcache") || name.starts_with("thumbcache"))
                 && name.ends_with(".db")
             {
-                if std::fs::remove_file(ent.path()).is_ok() {
+                if std::fs::remove_file(&p).is_ok() {
                     deleted += 1;
                 } else {
                     skipped += 1;
@@ -225,80 +284,156 @@ pub fn rebuild_icon_cache_local() -> AppResult<SystemRepairResult> {
         }
     }
 
-    // Relaunch explorer.exe cleanly (never leave user without desktop shell).
-    let _ = std::process::Command::new("explorer.exe").spawn();
-    let elapsed = started.elapsed().as_secs();
-    let summary = format!(
-        "已重启桌面并清理 {deleted} 个图标/缩略图缓存文件{}",
-        if skipped > 0 {
-            format!("（跳过 {skipped} 个占用文件，桌面会自动重建图标）")
-        } else {
-            "（桌面正在自动重建图标）".into()
+    // Wait briefly to see if Winlogon AutoRestartShell already relaunched Explorer;
+    // otherwise relaunch strictly at Medium Integrity Level (never elevated Explorer!).
+    std::thread::sleep(Duration::from_millis(400));
+    let mut exit_code = 0i32;
+    let shell_note = if is_explorer_running_in_current_session() {
+        "检测到系统已自动重新拉起 explorer.exe（避免重复弹出窗口）".to_string()
+    } else {
+        match win_util::launch_explorer_medium_il() {
+            Ok(()) => "已以标准权限 (Medium IL) 重新拉起 explorer.exe".to_string(),
+            Err(e) => {
+                exit_code = 1;
+                format!("警告：自动重启 explorer.exe 失败（{e}），请按 Ctrl+Shift+Esc 打开任务管理器运行 explorer.exe")
+            }
         }
-    );
+    };
+
+    let elapsed = started.elapsed().as_secs();
+    let summary = if exit_code != 0 {
+        format!("已清理 {deleted} 个缓存文件，但重新拉起桌面失败（请手动在任务管理器运行 explorer.exe）")
+    } else {
+        format!(
+            "已重启桌面并清理 {deleted} 个图标/缩略图缓存文件{}",
+            if skipped > 0 {
+                format!("（跳过 {skipped} 个占用文件，桌面会自动重建图标）")
+            } else {
+                "（桌面正在自动重建图标）".into()
+            }
+        )
+    };
     Ok(SystemRepairResult {
         op: "icon_cache_rebuild".into(),
         label: "重建图标与缩略图缓存".into(),
-        exit_code: 0,
+        exit_code,
         elapsed_secs: elapsed,
-        summary: summary.clone(),
+        summary,
         output: format!(
-            "清理目录: {}\n已删除缓存库: {deleted}\n已跳过占用文件: {skipped}\n已重新拉起 explorer.exe",
+            "清理目录: {}\n已删除缓存库: {deleted}\n已跳过占用文件: {skipped}\n{shell_note}",
             explorer_dir.display()
         ),
         reboot_recommended: false,
     })
 }
 
+/// Determines whether a repair tool's exit code & output genuinely recommend a reboot.
+/// Never triggers on read-only ops or negative phrases ("无需重新启动" / "restart is not required" / "no reboot").
+pub fn detect_reboot_recommended(op: &str, code: i32, output: &str) -> bool {
+    if code == 3010 {
+        return true;
+    }
+    if matches!(op, "dism_check" | "dism_scan" | "winsxs_analyze") {
+        return false;
+    }
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        let is_negative = line.contains("无需重新启动")
+            || line.contains("不需要重新启动")
+            || line.contains("不必重新启动")
+            || line.contains("不用重新启动")
+            || line.contains("无需重启")
+            || lower.contains("restart is not required")
+            || lower.contains("reboot is not required")
+            || lower.contains("no restart")
+            || lower.contains("no reboot")
+            || lower.contains("not require a restart")
+            || lower.contains("not require a reboot")
+            || lower.contains("without restarting");
+        if is_negative {
+            continue;
+        }
+        let is_positive = line.contains("需要重新启动")
+            || line.contains("请重新启动")
+            || line.contains("重新启动计算机")
+            || line.contains("重新启动系统")
+            || line.contains("将在下次重新启动时生效")
+            || line.contains("建议重启")
+            || lower.contains("restart required")
+            || lower.contains("reboot required")
+            || lower.contains("restart the computer")
+            || lower.contains("restart windows")
+            || lower.contains("must restart")
+            || lower.contains("next time you reboot");
+        if is_positive {
+            return true;
+        }
+    }
+    false
+}
+
 fn summarize_repair_output(op: &str, code: i32, output: &str) -> (String, bool) {
     let lower = output.to_ascii_lowercase();
-    let reboot = code == 3010
-        || output.contains("重新启动")
-        || lower.contains("restart")
-        || lower.contains("reboot");
+    let reboot = detect_reboot_recommended(op, code, output);
     let summary = match op {
         "dism_check" => {
-            if output.contains("未检测到组件存储损坏") || lower.contains("no component store corruption") {
+            if code != 0 {
+                format!("DISM 快速体检未成功（返回码 {code}），请展开输出查看详情。")
+            } else if output.contains("未检测到组件存储损坏")
+                || lower.contains("no component store corruption")
+            {
                 "系统映像健康，未检测到组件存储损坏。".into()
             } else if output.contains("可修复") || lower.contains("repairable") {
                 "检测到组件存储可修复问题，建议继续执行「DISM 修复系统映像」。".into()
-            } else if code == 0 {
-                "DISM 快速体检已完成，请展开查看详情。".into()
             } else {
-                format!("DISM 快速体检返回码 {code}，请查看输出详情。")
+                "DISM 快速体检已完成，请展开查看详情。".into()
             }
         }
         "dism_scan" => {
-            if output.contains("未检测到组件存储损坏") || lower.contains("no component store corruption") {
+            if code != 0 {
+                format!("DISM 深度扫描未成功（返回码 {code}），请展开输出查看详情。")
+            } else if output.contains("未检测到组件存储损坏")
+                || lower.contains("no component store corruption")
+            {
                 "深度扫描完成：系统映像完好无损。".into()
             } else if output.contains("可修复") || lower.contains("repairable") {
                 "深度扫描发现损坏（可修复），建议执行「DISM 修复系统映像」。".into()
-            } else if code == 0 {
-                "DISM 深度扫描已完成。".into()
             } else {
-                format!("DISM 深度扫描返回码 {code}。")
+                "DISM 深度扫描已完成。".into()
             }
         }
         "dism_restore" => {
             if code == 0 || code == 3010 {
                 "DISM 映像修复已完成，建议顺手再跑一次 SFC 校验或重启电脑。".into()
             } else {
-                format!("DISM 修复返回码 {code}（可能是网络访问 Windows Update 受阻，请展开详情）。")
+                format!(
+                    "DISM 修复未成功（返回码 {code}，可能是网络访问 Windows Update 受阻，请展开详情）。"
+                )
             }
         }
         "sfc_scan" => {
-            if output.contains("未找到任何完整性冲突") || lower.contains("did not find any integrity violations") {
-                "SFC 校验完成：所有系统文件完整，未发现损坏。".into()
+            if output.contains("无法修复") || lower.contains("unable to fix") {
+                format!("SFC 发现部分文件无法直接修复（返回码 {code}），建议先执行「DISM 修复系统映像」再重试 SFC。")
             } else if output.contains("成功修复") || lower.contains("successfully repaired") {
                 "SFC 已发现损坏的系统文件并成功修复，建议重启电脑生效。".into()
-            } else if output.contains("无法修复") || lower.contains("unable to fix") {
-                "SFC 发现部分文件无法直接修复，建议先执行「DISM 修复系统映像」再重试 SFC。".into()
+            } else if code != 0 && code != 3010 {
+                format!("SFC 扫描未成功结束（返回码 {code}），请展开查看详细输出。")
+            } else if output.contains("未找到任何完整性冲突")
+                || lower.contains("did not find any integrity violations")
+            {
+                "SFC 校验完成：所有系统文件完整，未发现损坏。".into()
             } else {
                 format!("SFC 扫描结束（返回码 {code}），请查看详细输出。")
             }
         }
         "winsxs_analyze" => {
-            if output.contains("组件存储清理建议: 是")
+            if code != 0 {
+                format!("WinSxS 分析未成功（返回码 {code}），请展开输出查看详情。")
+            } else if output.contains("组件存储清理建议: 是")
                 || output.contains("组件存储清理建议 : 是")
                 || lower.contains("cleanup recommended : yes")
             {
@@ -316,29 +451,705 @@ fn summarize_repair_output(op: &str, code: i32, output: &str) -> (String, bool) 
             if code == 0 || code == 3010 {
                 "WinSxS 旧更新组件清理已完成。".into()
             } else {
-                format!("WinSxS 清理返回码 {code}，请查看输出详情。")
+                format!("WinSxS 清理未成功（返回码 {code}），请展开输出查看详情。")
             }
         }
-        _ => format!("操作完成（返回码 {code}）。"),
+        _ => {
+            if code == 0 || code == 3010 {
+                format!("操作完成（返回码 {code}）。")
+            } else {
+                format!("操作未完全成功（返回码 {code}），请展开查看详细输出。")
+            }
+        }
     };
     (summary, reboot)
 }
 
+/// Queries live Windows service `(state, start_mode)` via Win32 SCM (`services::enum_services_native`).
+fn query_service_info_native(service_name: &str) -> Option<(String, String)> {
+    #[cfg(windows)]
+    {
+        let list = crate::core::services::enum_services_native().ok()?;
+        list.into_iter()
+            .find(|(name, ..)| name.eq_ignore_ascii_case(service_name))
+            .map(|(_, _, _, state, start_raw, ..)| (state, start_raw))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = service_name;
+        None
+    }
+}
+
+fn wait_for_service_state(service_name: &str, wanted_states: &[&str], timeout: Duration) -> Option<String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let cur = query_service_info_native(service_name).map(|(st, _)| st);
+        if let Some(ref st) = cur {
+            if wanted_states.iter().any(|w| st.eq_ignore_ascii_case(w)) {
+                return cur;
+            }
+        } else {
+            return None;
+        }
+        if Instant::now() >= deadline {
+            return cur;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn run_wu_reset_elevated(started: Instant, label: &str) -> SystemRepairResult {
+    let mut logs = Vec::new();
+    let stop_order = ["UsoSvc", "bits", "wuauserv", "cryptsvc"];
+    let start_order = ["cryptsvc", "bits", "wuauserv", "UsoSvc"];
+
+    // Capture initial running services so we know which ones must recover cleanly.
+    let mut was_running: HashMap<&str, bool> = HashMap::new();
+    for &svc in &stop_order {
+        let running = query_service_info_native(svc)
+            .map(|(st, _)| st.eq_ignore_ascii_case("Running"))
+            .unwrap_or(false);
+        was_running.insert(svc, running);
+    }
+
+    let mut stopped_map: HashMap<&str, bool> = HashMap::new();
+    for &svc in &stop_order {
+        match query_service_info_native(svc) {
+            None => {
+                logs.push(format!("stop {svc}: 服务不存在，已跳过"));
+                stopped_map.insert(svc, true);
+            }
+            Some((ref st, _)) if st.eq_ignore_ascii_case("Stopped") => {
+                logs.push(format!("stop {svc}: 已处于停止状态"));
+                stopped_map.insert(svc, true);
+            }
+            Some(_) => {
+                let r = win_util::run_hidden_oem_timeout(
+                    "net.exe",
+                    &["stop", svc, "/y"],
+                    Duration::from_secs(20),
+                );
+                let final_st =
+                    wait_for_service_state(svc, &["Stopped"], Duration::from_secs(10));
+                let is_stopped = final_st
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("Stopped"));
+                stopped_map.insert(svc, is_stopped);
+                logs.push(format!(
+                    "stop {svc}: {} -> SCM状态={}",
+                    r.map(|o| format!("code {}", o.code))
+                        .unwrap_or_else(|e| e.to_string()),
+                    final_st.as_deref().unwrap_or("Unknown")
+                ));
+            }
+        }
+    }
+
+    let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let sd_dl = PathBuf::from(&sysroot).join(r"SoftwareDistribution\Download");
+    let cat2 = PathBuf::from(&sysroot).join(r"System32\catroot2");
+
+    let mut cleaned_sd = 0u64;
+    let mut catroot_warning = false;
+
+    if *stopped_map.get("wuauserv").unwrap_or(&false) {
+        let (r1, s1) = clear_dir_best_effort(&sd_dl);
+        cleaned_sd = r1;
+        logs.push(format!(
+            "清理 SoftwareDistribution\\Download: 删除 {r1}，跳过 {s1}"
+        ));
+    } else {
+        logs.push("警告：wuauserv 未完全停止，已跳过清理 SoftwareDistribution\\Download".into());
+    }
+
+    // CRITICAL: Only rename `catroot2` -> `catroot2.bak.<ts>` when `cryptsvc` is VERIFIED STOPPED via SCM!
+    // Never delete individual files inside catroot2 while cryptsvc is running (corrupts ESE signature catalog).
+    if *stopped_map.get("cryptsvc").unwrap_or(&false) {
+        if cat2.exists() {
+            if win_util::is_reparse_point_or_symlink(&cat2) {
+                catroot_warning = true;
+                logs.push("警告：System32\\catroot2 为重解析点/符号链接，已安全跳过".into());
+            } else {
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let bak = PathBuf::from(&sysroot).join(format!(r"System32\catroot2.bak.{ts}"));
+                match std::fs::rename(&cat2, &bak) {
+                    Ok(()) => {
+                        logs.push(format!(
+                            "已安全重命名 System32\\catroot2 -> {}（Windows 将自动重建全新签名目录库）",
+                            bak.display()
+                        ));
+                    }
+                    Err(e) => {
+                        catroot_warning = true;
+                        logs.push(format!(
+                            "警告：重命名 System32\\catroot2 失败（{e}），已完整保留原目录未做破坏性删除"
+                        ));
+                    }
+                }
+            }
+        } else {
+            logs.push("System32\\catroot2 目录不存在，无需重置".into());
+        }
+    } else {
+        catroot_warning = true;
+        logs.push(
+            "警告：cryptsvc 服务未能完全停止，为防止损坏 Windows 签名目录数据库，已跳过 System32\\catroot2"
+                .into(),
+        );
+    }
+
+    let mut failed_restarts: Vec<&str> = Vec::new();
+    for &svc in &start_order {
+        let Some((cur_st, start_mode)) = query_service_info_native(svc) else {
+            continue;
+        };
+        if start_mode.eq_ignore_ascii_case("Disabled") {
+            logs.push(format!("start {svc}: 服务当前为禁用状态，跳过启动"));
+            continue;
+        }
+        let must_run = matches!(svc, "cryptsvc" | "wuauserv")
+            || *was_running.get(svc).unwrap_or(&false);
+        if cur_st.eq_ignore_ascii_case("Running") {
+            logs.push(format!("start {svc}: 已处于运行状态"));
+            continue;
+        }
+        let r = win_util::run_hidden_oem_timeout(
+            "net.exe",
+            &["start", svc],
+            Duration::from_secs(25),
+        );
+        let final_st = wait_for_service_state(
+            svc,
+            &["Running", "Start Pending"],
+            Duration::from_secs(8),
+        );
+        let is_up = final_st.as_deref().is_some_and(|s| {
+            s.eq_ignore_ascii_case("Running") || s.eq_ignore_ascii_case("Start Pending")
+        });
+        logs.push(format!(
+            "start {svc}: {} -> SCM状态={}",
+            r.map(|o| format!("code {}", o.code))
+                .unwrap_or_else(|e| e.to_string()),
+            final_st.as_deref().unwrap_or("Unknown")
+        ));
+        if must_run && !is_up {
+            failed_restarts.push(svc);
+        }
+    }
+
+    let exit_code = if failed_restarts.is_empty() { 0 } else { 1 };
+    let summary = if !failed_restarts.is_empty() {
+        format!(
+            "Windows 更新缓存重置未完全成功：以下关键服务重启失败（{}），请展开详情或重启电脑。",
+            failed_restarts.join(", ")
+        )
+    } else if catroot_warning {
+        format!(
+            "已清理更新下载缓存（{cleaned_sd} 个文件）并恢复更新服务（注意：catroot2 已跳过或保留，详情见输出）。"
+        )
+    } else {
+        format!(
+            "已安全重置 Windows 更新缓存（清理下载缓存 {cleaned_sd} 个文件并安全备份重建 catroot2），更新服务已全部恢复运行。"
+        )
+    };
+
+    SystemRepairResult {
+        op: "wu_reset".into(),
+        label: label.into(),
+        exit_code,
+        elapsed_secs: started.elapsed().as_secs(),
+        summary,
+        output: logs.join("\n"),
+        reboot_recommended: true,
+    }
+}
+
+const SEARCH_APPX_NAMES: [&str; 5] = [
+    "MicrosoftWindows.Client.CBS",
+    "Microsoft.Windows.StartMenuExperienceHost",
+    "Microsoft.StartExperiencesApp",
+    "Microsoft.Windows.Search",
+    "Microsoft.BingSearch",
+];
+
+fn query_search_appx_manifests(all_users: bool) -> HashMap<String, String> {
+    let flag = if all_users { " -AllUsers" } else { "" };
+    let names_ps = SEARCH_APPX_NAMES
+        .iter()
+        .map(|n| format!("'{n}'"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let ps = format!(
+        r#"
+$targets = @({names_ps})
+$list = @(Get-AppxPackage{flag} -ErrorAction SilentlyContinue |
+  Where-Object {{ $targets -contains $_.Name -and $_.InstallLocation }} |
+  ForEach-Object {{
+    [PSCustomObject]@{{
+      name = [string]$_.Name
+      loc = [string]$_.InstallLocation
+    }}
+  }})
+@($list) | ConvertTo-Json -Compress
+"#
+    );
+    let mut map = HashMap::new();
+    let Ok(out) = win_util::run_powershell_utf8_timeout(&ps, Duration::from_secs(45)) else {
+        return map;
+    };
+    let trimmed = out.stdout.trim();
+    if trimmed.is_empty() || trimmed == "null" {
+        return map;
+    }
+    let vals: Vec<Value> = match serde_json::from_str::<Value>(trimmed) {
+        Ok(Value::Array(a)) => a,
+        Ok(v @ Value::Object(_)) => vec![v],
+        _ => Vec::new(),
+    };
+    for v in vals {
+        let name = v["name"].as_str().unwrap_or("").trim();
+        let loc = v["loc"].as_str().unwrap_or("").trim();
+        if !name.is_empty() && !loc.is_empty() {
+            let manifest = Path::new(loc).join("AppXManifest.xml");
+            if manifest.is_file() {
+                map.entry(name.to_ascii_lowercase())
+                    .or_insert_with(|| manifest.to_string_lossy().into_owned());
+            }
+        }
+    }
+    map
+}
+
+/// Phase 1 (Elevated) of `taskbar_search_repair`:
+/// 1. Delete `DisableSearchBoxSuggestions` in HKCU, caller `HKEY_USERS\<sid>`, and HKLM Policies (NEVER writes 0; NEVER touches UCPD `BingSearchEnabled`).
+/// 2. Restore `WSearch` service from Disabled/Stopped.
+/// 3. Query `-AllUsers` staged Appx manifests (read-only) to hand off to non-elevated Phase 2.
+fn taskbar_search_repair_phase1_elevated(caller_sid: Option<&str>) -> AppResult<Value> {
+    let mut logs: Vec<String> = vec!["=== 阶段 1：提权清理搜索策略与恢复 WSearch 服务 ===".into()];
+    let mut policy_ok = true;
+
+    #[cfg(windows)]
+    {
+        use crate::core::types::RegHive;
+        use crate::core::win_util::reg;
+
+        const HKCU_POL: &str = r"Software\Policies\Microsoft\Windows\Explorer";
+        const HKLM_POL: &str = r"SOFTWARE\Policies\Microsoft\Windows\Explorer";
+        const VAL: &str = "DisableSearchBoxSuggestions";
+
+        let hkcu_had = reg::read_dword(RegHive::Hkcu, HKCU_POL, VAL, false).is_some();
+        match reg::delete_value(RegHive::Hkcu, HKCU_POL, VAL, false) {
+            Ok(()) => {
+                if hkcu_had {
+                    logs.push("已删除 HKCU\\...\\Explorer\\DisableSearchBoxSuggestions".into());
+                } else {
+                    logs.push("HKCU\\...\\Explorer\\DisableSearchBoxSuggestions 未设置（正常）".into());
+                }
+            }
+            Err(e) => {
+                policy_ok = false;
+                logs.push(format!("清理 HKCU DisableSearchBoxSuggestions 失败: {e}"));
+            }
+        }
+
+        if let Some(sid) = caller_sid {
+            let worker_sid = win_util::current_user_sid_string();
+            if worker_sid.as_deref() != Some(sid) {
+                let hku_had = reg::read_dword_hkuser(sid, HKCU_POL, VAL)
+                    .ok()
+                    .flatten()
+                    .is_some();
+                match reg::delete_value_hkuser(sid, HKCU_POL, VAL) {
+                    Ok(()) => {
+                        if hku_had {
+                            logs.push(format!(
+                                "已删除 HKEY_USERS\\{sid}\\...\\Explorer\\DisableSearchBoxSuggestions"
+                            ));
+                        } else {
+                            logs.push(format!(
+                                "HKEY_USERS\\{sid}\\...\\Explorer\\DisableSearchBoxSuggestions 未设置（正常）"
+                            ));
+                        }
+                    }
+                    Err(e) => {
+                        policy_ok = false;
+                        logs.push(format!(
+                            "清理 HKEY_USERS\\{sid} DisableSearchBoxSuggestions 失败: {e}"
+                        ));
+                    }
+                }
+            }
+        }
+
+        if let Some(hklm_val) = reg::read_dword(RegHive::Hklm, HKLM_POL, VAL, false) {
+            match reg::delete_value(RegHive::Hklm, HKLM_POL, VAL, false) {
+                Ok(()) => logs.push(format!(
+                    "已删除 HKLM\\...\\Explorer\\DisableSearchBoxSuggestions（原值 {hklm_val}）"
+                )),
+                Err(e) => {
+                    policy_ok = false;
+                    logs.push(format!("清理 HKLM DisableSearchBoxSuggestions 失败: {e}"));
+                }
+            }
+        } else {
+            logs.push("HKLM\\...\\Explorer\\DisableSearchBoxSuggestions 未设置（正常）".into());
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = caller_sid;
+    }
+
+    // Step 2: Restore WSearch service if Disabled or Stopped.
+    let mut wsearch_ok = true;
+    match query_service_info_native("WSearch") {
+        Some((state, start_mode)) => {
+            if start_mode.eq_ignore_ascii_case("Disabled") {
+                match win_util::run_hidden_oem_timeout(
+                    "sc.exe",
+                    &["config", "WSearch", "start=", "delayed-auto"],
+                    Duration::from_secs(15),
+                ) {
+                    Ok(o) if o.code == 0 => {
+                        logs.push("已将 WSearch 启动类型从「已禁用」恢复为「自动（延迟启动）」".into());
+                    }
+                    Ok(o) => {
+                        wsearch_ok = false;
+                        logs.push(format!("恢复 WSearch 启动类型失败（code {}）", o.code));
+                    }
+                    Err(e) => {
+                        wsearch_ok = false;
+                        logs.push(format!("恢复 WSearch 启动类型失败: {e}"));
+                    }
+                }
+            } else {
+                logs.push(format!("WSearch 启动类型正常 ({start_mode})"));
+            }
+
+            if !state.eq_ignore_ascii_case("Running")
+                && !state.eq_ignore_ascii_case("Start Pending")
+            {
+                let start_res = win_util::run_hidden_oem_timeout(
+                    "sc.exe",
+                    &["start", "WSearch"],
+                    Duration::from_secs(20),
+                );
+                let final_st = wait_for_service_state(
+                    "WSearch",
+                    &["Running", "Start Pending"],
+                    Duration::from_secs(8),
+                );
+                let up = final_st.as_deref().is_some_and(|s| {
+                    s.eq_ignore_ascii_case("Running") || s.eq_ignore_ascii_case("Start Pending")
+                });
+                if !up {
+                    wsearch_ok = false;
+                }
+                logs.push(format!(
+                    "启动 WSearch: {} -> SCM状态={}",
+                    start_res
+                        .map(|o| format!("code {}", o.code))
+                        .unwrap_or_else(|e| e.to_string()),
+                    final_st.as_deref().unwrap_or("Unknown")
+                ));
+            } else {
+                logs.push(format!("WSearch 服务运行正常 ({state})"));
+            }
+        }
+        None => {
+            wsearch_ok = false;
+            logs.push("警告：未能从 SCM 查询到 WSearch 服务".into());
+        }
+    }
+
+    // Step 3: Read-only scan of staged -AllUsers Appx manifests for Phase 2.
+    let staged = query_search_appx_manifests(true);
+    logs.push(format!(
+        "阶段 1 检测到 {} 个已暂存的搜索/开始菜单 Appx 清单",
+        staged.len()
+    ));
+
+    Ok(json!({
+        "phase": 1,
+        "policyOk": policy_ok,
+        "wsearchOk": wsearch_ok,
+        "stagedManifests": staged,
+        "logs": logs,
+    }))
+}
+
+fn register_appx_manifest_non_elevated(manifest_path: &str) -> AppResult<()> {
+    let expr = win_util::ps_utf8_expr(manifest_path);
+    let script = format!(
+        "$m = {expr}; Add-AppxPackage -DisableDevelopmentMode -Register $m -ErrorAction Stop"
+    );
+    let out = win_util::run_powershell_utf8_timeout(&script, Duration::from_secs(60))?;
+    if out.code != 0 {
+        let err = if !out.stderr.trim().is_empty() {
+            out.stderr.trim()
+        } else {
+            out.stdout.trim()
+        };
+        return Err(AppError::System(err.to_string()));
+    }
+    Ok(())
+}
+
+/// Executes `taskbar_search_repair` in two clean phases:
+/// - Phase 1 (Elevated): policy deletion + `WSearch` service recovery + read-only `-AllUsers` manifest scan.
+/// - Phase 2 (Non-Elevated, caller desktop session): stop `SearchHost.exe`, re-register staged manifests +
+///   restore `Microsoft.BingSearch` (RegisterByFamilyName / manifest / winget msstore fallback), clear
+///   `AC\INetCache` skipping reparse points, terminate `SearchHost.exe` so Windows respawns it fresh.
+fn run_taskbar_search_repair_two_phase(ctx: &ExecutionContext<'_>) -> AppResult<SystemRepairResult> {
+    let started = Instant::now();
+    let op_arg = match win_util::current_user_sid_string() {
+        Some(sid) => format!("taskbar_search_repair|{sid}"),
+        None => "taskbar_search_repair".to_string(),
+    };
+    let p1 = ctx
+        .elevated
+        .execute(ElevatedCommand::SystemRepairOp { op: op_arg })?;
+
+    let policy_ok = p1["policyOk"].as_bool().unwrap_or(false);
+    let wsearch_ok = p1["wsearchOk"].as_bool().unwrap_or(false);
+    let mut logs: Vec<String> = p1["logs"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut staged_manifests: HashMap<String, String> = HashMap::new();
+    if let Some(obj) = p1["stagedManifests"].as_object() {
+        for (k, v) in obj {
+            if let Some(path) = v.as_str() {
+                staged_manifests.insert(k.to_ascii_lowercase(), path.to_string());
+            }
+        }
+    }
+
+    logs.push("=== 阶段 2：在当前桌面用户会话重注册搜索组件与清理缓存 ===".into());
+
+    // Step 2.1: Stop SearchHost.exe (best-effort; never manually spawn SearchHost or elevated explorer).
+    let _ = win_util::run_hidden_oem_timeout(
+        "taskkill.exe",
+        &["/F", "/IM", "SearchHost.exe"],
+        Duration::from_secs(10),
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    logs.push("已尝试结束 SearchHost.exe（待修复完成后由系统自动以当前用户会话重启）".into());
+
+    // Step 2.2: Re-register core Search / Start Appx manifests for current user.
+    let user_manifests = query_search_appx_manifests(false);
+    let mut client_cbs_ok = false;
+    let mut found_client_cbs = false;
+    for core_name in [
+        "MicrosoftWindows.Client.CBS",
+        "Microsoft.Windows.StartMenuExperienceHost",
+        "Microsoft.StartExperiencesApp",
+        "Microsoft.Windows.Search",
+    ] {
+        let key = core_name.to_ascii_lowercase();
+        let manifest = user_manifests
+            .get(&key)
+            .or_else(|| staged_manifests.get(&key));
+        let Some(manifest_path) = manifest else {
+            continue;
+        };
+        if core_name == "MicrosoftWindows.Client.CBS" {
+            found_client_cbs = true;
+        }
+        match register_appx_manifest_non_elevated(manifest_path) {
+            Ok(()) => {
+                if core_name == "MicrosoftWindows.Client.CBS" {
+                    client_cbs_ok = true;
+                }
+                logs.push(format!("已重新注册 {core_name}"));
+            }
+            Err(e) => {
+                logs.push(format!("重注册 {core_name} 提示: {e}"));
+            }
+        }
+    }
+    if !found_client_cbs {
+        // Legacy Win10 builds without Client.CBS should not fail solely on its absence.
+        client_cbs_ok = true;
+    }
+
+    // Step 2.3: Restore Microsoft.BingSearch if missing (or re-register if present).
+    let bing_key = "microsoft.bingsearch";
+    let mut bing_ok = false;
+    let mut needs_manual_store = false;
+
+    if let Some(user_bing) = user_manifests.get(bing_key) {
+        match register_appx_manifest_non_elevated(user_bing) {
+            Ok(()) => {
+                bing_ok = true;
+                logs.push("已重新注册当前用户的 Microsoft.BingSearch".into());
+            }
+            Err(e) => {
+                logs.push(format!("重注册当前用户 Microsoft.BingSearch 失败: {e}"));
+            }
+        }
+    } else if let Some(staged_bing) = staged_manifests.get(bing_key) {
+        match register_appx_manifest_non_elevated(staged_bing) {
+            Ok(()) => {
+                bing_ok = true;
+                logs.push("已从系统暂存清单恢复注册 Microsoft.BingSearch".into());
+            }
+            Err(e) => {
+                logs.push(format!("从暂存清单恢复 Microsoft.BingSearch 失败: {e}"));
+            }
+        }
+    }
+
+    if !bing_ok {
+        // Try official RegisterByFamilyName first before falling back to WinGet MS Store install.
+        let reg_fam = win_util::run_powershell_utf8_timeout(
+            "Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.BingSearch_8wekyb3d8bbwe -ErrorAction Stop",
+            Duration::from_secs(60),
+        );
+        match reg_fam {
+            Ok(o) if o.code == 0 => {
+                bing_ok = true;
+                logs.push("已通过 RegisterByFamilyName 恢复 Microsoft.BingSearch_8wekyb3d8bbwe".into());
+            }
+            Ok(o) => {
+                logs.push(format!(
+                    "RegisterByFamilyName 未找到本地暂存包（code {}），尝试通过 WinGet 从微软商店装回…",
+                    o.code
+                ));
+            }
+            Err(e) => {
+                logs.push(format!(
+                    "RegisterByFamilyName 失败（{e}），尝试通过 WinGet 从微软商店装回…"
+                ));
+            }
+        }
+    }
+
+    if !bing_ok {
+        let wg = win_util::run_hidden_utf8_timeout(
+            "winget.exe",
+            &[
+                "install",
+                "--id",
+                "9NZBF4GT040C",
+                "--source",
+                "msstore",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--disable-interactivity",
+            ],
+            Duration::from_secs(180),
+        );
+        match wg {
+            Ok(o) if o.code == 0 || o.code == 3010 => {
+                bing_ok = true;
+                logs.push("已通过 WinGet (msstore: 9NZBF4GT040C) 成功装回 Microsoft.BingSearch".into());
+            }
+            Ok(o) => {
+                needs_manual_store = true;
+                logs.push(format!(
+                    "WinGet 装回 Microsoft.BingSearch 失败（返回码 {}）：{} {}",
+                    o.code,
+                    o.stdout.trim(),
+                    o.stderr.trim()
+                ));
+                logs.push(
+                    "请点击界面中的商店链接手动装回：ms-windows-store://pdp/?productid=9NZBF4GT040C"
+                        .into(),
+                );
+            }
+            Err(e) => {
+                needs_manual_store = true;
+                logs.push(format!("无法调用 WinGet 装回 Microsoft.BingSearch：{e}"));
+                logs.push(
+                    "请点击界面中的商店链接手动装回：ms-windows-store://pdp/?productid=9NZBF4GT040C"
+                        .into(),
+                );
+            }
+        }
+    }
+
+    // Step 2.4: Best-effort clear SearchHost WebView cache `AC\INetCache` (skipping reparse points;
+    // NEVER touch `Settings\settings.dat`!).
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let inet_cache = PathBuf::from(&local)
+            .join(r"Packages\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\AC\INetCache");
+        if inet_cache.exists() {
+            if win_util::is_reparse_point_or_symlink(&inet_cache) {
+                logs.push("跳过 SearchHost 缓存目录（检测到符号链接/重解析点）".into());
+            } else {
+                let (r, s) = clear_dir_best_effort(&inet_cache);
+                logs.push(format!(
+                    "已清理 SearchHost WebView 缓存 (AC\\INetCache)：删除 {r} 个文件，跳过 {s} 个占用文件"
+                ));
+            }
+        }
+    }
+
+    // Step 2.5: Terminate SearchHost.exe once more so Windows auto-respawns it fresh in current user session.
+    let _ = win_util::run_hidden_oem_timeout(
+        "taskkill.exe",
+        &["/F", "/IM", "SearchHost.exe"],
+        Duration::from_secs(10),
+    );
+    logs.push("已触发 SearchHost.exe 重置，请点击任务栏搜索框测试是否已恢复正常".into());
+
+    let all_ok = policy_ok && wsearch_ok && client_cbs_ok && bing_ok;
+    let exit_code = if all_ok { 0 } else { 1 };
+    let summary = if all_ok {
+        "任务栏搜索修复完成：已清理残留禁用策略、确保 WSearch 服务运行、重新注册 SearchHost / BingSearch 组件并清理搜索缓存。".into()
+    } else if needs_manual_store {
+        "已清理策略并恢复搜索服务，但 Microsoft.BingSearch 曾被全用户卸载且 WinGet 装回失败，请点击下方「Microsoft Store」按钮手动装回后重试搜索。".into()
+    } else {
+        "任务栏搜索修复已执行，但部分步骤未完全成功（请展开详细输出排查，必要时重启电脑）。".into()
+    };
+
+    Ok(SystemRepairResult {
+        op: "taskbar_search_repair".into(),
+        label: "修复任务栏搜索 (SearchHost)".into(),
+        exit_code,
+        elapsed_secs: started.elapsed().as_secs(),
+        summary,
+        output: logs.join("\n"),
+        reboot_recommended: !all_ok,
+    })
+}
+
 /// Server-side validated elevated execution entry for `ElevatedCommand::SystemRepairOp`.
 pub fn system_repair_direct(op: &str) -> AppResult<Value> {
-    let meta = find_repair_meta(op)?;
+    let (base_op, caller_sid) = parse_repair_op_and_sid(op)?;
+    if base_op == "icon_cache_rebuild" {
+        return Err(AppError::InvalidInput(
+            "图标缓存重建必须在当前用户会话中非提权执行，禁止在提权 Worker 中启动高权限资源管理器"
+                .into(),
+        ));
+    }
+    let meta = find_repair_meta(base_op)?;
     let started = Instant::now();
 
-    let res = match op {
+    if base_op == "taskbar_search_repair" {
+        return taskbar_search_repair_phase1_elevated(caller_sid);
+    }
+
+    let res = match base_op {
         "dism_check" => {
             let out = win_util::run_hidden_oem(
                 "dism.exe",
                 &["/Online", "/Cleanup-Image", "/CheckHealth"],
             )?;
             let text = truncate_output(&format!("{}\n{}", out.stdout, out.stderr), 6000);
-            let (summary, reboot) = summarize_repair_output(op, out.code, &text);
+            let (summary, reboot) = summarize_repair_output(base_op, out.code, &text);
             SystemRepairResult {
-                op: op.into(),
+                op: base_op.into(),
                 label: meta.label.into(),
                 exit_code: out.code,
                 elapsed_secs: started.elapsed().as_secs(),
@@ -353,9 +1164,9 @@ pub fn system_repair_direct(op: &str) -> AppResult<Value> {
                 &["/Online", "/Cleanup-Image", "/ScanHealth"],
             )?;
             let text = truncate_output(&format!("{}\n{}", out.stdout, out.stderr), 6000);
-            let (summary, reboot) = summarize_repair_output(op, out.code, &text);
+            let (summary, reboot) = summarize_repair_output(base_op, out.code, &text);
             SystemRepairResult {
-                op: op.into(),
+                op: base_op.into(),
                 label: meta.label.into(),
                 exit_code: out.code,
                 elapsed_secs: started.elapsed().as_secs(),
@@ -370,9 +1181,9 @@ pub fn system_repair_direct(op: &str) -> AppResult<Value> {
                 &["/Online", "/Cleanup-Image", "/RestoreHealth"],
             )?;
             let text = truncate_output(&format!("{}\n{}", out.stdout, out.stderr), 8000);
-            let (summary, reboot) = summarize_repair_output(op, out.code, &text);
+            let (summary, reboot) = summarize_repair_output(base_op, out.code, &text);
             SystemRepairResult {
-                op: op.into(),
+                op: base_op.into(),
                 label: meta.label.into(),
                 exit_code: out.code,
                 elapsed_secs: started.elapsed().as_secs(),
@@ -384,10 +1195,12 @@ pub fn system_repair_direct(op: &str) -> AppResult<Value> {
         "sfc_scan" => {
             let (code, raw) = run_sfc_scannow()?;
             let text = truncate_output(&raw, 8000);
-            let (summary, reboot) = summarize_repair_output(op, code, &text);
-            let rec = reboot || text.contains("成功修复");
+            let (summary, reboot) = summarize_repair_output(base_op, code, &text);
+            let rec = reboot
+                || text.contains("成功修复")
+                || text.to_ascii_lowercase().contains("successfully repaired");
             SystemRepairResult {
-                op: op.into(),
+                op: base_op.into(),
                 label: meta.label.into(),
                 exit_code: code,
                 elapsed_secs: started.elapsed().as_secs(),
@@ -402,9 +1215,9 @@ pub fn system_repair_direct(op: &str) -> AppResult<Value> {
                 &["/Online", "/Cleanup-Image", "/AnalyzeComponentStore"],
             )?;
             let text = truncate_output(&format!("{}\n{}", out.stdout, out.stderr), 6000);
-            let (summary, reboot) = summarize_repair_output(op, out.code, &text);
+            let (summary, reboot) = summarize_repair_output(base_op, out.code, &text);
             SystemRepairResult {
-                op: op.into(),
+                op: base_op.into(),
                 label: meta.label.into(),
                 exit_code: out.code,
                 elapsed_secs: started.elapsed().as_secs(),
@@ -419,9 +1232,9 @@ pub fn system_repair_direct(op: &str) -> AppResult<Value> {
                 &["/Online", "/Cleanup-Image", "/StartComponentCleanup"],
             )?;
             let text = truncate_output(&format!("{}\n{}", out.stdout, out.stderr), 6000);
-            let (summary, reboot) = summarize_repair_output(op, out.code, &text);
+            let (summary, reboot) = summarize_repair_output(base_op, out.code, &text);
             SystemRepairResult {
-                op: op.into(),
+                op: base_op.into(),
                 label: meta.label.into(),
                 exit_code: out.code,
                 elapsed_secs: started.elapsed().as_secs(),
@@ -430,45 +1243,8 @@ pub fn system_repair_direct(op: &str) -> AppResult<Value> {
                 reboot_recommended: reboot,
             }
         }
-        "wu_reset" => {
-            let mut logs = Vec::new();
-            for svc in ["wuauserv", "bits", "cryptsvc"] {
-                let r = win_util::run_hidden_oem("net.exe", &["stop", svc]);
-                logs.push(format!(
-                    "stop {svc}: {}",
-                    r.map(|o| format!("code {}", o.code)).unwrap_or_else(|e| e.to_string())
-                ));
-            }
-            let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-            let sd_dl = PathBuf::from(&sysroot).join(r"SoftwareDistribution\Download");
-            let cat2 = PathBuf::from(&sysroot).join(r"System32\catroot2");
-            let (r1, s1) = clear_dir_best_effort(&sd_dl);
-            let (r2, s2) = clear_dir_best_effort(&cat2);
-            logs.push(format!("清理 SoftwareDistribution\\Download: 删除 {r1}，跳过 {s1}"));
-            logs.push(format!("清理 System32\\catroot2: 删除 {r2}，跳过 {s2}"));
-            for svc in ["cryptsvc", "bits", "wuauserv"] {
-                let r = win_util::run_hidden_oem("net.exe", &["start", svc]);
-                logs.push(format!(
-                    "start {svc}: {}",
-                    r.map(|o| format!("code {}", o.code)).unwrap_or_else(|e| e.to_string())
-                ));
-            }
-            let summary = format!(
-                "已重置 Windows 更新缓存（共清理 {} 个文件）并重启更新服务，建议重启后重新检查更新。",
-                r1 + r2
-            );
-            SystemRepairResult {
-                op: op.into(),
-                label: meta.label.into(),
-                exit_code: 0,
-                elapsed_secs: started.elapsed().as_secs(),
-                summary,
-                output: logs.join("\n"),
-                reboot_recommended: true,
-            }
-        }
-        "icon_cache_rebuild" => rebuild_icon_cache_local()?,
-        _ => return Err(AppError::InvalidInput(format!("不支持的修复项: {op}"))),
+        "wu_reset" => run_wu_reset_elevated(started, meta.label),
+        _ => return Err(AppError::InvalidInput(format!("不支持的修复项: {base_op}"))),
     };
 
     Ok(serde_json::to_value(res)?)
@@ -482,7 +1258,7 @@ impl ActionHandler for SystemRepairAction {
             id: "system.repair.run".into(),
             module: "system".into(),
             title: "执行系统健康检测与修复".into(),
-            description: "运行 DISM、SFC 系统文件校验、WinSxS 清理、图标缓存重建或 Windows 更新组件重置".into(),
+            description: "运行 DISM、SFC 系统文件校验、WinSxS 清理、图标缓存重建、任务栏搜索修复或 Windows 更新组件重置".into(),
             risk: RiskLevel::Elevated,
             requires_elevation: false,
             reversible: false,
@@ -515,19 +1291,36 @@ impl ActionHandler for SystemRepairAction {
             .as_str()
             .ok_or_else(|| AppError::InvalidInput("缺少修复项 op".into()))?;
         let meta = find_repair_meta(op)?;
-        let (val, used_elev) = if meta.needs_elevation {
-            (
+        let (val, used_elev) = match op {
+            "icon_cache_rebuild" => (serde_json::to_value(rebuild_icon_cache_local()?)?, false),
+            "taskbar_search_repair" => (
+                serde_json::to_value(run_taskbar_search_repair_two_phase(ctx)?)?,
+                true,
+            ),
+            "dism_check"
+            | "dism_scan"
+            | "dism_restore"
+            | "sfc_scan"
+            | "winsxs_analyze"
+            | "winsxs_cleanup"
+            | "wu_reset" => (
                 ctx.elevated
                     .execute(ElevatedCommand::SystemRepairOp { op: op.into() })?,
                 true,
-            )
-        } else {
-            (serde_json::to_value(rebuild_icon_cache_local()?)?, false)
+            ),
+            _ => return Err(AppError::InvalidInput(format!("不支持的系统修复项: {op}"))),
         };
+        let exit_code = val["exitCode"].as_i64().unwrap_or(0);
         let summary = val["summary"]
             .as_str()
             .map(str::to_string)
-            .unwrap_or_else(|| format!("已完成「{}」", meta.label));
+            .unwrap_or_else(|| {
+                if exit_code == 0 || exit_code == 3010 {
+                    format!("已完成「{}」", meta.label)
+                } else {
+                    format!("「{}」未完全成功（返回码 {exit_code}）", meta.label)
+                }
+            });
         Ok((summary, val, used_elev))
     }
 }
@@ -1341,9 +2134,66 @@ mod tests {
     }
 
     #[test]
-    fn repair_op_whitelist_rejects_unknown() {
+    fn repair_op_whitelist_and_sid_parsing_guards() {
         assert!(find_repair_meta("dism_check").is_ok());
+        let sr = find_repair_meta("taskbar_search_repair").unwrap();
+        assert!(sr.needs_elevation);
+        assert_eq!(sr.risk, RiskLevel::Elevated);
         assert!(find_repair_meta("rm_rf").is_err());
+
+        // Elevated direct entry must reject icon_cache_rebuild
+        assert!(system_repair_direct("icon_cache_rebuild").is_err());
+
+        // Optional |<sid> is allowed ONLY for taskbar_search_repair with a valid SID
+        assert_eq!(
+            parse_repair_op_and_sid("taskbar_search_repair").unwrap(),
+            ("taskbar_search_repair", None)
+        );
+        assert_eq!(
+            parse_repair_op_and_sid("taskbar_search_repair|S-1-5-21-123456-7890-1001").unwrap(),
+            ("taskbar_search_repair", Some("S-1-5-21-123456-7890-1001"))
+        );
+        assert!(parse_repair_op_and_sid("taskbar_search_repair|invalid-sid").is_err());
+        assert!(parse_repair_op_and_sid("dism_check|S-1-5-21-123456-1001").is_err());
+    }
+
+    #[test]
+    fn reboot_detection_ignores_negative_phrases_and_readonly_ops() {
+        assert!(!detect_reboot_recommended(
+            "dism_restore",
+            0,
+            "操作成功完成，无需重新启动。"
+        ));
+        assert!(!detect_reboot_recommended(
+            "winsxs_cleanup",
+            0,
+            "The operation completed successfully. Restart is not required."
+        ));
+        assert!(!detect_reboot_recommended(
+            "sfc_scan",
+            0,
+            "Completed with no reboot required."
+        ));
+        assert!(!detect_reboot_recommended(
+            "dism_check",
+            0,
+            "No component store corruption detected. You do not need to restart."
+        ));
+        assert!(detect_reboot_recommended("dism_restore", 3010, "Done"));
+        assert!(detect_reboot_recommended(
+            "sfc_scan",
+            0,
+            "Windows 资源保护找到了损坏文件并成功修复，更改将在下次重新启动时生效。"
+        ));
+        assert!(detect_reboot_recommended(
+            "dism_restore",
+            0,
+            "Please restart the computer to finish."
+        ));
+
+        let (summary, reboot) = summarize_repair_output("winsxs_analyze", 5, "Access denied");
+        assert!(summary.contains("5"));
+        assert!(!reboot);
     }
 
     #[test]

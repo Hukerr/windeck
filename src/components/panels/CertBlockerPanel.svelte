@@ -4,6 +4,7 @@
     AlertTriangle,
     FolderOpen,
     RefreshCw,
+    ShieldAlert,
     ShieldBan,
     ShieldCheck,
     Star,
@@ -15,20 +16,68 @@
 
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
   let certs = $state<DisallowedCertInfo[]>([]);
+  let windeckTracked = $state<Set<string>>(new Set());
   let loading = $state(false);
   let busy = $state(false);
   let inspectPath = $state('');
   let preview = $state<FileCertPreview | null>(null);
   let inspecting = $state(false);
+  let confirmUnblockKey = $state<string | null>(null);
+
+  let systemRevokedCount = $derived(
+    certs.filter((c) => !windeckTracked.has(c.thumbprint.toUpperCase())).length,
+  );
 
   onMount(() => {
     if (appStore.inTauri) void loadCerts();
   });
 
+  function isWindeckCert(c: DisallowedCertInfo): boolean {
+    return windeckTracked.has(c.thumbprint.toUpperCase());
+  }
+
+  async function refreshTrackedFromAudits() {
+    try {
+      const audits = await api.listAudits({ limit: 500, moduleFilter: 'security' });
+      const tracked = new Set<string>();
+      // Audits return newest-first; replay oldest-first to reconstruct WinDeck-managed cert state.
+      for (let i = audits.length - 1; i >= 0; i--) {
+        const a = audits[i];
+        if (a.actionId !== 'security.cert.block' && a.actionId !== 'security.cert.unblock') {
+          continue;
+        }
+        if (a.status !== 'success' && a.status !== 'rolled_back') continue;
+        try {
+          const afterObj = JSON.parse(a.afterJson) as { thumbprint?: string } | null;
+          const beforeObj = JSON.parse(a.beforeJson) as { thumbprint?: string } | null;
+          const tp = (afterObj?.thumbprint || beforeObj?.thumbprint || '').trim().toUpperCase();
+          if (tp.length !== 40) continue;
+          if (a.actionId === 'security.cert.block') {
+            if (a.status === 'success') tracked.add(tp);
+            else if (a.status === 'rolled_back') tracked.delete(tp);
+          } else if (a.actionId === 'security.cert.unblock') {
+            if (a.status === 'success') tracked.delete(tp);
+            else if (a.status === 'rolled_back') tracked.add(tp);
+          }
+        } catch {
+          // ignore malformed audit payload
+        }
+      }
+      windeckTracked = tracked;
+    } catch {
+      // keep existing set if audit query fails
+    }
+  }
+
   async function loadCerts() {
     loading = true;
+    confirmUnblockKey = null;
     try {
-      certs = await api.listDisallowedCerts();
+      const [list] = await Promise.all([
+        api.listDisallowedCerts(true),
+        refreshTrackedFromAudits(),
+      ]);
+      certs = list;
     } catch (err) {
       appStore.pushToast('error', formatApiError(err));
     } finally {
@@ -67,7 +116,7 @@
   }
 
   async function blockPreviewCert() {
-    if (!preview || !preview.signed || preview.isMicrosoftWarning) return;
+    if (!preview || !preview.signed || preview.isMicrosoftWarning || busy) return;
     busy = true;
     appStore.busyLabel = `正在拉黑发布者「${preview.friendlyPublisher}」证书…`;
     try {
@@ -78,6 +127,9 @@
         scope: 'machine',
       });
       appStore.pushToast('ok', res.message);
+      const nextTracked = new Set(windeckTracked);
+      nextTracked.add(preview.thumbprint.toUpperCase());
+      windeckTracked = nextTracked;
       preview = { ...preview, alreadyBlocked: true };
       await Promise.all([loadCerts(), appStore.refreshElevation(), appStore.refreshAudits()]);
     } catch (err) {
@@ -88,15 +140,21 @@
     }
   }
 
-  async function unblockCert(c: DisallowedCertInfo) {
+  async function unblockCert(c: DisallowedCertInfo, confirmedSystemRevoked: boolean) {
+    if (busy) return;
     busy = true;
+    confirmUnblockKey = null;
     appStore.busyLabel = `正在解除拦截「${c.friendlyPublisher}」…`;
     try {
       const res = await api.executeAction('security.cert.unblock', {
         thumbprint: c.thumbprint,
         scope: c.scope,
+        confirmSystemRevoked: confirmedSystemRevoked,
       });
       appStore.pushToast('ok', res.message);
+      const nextTracked = new Set(windeckTracked);
+      nextTracked.delete(c.thumbprint.toUpperCase());
+      windeckTracked = nextTracked;
       await Promise.all([loadCerts(), appStore.refreshElevation(), appStore.refreshAudits()]);
     } catch (err) {
       appStore.pushToast('error', formatApiError(err));
@@ -117,7 +175,7 @@
         </h3>
       </div>
       <p class="text-[12px] text-ink-subtle">
-        把流氓软件/全家桶厂商的数字签名证书拉入系统黑名单后，Windows 会从源头阻止该厂商签名的安装包和程序运行。<strong>微软官方证书已硬锁定防误操作</strong>，所有拦截均可一键撤销。
+        把流氓软件/全家桶厂商的代码签名证书拉入系统黑名单后，Windows 会从源头阻止该厂商签名的安装包和程序运行。<strong>根/中间 CA 证书、非代码签名证书与微软/WHQL 官方证书均已硬锁定禁止拉黑</strong>，所有拦截均可一键撤销。
       </p>
     </div>
     <div class="flex items-center gap-1.5">
@@ -153,7 +211,7 @@
 
   <!-- Pick exe/cer to inspect -->
   <div class="rounded-lg border border-border bg-surface/50 p-3.5 space-y-3">
-    <div class="text-[12.5px] font-medium text-ink">从安装包 / 程序 / 证书提取并拉黑签名</div>
+    <div class="text-[12.5px] font-medium text-ink">从安装包 / 程序 / 代码签名证书提取并拉黑</div>
     <div class="flex flex-wrap gap-2">
       <input
         bind:value={inspectPath}
@@ -205,7 +263,7 @@
             </div>
             {#if preview.isMicrosoftWarning}
               <span class="flex items-center gap-1 rounded-md bg-danger/15 px-2.5 py-1 text-[11.5px] font-medium text-danger">
-                <AlertTriangle size={13} /> 微软官方证书（禁止拉黑）
+                <AlertTriangle size={13} /> 微软/WHQL 官方保护证书（禁止拉黑）
               </span>
             {:else if preview.alreadyBlocked}
               <span class="flex items-center gap-1 rounded-md bg-ok/15 px-2.5 py-1 text-[11.5px] font-medium text-ok">
@@ -229,39 +287,108 @@
 
   <!-- Currently Disallowed Certs -->
   <div class="space-y-2">
-    <div class="text-[12.5px] font-medium text-ink">
-      当前已拦截的发布者证书（{certs.length} 条）
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="text-[12.5px] font-medium text-ink">
+        当前「不受信任的证书」存储（{certs.length} 条）
+      </div>
+      {#if systemRevokedCount > 0}
+        <span class="text-[11px] text-warn">
+          其中 {systemRevokedCount} 条为系统内置/原有吊销证书（请勿轻易解除）
+        </span>
+      {/if}
     </div>
+
+    {#if systemRevokedCount > 0}
+      <div class="flex items-start gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-[11.5px] text-ink">
+        <AlertTriangle size={14} class="mt-0.5 shrink-0 text-warn" />
+        <span>
+          标记为「系统内置吊销」的证书并非由 WinDeck 添加，通常是 Windows Update 吊销的恶意软件或受损 CA 证书（如过期/泄露签名）。解除此类证书会降低系统安全性，仅建议操作带有「WinDeck 拉黑」标记的条目。
+        </span>
+      </div>
+    {/if}
+
     {#if certs.length === 0}
       <div class="rounded-lg border border-dashed border-border py-8 text-center text-[12.5px] text-ink-subtle">
         当前系统的「不受信任的证书」存储为空。
       </div>
     {:else}
-      <div class="max-h-72 overflow-y-auto divide-y divide-border rounded-lg border border-border">
+      <div class="max-h-80 overflow-y-auto divide-y divide-border rounded-lg border border-border">
         {#each certs as c (`${c.scope}-${c.thumbprint}`)}
-          <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-            <div class="min-w-0 flex-1 space-y-0.5">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="truncate text-[13px] font-medium text-ink">{c.friendlyPublisher}</span>
-                <span class="rounded bg-surface px-1.5 py-0.5 text-[10px] text-ink-subtle ring-1 ring-border">
-                  {c.scope === 'machine' ? '整机生效' : '仅当前用户'}
-                </span>
+          {@const rowKey = `${c.scope}-${c.thumbprint}`}
+          {@const owned = isWindeckCert(c)}
+          <div class="space-y-2 px-3.5 py-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="truncate text-[13px] font-medium text-ink">{c.friendlyPublisher}</span>
+                  {#if owned}
+                    <span class="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">
+                      WinDeck 拉黑
+                    </span>
+                  {:else}
+                    <span
+                      class="rounded-full bg-danger/15 px-2 py-0.5 text-[10px] font-medium text-danger"
+                      title="非 WinDeck 添加，极可能为 Windows Update 吊销的恶意或受损证书"
+                    >
+                      系统内置吊销
+                    </span>
+                  {/if}
+                  <span class="rounded bg-surface px-1.5 py-0.5 text-[10px] text-ink-subtle ring-1 ring-border">
+                    {c.scope === 'machine' ? '整机生效' : '仅当前用户'}
+                  </span>
+                </div>
+                <div class="text-[11px] text-ink-subtle">
+                  过期时间：{c.notAfter}
+                  {#if !isSimple}
+                    · <code class="font-mono">{c.thumbprint}</code>
+                  {/if}
+                </div>
               </div>
-              <div class="text-[11px] text-ink-subtle">
-                过期时间：{c.notAfter}
-                {#if !isSimple}
-                  · <code class="font-mono">{c.thumbprint}</code>
-                {/if}
-              </div>
+              {#if confirmUnblockKey !== rowKey}
+                <button
+                  type="button"
+                  onclick={() => (confirmUnblockKey = rowKey)}
+                  disabled={busy}
+                  class="flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-[11.5px] disabled:opacity-40 cursor-pointer {owned
+                    ? 'border-border bg-surface text-ink hover:border-ok hover:text-ok'
+                    : 'border-danger/40 bg-danger/5 text-danger hover:bg-danger/15'}"
+                >
+                  <Undo2 size={12} /> 解除拦截
+                </button>
+              {/if}
             </div>
-            <button
-              type="button"
-              onclick={() => void unblockCert(c)}
-              disabled={busy}
-              class="flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-1 text-[11.5px] text-ink hover:border-ok hover:text-ok disabled:opacity-40 cursor-pointer"
-            >
-              <Undo2 size={12} /> 解除拦截
-            </button>
+
+            {#if confirmUnblockKey === rowKey}
+              <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[11.5px] {owned ? 'border-border bg-surface/80' : 'border-danger/50 bg-danger/10'}">
+                <div class="flex items-start gap-2 text-ink">
+                  {#if !owned}
+                    <ShieldAlert size={14} class="mt-0.5 shrink-0 text-danger" />
+                    <span>
+                      <strong>高风险警告：</strong>该证书并非由 WinDeck 添加，很可能是 Windows 官方吊销的恶意软件或受损 CA 证书！解除拦截将重新信任它，确定继续？
+                    </span>
+                  {:else}
+                    <span>确定要解除对「{c.friendlyPublisher}」的证书拦截吗？</span>
+                  {/if}
+                </div>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onclick={() => (confirmUnblockKey = null)}
+                    class="rounded border border-border bg-panel px-2.5 py-1 text-[11px] text-ink-subtle hover:text-ink cursor-pointer"
+                  >
+                    {owned ? '取消' : '保持拦截'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onclick={() => void unblockCert(c, !owned)}
+                    class="rounded px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50 cursor-pointer {owned ? 'bg-accent' : 'bg-danger'}"
+                  >
+                    {owned ? '确认解除' : '确认解除系统吊销'}
+                  </button>
+                </div>
+              </div>
+            {/if}
           </div>
         {/each}
       </div>

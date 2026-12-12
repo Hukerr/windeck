@@ -94,9 +94,9 @@
         </div>
         <p class="text-[12px] text-ink-subtle">
           {#if isSimple}
-            默认只显示「安全可删」的预装冗余软件（如 Copilot、微软资讯、天气、纸牌等）。微软商店、安全中心、开始菜单等核心组件已彻底锁定，不怕误删。
+            默认只显示「安全可删」的预装冗余软件（如 Copilot、微软资讯、天气、纸牌等）。微软商店、安全中心、任务栏搜索 (BingSearch)、开始菜单与 WinUI 3 运行时等核心组件已彻底锁定，不怕误删。
           {:else}
-            自动过滤 Framework / Resource 包；前后端与提权 Worker 双重校验 `NonRemovable`、`SignatureKind=System` 与核心白名单锁。
+            自动过滤 Framework / Resource 包；前后端与提权 Worker 双重校验 `NonRemovable`、`IsFramework`、`IsResourcePackage`、`SignatureKind=System` 与 Win11 26H2 核心白名单锁。
           {/if}
         </p>
       </div>
@@ -149,6 +149,15 @@
         </div>
       </div>
     </div>
+
+    {#if !isSimple && allUsers}
+      <div class="mt-3 flex items-start gap-2 rounded-lg border border-warn/45 bg-warn/10 px-3 py-2 text-[11.5px] text-ink">
+        <ShieldAlert class="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" />
+        <span>
+          <strong>注意：已勾选 -AllUsers。</strong>将同时从所有用户及本地暂存移除该应用包，卸载后本地 PowerShell 离线注册将无法恢复，日后必须联网通过 <strong>Microsoft Store</strong> 重新安装。
+        </span>
+      </div>
+    {/if}
   </section>
 
   {#if loading && apps.length === 0}

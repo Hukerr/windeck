@@ -27,12 +27,24 @@ pub fn validate_winget_id(id: &str) -> AppResult<String> {
     }
     if !clean
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '\\'))
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
         || clean.starts_with('-')
     {
         return Err(AppError::InvalidInput(format!("软件包 ID 包含非法字符: {id}")));
     }
     Ok(clean.to_string())
+}
+
+/// Blocks uninstalling critical Windows / desktop runtimes whose removal would break WinDeck,
+/// WebView2 apps, WinGet itself, or system/game C++ binaries.
+pub fn is_protected_winget_uninstall(package_id: &str) -> bool {
+    let lower = package_id.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "microsoft.edgewebview2runtime" | "microsoft.appinstaller"
+    ) || lower.starts_with("microsoft.vcredist.")
+        || lower.starts_with("microsoft.windowsappruntime.")
+        || lower.starts_with("microsoft.ui.xaml.")
 }
 
 /// Fast registry enumeration of installed desktop software (HKLM 64/32 + HKCU).
@@ -268,6 +280,11 @@ pub fn search_winget_packages(query: &str) -> AppResult<Vec<WingetSearchItem>> {
 
 pub fn winget_op_direct(op: &str, package_id: &str) -> AppResult<Value> {
     let id = validate_winget_id(package_id)?;
+    if op == "uninstall" && is_protected_winget_uninstall(&id) {
+        return Err(AppError::InvalidInput(format!(
+            "安全保护：{id} 属于系统关键运行库或核心组件（WebView2 / WinGet / VC++），已禁止通过 WinGet 卸载"
+        )));
+    }
     let args: Vec<&str> = match op {
         "upgrade" => vec![
             "upgrade",
@@ -295,12 +312,14 @@ pub fn winget_op_direct(op: &str, package_id: &str) -> AppResult<Value> {
             &id,
             "-e",
             "--silent",
+            "--accept-source-agreements",
             "--disable-interactivity",
         ],
         _ => return Err(AppError::InvalidInput(format!("不支持的 WinGet 操作: {op}"))),
     };
     let out = win_util::run_hidden_utf8("winget.exe", &args)?;
-    if out.code != 0 {
+    // 3010 = ERROR_SUCCESS_REBOOT_REQUIRED
+    if out.code != 0 && out.code != 3010 {
         let detail = if !out.stderr.trim().is_empty() {
             out.stderr.trim()
         } else {
@@ -320,7 +339,12 @@ pub fn winget_op_direct(op: &str, package_id: &str) -> AppResult<Value> {
             out.code, tail
         )));
     }
-    Ok(json!({ "op": op, "id": id, "ok": true }))
+    Ok(json!({
+        "op": op,
+        "id": id,
+        "ok": true,
+        "rebootRequired": out.code == 3010
+    }))
 }
 
 pub struct WingetManageAction;
@@ -356,7 +380,14 @@ impl ActionHandler for WingetManageAction {
         let label = match op {
             "upgrade" => "升级",
             "install" => "安装",
-            "uninstall" => "卸载",
+            "uninstall" => {
+                if is_protected_winget_uninstall(&id) {
+                    return Err(AppError::InvalidInput(format!(
+                        "安全保护：{id} 属于系统关键运行库或核心组件（WebView2 / WinGet / VC++），已禁止通过 WinGet 卸载"
+                    )));
+                }
+                "卸载"
+            }
             _ => return Err(AppError::InvalidInput(format!("不支持的 op: {op}"))),
         };
         let elevate = input.get("elevate").and_then(Value::as_bool).unwrap_or(false);
@@ -392,6 +423,11 @@ impl ActionHandler for WingetManageAction {
             .and_then(Value::as_str)
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(&id);
+        if op == "uninstall" && is_protected_winget_uninstall(&id) {
+            return Err(AppError::InvalidInput(format!(
+                "安全保护：{id} 属于系统关键运行库或核心组件（WebView2 / WinGet / VC++），已禁止通过 WinGet 卸载"
+            )));
+        }
         let elevate = input.get("elevate").and_then(Value::as_bool).unwrap_or(false);
         let res = if elevate {
             ctx.elevated.execute(ElevatedCommand::WingetOp {
@@ -407,7 +443,18 @@ impl ActionHandler for WingetManageAction {
             "uninstall" => "卸载",
             _ => op,
         };
-        Ok((format!("已完成{verb}：{name}"), res, elevate))
+        let reboot = res
+            .get("rebootRequired")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        Ok((
+            format!(
+                "已完成{verb}：{name}{}",
+                if reboot { "（需要重启电脑以完成生效）" } else { "" }
+            ),
+            res,
+            elevate,
+        ))
     }
 }
 
@@ -464,14 +511,75 @@ fn active_driver_map_ps_fallback() -> HashMap<String, Vec<String>> {
     map
 }
 
+/// Returns `true` for Win11 DCH extension, software component, and firmware driver classes
+/// that are attached indirectly (not stored in base `Control\Class\...\InfPath`) and must never
+/// be marked unused or auto-deleted.
+pub fn is_protected_driver_class(class_name: &str) -> bool {
+    matches!(
+        class_name.trim().to_ascii_lowercase().as_str(),
+        "extension" | "softwarecomponent" | "firmware"
+    )
+}
+
+fn protected_driver_class_reason(class_name: &str) -> &'static str {
+    match class_name.trim().to_ascii_lowercase().as_str() {
+        "extension" => "DCH 扩展驱动组件（系统保护，避免破坏关联硬件功能）",
+        "softwarecomponent" => "驱动软件组件（系统保护，避免控制面板或辅助服务失灵）",
+        "firmware" => "设备/主板固件驱动包（系统保护）",
+        _ => "受保护系统驱动组件",
+    }
+}
+
+/// Parses `pnputil /enum-devices /drivers` output to collect every `oem*.inf` referenced as either
+/// a base driver (`Driver Name`) or an extension driver (`Extension Driver Names`) across all devices.
+fn parse_pnputil_device_driver_refs(stdout: &str) -> HashSet<String> {
+    let mut refs = HashSet::new();
+    for line in stdout.lines() {
+        let lower = line.to_ascii_lowercase();
+        for tok in lower.split(|c: char| {
+            c.is_whitespace() || matches!(c, ':' | '：' | ',' | ';' | '(' | ')' | '[' | ']')
+        }) {
+            if let Some(rest) = tok.strip_prefix("oem").and_then(|s| s.strip_suffix(".inf")) {
+                if !rest.is_empty() && rest.len() <= 6 && rest.chars().all(|c| c.is_ascii_digit()) {
+                    refs.insert(tok.to_string());
+                }
+            }
+        }
+    }
+    refs
+}
+
+/// Reads `HKLM\SYSTEM\DriverDatabase\DriverInfFiles\oem*.inf` -> `Active` folder name in `FileRepository`
+/// so each `oem*.inf` gets its exact package folder size (avoiding max-size collisions across versions).
+fn driver_db_active_folders() -> HashMap<String, String> {
+    #[allow(unused_mut)]
+    let mut map = HashMap::new();
+    #[cfg(windows)]
+    {
+        const INF_ROOT: &str = r"SYSTEM\DriverDatabase\DriverInfFiles";
+        for sub in reg::enum_subkeys(RegHive::Hklm, INF_ROOT, false) {
+            let lower = sub.trim().to_ascii_lowercase();
+            if !lower.starts_with("oem") || !lower.ends_with(".inf") {
+                continue;
+            }
+            let key = format!(r"{INF_ROOT}\{sub}");
+            if let Some((active, _)) = reg::read_string(RegHive::Hklm, &key, "Active", false) {
+                let clean = active.trim().to_ascii_lowercase();
+                if !clean.is_empty() {
+                    map.insert(lower, clean);
+                }
+            }
+        }
+    }
+    map
+}
+
 /// Reads bound third-party `oem*.inf` class keys directly from `HKLM\SYSTEM\CurrentControlSet\Control\Class`
-/// (~1–2 ms, zero PowerShell/WMI CLR overhead, superset of `Win32_PnPSignedDriver` for strict active-driver safety).
+/// (Base `InfPath` + `IncludedInfs` + `ExtendedInfs`) plus `Control\Print` drivers
+/// (~2 ms, zero PowerShell/WMI CLR overhead, superset of `Win32_PnPSignedDriver` for strict active-driver safety).
 fn active_driver_map() -> HashMap<String, Vec<String>> {
     #[cfg(windows)]
     {
-        use crate::core::types::RegHive;
-        use crate::core::win_util::reg;
-
         const CLASS_ROOT: &str = r"SYSTEM\CurrentControlSet\Control\Class";
         let guids = reg::enum_subkeys(RegHive::Hklm, CLASS_ROOT, false);
         if guids.is_empty() {
@@ -479,6 +587,18 @@ fn active_driver_map() -> HashMap<String, Vec<String>> {
             return active_driver_map_ps_fallback();
         }
         let mut map: HashMap<String, Vec<String>> = HashMap::new();
+        let mut record_inf = |inf_raw: &str, dev_label: &str| {
+            let inf_lower = inf_raw.trim().to_ascii_lowercase();
+            if !inf_lower.starts_with("oem") || !inf_lower.ends_with(".inf") {
+                return;
+            }
+            let entry = map.entry(inf_lower).or_default();
+            let label = dev_label.to_string();
+            if !entry.contains(&label) {
+                entry.push(label);
+            }
+        };
+
         for guid in guids {
             let guid_key = format!(r"{CLASS_ROOT}\{guid}");
             for sub in reg::enum_subkeys(RegHive::Hklm, &guid_key, false) {
@@ -486,25 +606,43 @@ fn active_driver_map() -> HashMap<String, Vec<String>> {
                     continue;
                 }
                 let inst_key = format!(r"{guid_key}\{sub}");
-                let Some((inf_raw, _)) =
-                    reg::read_string(RegHive::Hklm, &inst_key, "InfPath", false)
-                else {
-                    continue;
-                };
-                let inf_lower = inf_raw.trim().to_ascii_lowercase();
-                if !inf_lower.starts_with("oem") || !inf_lower.ends_with(".inf") {
-                    continue;
-                }
                 let dev = reg::read_string(RegHive::Hklm, &inst_key, "DriverDesc", false)
                     .map(|(s, _)| s.trim().to_string())
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "活动设备".into());
-                let entry = map.entry(inf_lower).or_default();
-                if !entry.contains(&dev) {
-                    entry.push(dev);
+
+                if let Some((inf_raw, _)) =
+                    reg::read_string(RegHive::Hklm, &inst_key, "InfPath", false)
+                {
+                    record_inf(&inf_raw, &dev);
+                }
+
+                // Also capture DCH IncludedInfs / ExtendedInfs referenced by this active device class key.
+                for multi_val in ["IncludedInfs", "ExtendedInfs"] {
+                    for extra_inf in reg::read_multi_sz(RegHive::Hklm, &inst_key, multi_val, false)
+                    {
+                        record_inf(&extra_inf, &format!("{dev}（扩展/关联 INF）"));
+                    }
                 }
             }
         }
+
+        // Also inspect installed printer drivers under Control\Print so active printer INFs are protected.
+        for print_base in [
+            r"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Drivers\Version-3",
+            r"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Drivers\Version-4",
+        ] {
+            for drv_name in reg::enum_subkeys(RegHive::Hklm, print_base, false) {
+                let drv_key = format!(r"{print_base}\{drv_name}");
+                if let Some((inf_path, _)) =
+                    reg::read_string(RegHive::Hklm, &drv_key, "InfPath", false)
+                {
+                    let file_only = inf_path.rsplit(['\\', '/']).next().unwrap_or(&inf_path);
+                    record_inf(file_only, &format!("打印机驱动 ({drv_name})"));
+                }
+            }
+        }
+
         map
     }
     #[cfg(not(windows))]
@@ -531,91 +669,108 @@ fn driver_class_cn(class_name: &str) -> &'static str {
     }
 }
 
-/// Measures ONLY `DriverStore\FileRepository` folders referenced by third-party `oem*.inf`
-/// packages (skips ~90%+ inbox Windows driver folders) using bounded parallel `FindFirstFileExW`.
-fn find_repo_sizes_for(needed_infs: &HashSet<String>) -> HashMap<String, u64> {
+/// Measures `DriverStore\FileRepository` folders for third-party `oem*.inf` packages.
+/// Prefers exact per-`oem*.inf` folder names from `DriverDatabase\DriverInfFiles` and falls back to
+/// `original_name` prefix matching only when unavailable.
+fn find_repo_sizes_for(
+    needed_infs: &HashSet<String>,
+    exact_folders: &HashSet<String>,
+) -> (HashMap<String, u64>, HashMap<String, u64>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let mut map: HashMap<String, u64> = HashMap::new();
-    if needed_infs.is_empty() {
-        return map;
+    let mut by_folder: HashMap<String, u64> = HashMap::new();
+    let mut by_inf: HashMap<String, u64> = HashMap::new();
+    if needed_infs.is_empty() && exact_folders.is_empty() {
+        return (by_folder, by_inf);
     }
     let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let repo = Path::new(&sysroot).join(r"System32\DriverStore\FileRepository");
     let Ok(rd) = std::fs::read_dir(repo) else {
-        return map;
+        return (by_folder, by_inf);
     };
-    let mut targets: Vec<(String, std::path::PathBuf)> = Vec::with_capacity(needed_infs.len() * 2);
+    let mut targets: Vec<(String, Option<String>, std::path::PathBuf)> =
+        Vec::with_capacity(needed_infs.len().max(exact_folders.len()) * 2);
     for ent in rd.flatten() {
         let fname = ent.file_name().to_string_lossy().to_ascii_lowercase();
-        if let Some(pos) = fname.find(".inf_") {
-            let inf_key = &fname[..pos + 4];
-            if needed_infs.contains(inf_key) {
-                targets.push((inf_key.to_string(), ent.path()));
+        let match_exact = exact_folders.contains(&fname);
+        let inf_key = fname.find(".inf_").and_then(|pos| {
+            let k = &fname[..pos + 4];
+            if needed_infs.contains(k) {
+                Some(k.to_string())
+            } else {
+                None
             }
+        });
+        if match_exact || inf_key.is_some() {
+            targets.push((fname, inf_key, ent.path()));
         }
     }
     if targets.is_empty() {
-        return map;
+        return (by_folder, by_inf);
     }
     let workers = targets.len().clamp(1, 4);
-    if workers == 1 {
-        for (inf_key, path) in targets {
-            let (sz, _) = win_util::dir_size_limited(&path, 4, 4000);
-            let slot = map.entry(inf_key).or_insert(0);
-            if sz > *slot {
-                *slot = sz;
-            }
-        }
-        return map;
-    }
-    let cursor = AtomicUsize::new(0);
-    let partials: Vec<Vec<(String, u64)>> = std::thread::scope(|s| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                let targets_ref = &targets;
-                let cur_ref = &cursor;
-                s.spawn(move || {
-                    let mut out = Vec::new();
-                    loop {
-                        let i = cur_ref.fetch_add(1, Ordering::Relaxed);
-                        if i >= targets_ref.len() {
-                            break;
-                        }
-                        let (ref key, ref path) = targets_ref[i];
-                        let (sz, _) = win_util::dir_size_limited(path, 4, 4000);
-                        out.push((key.clone(), sz));
-                    }
-                    out
-                })
-            })
-            .collect();
-        handles
+    let measured: Vec<(String, Option<String>, u64)> = if workers == 1 {
+        targets
             .into_iter()
-            .filter_map(|h| h.join().ok())
+            .map(|(fname, inf_key, path)| {
+                let (sz, _) = win_util::dir_size_limited(&path, 4, 4000);
+                (fname, inf_key, sz)
+            })
             .collect()
-    });
-    for part in partials {
-        for (inf_key, sz) in part {
-            let slot = map.entry(inf_key).or_insert(0);
+    } else {
+        let cursor = AtomicUsize::new(0);
+        let partials: Vec<Vec<(String, Option<String>, u64)>> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let targets_ref = &targets;
+                    let cur_ref = &cursor;
+                    s.spawn(move || {
+                        let mut out = Vec::new();
+                        loop {
+                            let i = cur_ref.fetch_add(1, Ordering::Relaxed);
+                            if i >= targets_ref.len() {
+                                break;
+                            }
+                            let (ref fname, ref inf_key, ref path) = targets_ref[i];
+                            let (sz, _) = win_util::dir_size_limited(path, 4, 4000);
+                            out.push((fname.clone(), inf_key.clone(), sz));
+                        }
+                        out
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|h| h.join().ok())
+                .collect()
+        });
+        partials.into_iter().flatten().collect()
+    };
+
+    for (fname, inf_key, sz) in measured {
+        by_folder.insert(fname, sz);
+        if let Some(k) = inf_key {
+            let slot = by_inf.entry(k).or_insert(0);
             if sz > *slot {
                 *slot = sz;
             }
         }
     }
-    map
+    (by_folder, by_inf)
 }
 
 pub fn list_driver_store() -> AppResult<DriverStoreSnapshot> {
-    let (out_res, active) = std::thread::scope(|s| {
+    let (out_res, active, db_folders) = std::thread::scope(|s| {
         let h_pnp = s.spawn(|| win_util::run_hidden_oem("pnputil.exe", &["/enum-drivers"]));
         let h_act = s.spawn(active_driver_map);
+        let h_db = s.spawn(driver_db_active_folders);
         (
             h_pnp
                 .join()
                 .map_err(|_| AppError::System("pnputil 枚举线程异常".into()))
                 .and_then(|r| r),
             h_act.join().unwrap_or_default(),
+            h_db.join().unwrap_or_default(),
         )
     });
     let out = out_res?;
@@ -642,8 +797,12 @@ pub fn list_driver_store() -> AppResult<DriverStoreSnapshot> {
             Some((d, v)) => (d.trim().to_string(), v.trim().to_string()),
             None => (String::new(), ver_raw.trim().to_string()),
         };
-        let active_devices = active.get(&pub_lower).cloned().unwrap_or_default();
-        let is_in_use = !active_devices.is_empty();
+        let mut active_devices = active.get(&pub_lower).cloned().unwrap_or_default();
+        let class_protected = is_protected_driver_class(&class_name);
+        if class_protected && active_devices.is_empty() {
+            active_devices.push(protected_driver_class_reason(&class_name).to_string());
+        }
+        let is_in_use = !active_devices.is_empty() || class_protected;
         let class_label = driver_class_cn(&class_name).to_string();
         list.push(DriverPackageItem {
             published_name: pub_lower,
@@ -693,29 +852,51 @@ pub fn list_driver_store() -> AppResult<DriverStoreSnapshot> {
         flush(&mut cur, &mut raw_items);
     }
 
+    let exact_folders: HashSet<String> = raw_items
+        .iter()
+        .filter_map(|d| db_folders.get(&d.published_name).cloned())
+        .collect();
     let needed_infs: HashSet<String> = raw_items
         .iter()
-        .filter(|d| !d.original_name.is_empty())
+        .filter(|d| !db_folders.contains_key(&d.published_name) && !d.original_name.is_empty())
         .map(|d| d.original_name.to_ascii_lowercase())
         .collect();
-    let repo_sizes = find_repo_sizes_for(&needed_infs);
+    let (sizes_by_folder, sizes_by_inf) = find_repo_sizes_for(&needed_infs, &exact_folders);
     for d in &mut raw_items {
+        if let Some(folder) = db_folders.get(&d.published_name) {
+            if let Some(&sz) = sizes_by_folder.get(folder) {
+                d.size_bytes = sz;
+                continue;
+            }
+        }
         if !d.original_name.is_empty() {
-            d.size_bytes = repo_sizes
+            d.size_bytes = sizes_by_inf
                 .get(&d.original_name.to_ascii_lowercase())
                 .copied()
                 .unwrap_or(0);
         }
     }
 
-    // Mark unused copies of an `original_name` that also has an active version as `superseded`.
-    let active_orig: HashSet<String> = raw_items
+    // Mark unused copies sharing (original_name, provider, class_name) with an active version as `superseded`.
+    let active_tuples: HashSet<(String, String, String)> = raw_items
         .iter()
         .filter(|d| d.is_in_use && !d.original_name.is_empty())
-        .map(|d| d.original_name.to_ascii_lowercase())
+        .map(|d| {
+            (
+                d.original_name.to_ascii_lowercase(),
+                d.provider.to_ascii_lowercase(),
+                d.class_name.to_ascii_lowercase(),
+            )
+        })
         .collect();
     for d in &mut raw_items {
-        if !d.is_in_use && active_orig.contains(&d.original_name.to_ascii_lowercase()) {
+        if !d.is_in_use
+            && active_tuples.contains(&(
+                d.original_name.to_ascii_lowercase(),
+                d.provider.to_ascii_lowercase(),
+                d.class_name.to_ascii_lowercase(),
+            ))
+        {
             d.superseded = true;
         }
     }
@@ -743,6 +924,41 @@ pub fn list_driver_store() -> AppResult<DriverStoreSnapshot> {
     })
 }
 
+fn find_driver_class_by_published_name(inf_lower: &str) -> Option<String> {
+    let out = win_util::run_hidden_oem("pnputil.exe", &["/enum-drivers"]).ok()?;
+    let mut cur_pub: Option<String> = None;
+    let mut cur_class: Option<String> = None;
+    for line in out.stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if cur_pub.as_deref() == Some(inf_lower) {
+                return cur_class;
+            }
+            cur_pub = None;
+            cur_class = None;
+            continue;
+        }
+        let Some((k, v)) = trimmed.split_once(':').or_else(|| trimmed.split_once('：')) else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim();
+        if key.contains("发布名称") || key.eq_ignore_ascii_case("Published Name") {
+            if cur_pub.as_deref() == Some(inf_lower) {
+                return cur_class;
+            }
+            cur_pub = Some(val.to_ascii_lowercase());
+            cur_class = None;
+        } else if key.contains("类名") || key.eq_ignore_ascii_case("Class Name") {
+            cur_class = Some(val.to_string());
+        }
+    }
+    if cur_pub.as_deref() == Some(inf_lower) {
+        return cur_class;
+    }
+    None
+}
+
 pub fn delete_driver_store_direct(published_name: &str) -> AppResult<Value> {
     let inf = validate_oem_inf(published_name)?;
     let active = active_driver_map();
@@ -751,6 +967,26 @@ pub fn delete_driver_store_direct(published_name: &str) -> AppResult<Value> {
             "驱动 {inf} 正被活动设备使用（{}），为防蓝屏/黑屏已拒绝删除",
             devs.join(", ")
         )));
+    }
+    if let Some(cls) = find_driver_class_by_published_name(&inf) {
+        if is_protected_driver_class(&cls) {
+            return Err(AppError::InvalidInput(format!(
+                "安全保护：{inf} 属于 {cls} 类型（{}），已禁止删除以免破坏关联硬件",
+                protected_driver_class_reason(&cls)
+            )));
+        }
+    }
+    // Cross-check `pnputil /enum-devices /drivers` so DCH Extension / ExtendedInfs drivers
+    // attached to any present or non-present device are never removed.
+    if let Ok(dev_out) = win_util::run_hidden_oem("pnputil.exe", &["/enum-devices", "/drivers"]) {
+        if dev_out.code == 0 {
+            let refs = parse_pnputil_device_driver_refs(&dev_out.stdout);
+            if refs.contains(&inf) {
+                return Err(AppError::InvalidInput(format!(
+                    "安全保护：驱动 {inf} 仍被系统设备引用（含 DCH 扩展驱动），已拒绝删除"
+                )));
+            }
+        }
     }
     // Intentionally omit `/force` so Windows itself acts as a second safety net against removing active drivers.
     let out = win_util::run_hidden_oem("pnputil.exe", &["/delete-driver", &inf])?;
@@ -1108,7 +1344,7 @@ pub fn get_features_and_runtimes() -> AppResult<FeaturesRuntimesSnapshot> {
                         | "Microsoft-Windows-Subsystem-Linux"
                         | "VirtualMachinePlatform"
                 ),
-                safe_toggle: st == 1 || st == 2,
+                safe_toggle: st == 1 || st == 2 || (st == 3 && f.name == "NetFx3"),
             }
         })
         .collect();
@@ -1118,6 +1354,25 @@ pub fn get_features_and_runtimes() -> AppResult<FeaturesRuntimesSnapshot> {
         runtimes: check_runtimes(),
         winget_available: check_winget_available(),
     })
+}
+
+/// Queries live `Win32_OptionalFeature` `InstallState` for a single validated feature name
+/// (`1` = Enabled, `2` = Disabled, `3` = Absent; works without Admin).
+fn query_optional_feature_state(feature_name: &str) -> AppResult<Option<i64>> {
+    let fname = validate_optional_feature(feature_name)?;
+    let name_expr = win_util::ps_utf8_expr(&fname);
+    let script = format!(
+        "$n = {name_expr}; \
+         $f = Get-CimInstance Win32_OptionalFeature -ErrorAction SilentlyContinue | \
+           Where-Object {{ $_.Name -eq $n }} | Select-Object -First 1; \
+         if ($null -eq $f) {{ 'null' }} else {{ [string][int]$f.InstallState }}"
+    );
+    let out = win_util::run_powershell_utf8(&script)?;
+    let t = out.stdout.trim();
+    if t.is_empty() || t == "null" {
+        return Ok(None);
+    }
+    Ok(t.parse::<i64>().ok())
 }
 
 pub fn toggle_windows_feature_direct(feature_name: &str, enable: bool) -> AppResult<Value> {
@@ -1184,15 +1439,41 @@ impl ActionHandler for WindowsFeatureToggleAction {
             .find(|f| f.name == fname)
             .map(|f| f.label)
             .unwrap_or(&fname);
+        let raw_state = query_optional_feature_state(&fname)?;
+        let Some(st) = raw_state else {
+            return Err(AppError::NotFound(format!(
+                "当前 Windows 版本未检测到可选功能「{label}」({fname})"
+            )));
+        };
+        let cur_enabled = st == 1;
+        let impact_note = if !enable
+            && matches!(
+                fname.as_str(),
+                "VirtualMachinePlatform" | "Microsoft-Hyper-V-All"
+            ) {
+            "（警告：关闭后可能影响 WSL2、Docker Desktop、Windows 沙盒及内核隔离/HVCI）"
+        } else {
+            "（部分功能需重启生效）"
+        };
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
-            summary: format!("{} Windows 可选功能「{label}」（部分功能需重启生效）", if enable { "启用" } else { "关闭" }),
+            summary: format!(
+                "{} Windows 可选功能「{label}」{impact_note}",
+                if enable { "启用" } else { "关闭" }
+            ),
             requires_elevation: true,
             risk: RiskLevel::High,
-            before: json!({ "featureName": fname, "enabled": !enable }),
-            after: json!({ "featureName": fname, "enabled": enable }),
-            changed: true,
+            before: json!({
+                "featureName": fname,
+                "enabled": cur_enabled,
+                "installState": st
+            }),
+            after: json!({
+                "featureName": fname,
+                "enabled": enable
+            }),
+            changed: cur_enabled != enable,
         })
     }
 
@@ -1259,6 +1540,35 @@ mod tests {
         assert_eq!(validate_winget_id("Microsoft.PowerToys").unwrap(), "Microsoft.PowerToys");
         assert!(validate_winget_id("--bad").is_err());
         assert!(validate_winget_id("a;b").is_err());
+        assert!(validate_winget_id(r"Foo\Bar").is_err());
+
+        assert!(is_protected_winget_uninstall("Microsoft.EdgeWebView2Runtime"));
+        assert!(is_protected_winget_uninstall("Microsoft.AppInstaller"));
+        assert!(is_protected_winget_uninstall("Microsoft.VCRedist.2015+.x64"));
+        assert!(is_protected_winget_uninstall("Microsoft.VCRedist.2013.x86"));
+        assert!(!is_protected_winget_uninstall("7zip.7zip"));
+        assert!(!is_protected_winget_uninstall("Microsoft.VisualStudioCode"));
+    }
+
+    #[test]
+    fn protects_dch_extension_softwarecomponent_firmware_and_parses_device_refs() {
+        assert!(is_protected_driver_class("Extension"));
+        assert!(is_protected_driver_class("SoftwareComponent"));
+        assert!(is_protected_driver_class("Firmware"));
+        assert!(!is_protected_driver_class("Display"));
+        assert!(!is_protected_driver_class("Net"));
+
+        let sample = "\
+Instance ID:                PCI\\VEN_8086&DEV_7D55
+Driver Name:                oem40.inf
+Extension Driver Names:     oem52.inf
+    Driver Name:            oem55.inf
+";
+        let refs = parse_pnputil_device_driver_refs(sample);
+        assert!(refs.contains("oem40.inf"));
+        assert!(refs.contains("oem52.inf"));
+        assert!(refs.contains("oem55.inf"));
+        assert!(!refs.contains("oem99.inf"));
     }
 
     #[test]

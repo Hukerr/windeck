@@ -4,21 +4,61 @@ use serde_json::{json, Value};
 
 use crate::core::actions::{ActionHandler, ExecutionContext};
 use crate::core::error::{AppError, AppResult};
+use crate::core::store::Store;
 use crate::core::types::{
     ActionPreview, ActionSpec, DisallowedCertInfo, ElevatedCommand, FileCertPreview, RiskLevel,
 };
-use crate::core::win_util::{self, ps_quote};
+use crate::core::win_util;
 
-fn extract_cn(subject: &str) -> String {
-    for part in subject.split(',') {
+const WINDECK_BLOCKED_CERTS_KV_KEY: &str = "windeck_blocked_cert_thumbprints";
+
+/// Quote-aware X.500 Distinguished Name parser that extracts `CN=...` even when the CN contains
+/// commas inside double quotes (e.g. `CN="Acme, Inc.", O=Acme, C=US`).
+pub fn extract_cn(subject: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = subject.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    cur.push(next);
+                }
+            }
+            '"' => {
+                in_quotes = !in_quotes;
+                cur.push('"');
+            }
+            ',' if !in_quotes => {
+                parts.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        parts.push(cur);
+    }
+
+    for part in parts {
         let t = part.trim();
-        if let Some(rest) = t.strip_prefix("CN=").or_else(|| t.strip_prefix("cn=")) {
-            return rest.trim().trim_matches('"').to_string();
+        if t.len() >= 3 && t[..3].eq_ignore_ascii_case("cn=") {
+            let val = t[3..].trim();
+            let unquoted = val
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(val)
+                .replace("\"\"", "\"");
+            if !unquoted.is_empty() {
+                return unquoted;
+            }
         }
     }
     subject.trim().to_string()
 }
 
+/// Strictly validates a 40-character hexadecimal SHA-1 certificate thumbprint (the exact format
+/// accepted by .NET `X509FindType.FindByThumbprint`).
 pub fn validate_thumbprint(tp: &str) -> AppResult<String> {
     let clean: String = tp
         .trim()
@@ -26,8 +66,10 @@ pub fn validate_thumbprint(tp: &str) -> AppResult<String> {
         .filter(|c| !c.is_whitespace() && *c != ':')
         .collect::<String>()
         .to_ascii_uppercase();
-    if (clean.len() != 40 && clean.len() != 64) || !clean.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(AppError::InvalidInput("证书指纹格式无效（应为 40 位 SHA-1 十六进制）".into()));
+    if clean.len() != 40 || !clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(AppError::InvalidInput(
+            "证书指纹格式无效（必须为 40 位 SHA-1 十六进制字符串）".into(),
+        ));
     }
     Ok(clean)
 }
@@ -44,6 +86,95 @@ pub fn validate_cert_base64(b64: &str) -> AppResult<String> {
         return Err(AppError::InvalidInput("证书 Base64 包含非法字符".into()));
     }
     Ok(clean)
+}
+
+/// Unified Microsoft / WHQL / Windows kernel-driver certificate subject protection blocklist.
+/// Used identically across `inspect_file_cert` and `cert_disallowed_op_direct("add")`.
+pub fn is_protected_system_cert_subject(subject: &str) -> bool {
+    let low = subject.to_ascii_lowercase();
+    [
+        "microsoft",
+        "windows hardware compatibility",
+        "windows phone",
+        "windows third party application component",
+        "windows driver",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw))
+}
+
+/// Shared safety validator rejecting CA certs, self-signed roots without Code Signing EKU
+/// (`1.3.6.1.5.5.7.3.3`), non-code-signing EKU certs, and protected Microsoft/WHQL certs.
+pub fn validate_cert_block_eligibility(
+    subject: &str,
+    issuer: &str,
+    is_ca: bool,
+    has_any_eku: bool,
+    has_code_signing_eku: bool,
+) -> AppResult<()> {
+    if is_ca {
+        return Err(AppError::InvalidInput(
+            "安全拦截：禁止拉黑根证书或中间 CA 证书（BasicConstraints.CA = true），否则会导致 HTTPS 网页、驱动签名与系统组件大面积失效！".into(),
+        ));
+    }
+    let is_self_signed = !subject.trim().is_empty()
+        && subject
+            .trim()
+            .eq_ignore_ascii_case(issuer.trim());
+    if is_self_signed && !has_code_signing_eku {
+        return Err(AppError::InvalidInput(
+            "安全拦截：禁止拉黑不含代码签名用途（Code Signing EKU 1.3.6.1.5.5.7.3.3）的自签名根证书！".into(),
+        ));
+    }
+    if has_any_eku && !has_code_signing_eku {
+        return Err(AppError::InvalidInput(
+            "安全拦截：该证书不包含代码签名用途（Code Signing EKU 1.3.6.1.5.5.7.3.3），仅允许拦截可执行程序的代码签名证书！".into(),
+        ));
+    }
+    if is_protected_system_cert_subject(subject) {
+        return Err(AppError::InvalidInput(
+            "安全拦截：禁止拉黑 Microsoft / WHQL / Windows 官方系统及内核驱动签名证书！".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Returns uppercase SHA-1 thumbprints of certificates explicitly blocked via WinDeck (stored in SQLite `kv_store`).
+pub fn list_windeck_tracked_cert_thumbprints(store: &Store) -> Vec<String> {
+    match store.get_kv(WINDECK_BLOCKED_CERTS_KV_KEY) {
+        Ok(Some(raw)) => serde_json::from_str::<Vec<String>>(&raw)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| s.len() == 40)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub fn is_windeck_tracked_cert(store: &Store, thumbprint: &str) -> bool {
+    let target = thumbprint.trim().to_ascii_uppercase();
+    list_windeck_tracked_cert_thumbprints(store)
+        .iter()
+        .any(|t| t == &target)
+}
+
+fn record_windeck_tracked_cert(store: &Store, thumbprint: &str) -> AppResult<()> {
+    let tp = validate_thumbprint(thumbprint)?;
+    let mut list = list_windeck_tracked_cert_thumbprints(store);
+    if !list.iter().any(|t| t == &tp) {
+        list.push(tp);
+    }
+    let json = serde_json::to_string(&list)?;
+    store.set_kv(WINDECK_BLOCKED_CERTS_KV_KEY, &json)
+}
+
+fn remove_windeck_tracked_cert(store: &Store, thumbprint: &str) -> AppResult<()> {
+    let tp = validate_thumbprint(thumbprint)?;
+    let mut list = list_windeck_tracked_cert_thumbprints(store);
+    list.retain(|t| t != &tp);
+    let json = serde_json::to_string(&list)?;
+    store.set_kv(WINDECK_BLOCKED_CERTS_KV_KEY, &json)
 }
 
 pub fn list_disallowed_certs() -> AppResult<Vec<DisallowedCertInfo>> {
@@ -78,15 +209,39 @@ foreach ($pair in @(@('machine','Cert:\LocalMachine\Disallowed'), @('user','Cert
     };
     let mut certs = Vec::new();
     for v in vals {
-        let subject = v.get("subject").and_then(Value::as_str).unwrap_or("").to_string();
+        let subject = v
+            .get("subject")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         certs.push(DisallowedCertInfo {
-            thumbprint: v.get("thumbprint").and_then(Value::as_str).unwrap_or("").to_uppercase(),
+            thumbprint: v
+                .get("thumbprint")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_uppercase(),
             friendly_publisher: extract_cn(&subject),
             subject,
-            issuer: v.get("issuer").and_then(Value::as_str).unwrap_or("").to_string(),
-            not_after: v.get("notAfter").and_then(Value::as_str).unwrap_or("").to_string(),
-            scope: v.get("scope").and_then(Value::as_str).unwrap_or("machine").to_string(),
-            cert_base64: v.get("certBase64").and_then(Value::as_str).unwrap_or("").to_string(),
+            issuer: v
+                .get("issuer")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            not_after: v
+                .get("notAfter")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            scope: v
+                .get("scope")
+                .and_then(Value::as_str)
+                .unwrap_or("machine")
+                .to_string(),
+            cert_base64: v
+                .get("certBase64")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
         });
     }
     Ok(certs)
@@ -100,13 +255,36 @@ pub fn inspect_file_cert(raw_path: &str) -> AppResult<FileCertPreview> {
         return Err(AppError::InvalidInput(format!("文件不存在: {expanded}")));
     }
     let lower = expanded.to_ascii_lowercase();
-    let is_cert_file = lower.ends_with(".cer") || lower.ends_with(".crt") || lower.ends_with(".der");
-    let qp = ps_quote(&expanded)?;
+    let is_cert_file =
+        lower.ends_with(".cer") || lower.ends_with(".crt") || lower.ends_with(".der");
+    let path_expr = win_util::ps_utf8_expr(&expanded);
+
+    // Extract BasicConstraints.CertificateAuthority and Code Signing EKU (1.3.6.1.5.5.7.3.3)
+    // alongside certificate metadata. Path is passed via UTF-8 Base64 + `-LiteralPath` (zero injection).
+    let ps_cert_props = r#"
+  $isCa = $false
+  $hasAnyEku = $false
+  $hasCodeSigningEku = $false
+  foreach ($ext in $c.Extensions) {
+    if ($ext -is [System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]) {
+      if ($ext.CertificateAuthority) { $isCa = $true }
+    }
+    if ($ext -is [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]) {
+      $hasAnyEku = $true
+      foreach ($oid in $ext.EnhancedKeyUsages) {
+        if ($oid.Value -eq '1.3.6.1.5.5.7.3.3') { $hasCodeSigningEku = $true }
+      }
+    }
+  }
+"#;
 
     let script = if is_cert_file {
         format!(
             r#"
-$c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2({qp})
+$fp = {path_expr}
+$raw = [System.IO.File]::ReadAllBytes($fp)
+$c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(,$raw)
+{ps_cert_props}
 [PSCustomObject]@{{
   signed = $true
   status = 'CertificateFile'
@@ -115,17 +293,34 @@ $c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2({
   thumbprint = [string]$c.Thumbprint
   notAfter = $c.NotAfter.ToString('yyyy-MM-dd')
   certBase64 = [Convert]::ToBase64String($c.RawData)
+  isCa = $isCa
+  hasAnyEku = $hasAnyEku
+  hasCodeSigningEku = $hasCodeSigningEku
 }} | ConvertTo-Json -Compress
 "#
         )
     } else {
         format!(
             r#"
-$sig = Get-AuthenticodeSignature -FilePath {qp}
+$fp = {path_expr}
+$sig = Get-AuthenticodeSignature -LiteralPath $fp
 if ($null -eq $sig -or $null -eq $sig.SignerCertificate) {{
-  [PSCustomObject]@{{ signed = $false; status = [string]$sig.Status; subject = ''; issuer = ''; thumbprint = ''; notAfter = ''; certBase64 = '' }} | ConvertTo-Json -Compress
+  $st = if ($null -ne $sig) {{ [string]$sig.Status }} else {{ 'UnknownError' }}
+  [PSCustomObject]@{{
+    signed = $false
+    status = $st
+    subject = ''
+    issuer = ''
+    thumbprint = ''
+    notAfter = ''
+    certBase64 = ''
+    isCa = $false
+    hasAnyEku = $false
+    hasCodeSigningEku = $false
+  }} | ConvertTo-Json -Compress
 }} else {{
   $c = $sig.SignerCertificate
+{ps_cert_props}
   [PSCustomObject]@{{
     signed = $true
     status = [string]$sig.Status
@@ -134,6 +329,9 @@ if ($null -eq $sig -or $null -eq $sig.SignerCertificate) {{
     thumbprint = [string]$c.Thumbprint
     notAfter = $c.NotAfter.ToString('yyyy-MM-dd')
     certBase64 = [Convert]::ToBase64String($c.RawData)
+    isCa = $isCa
+    hasAnyEku = $hasAnyEku
+    hasCodeSigningEku = $hasCodeSigningEku
   }} | ConvertTo-Json -Compress
 }}
 "#
@@ -150,31 +348,74 @@ if ($null -eq $sig -or $null -eq $sig.SignerCertificate) {{
     let v: Value = serde_json::from_str(out.stdout.trim())
         .map_err(|e| AppError::System(format!("解析签名信息失败: {e}")))?;
     let signed = v.get("signed").and_then(Value::as_bool).unwrap_or(false);
-    let subject = v.get("subject").and_then(Value::as_str).unwrap_or("").to_string();
+    let subject = v
+        .get("subject")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let issuer = v
+        .get("issuer")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let thumbprint = v
         .get("thumbprint")
         .and_then(Value::as_str)
         .unwrap_or("")
-        .to_uppercase();
+        .to_ascii_uppercase();
+    let is_ca = v.get("isCa").and_then(Value::as_bool).unwrap_or(false);
+    let has_any_eku = v.get("hasAnyEku").and_then(Value::as_bool).unwrap_or(false);
+    let has_code_signing_eku = v
+        .get("hasCodeSigningEku")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    // Reject CA certs, self-signed roots without Code Signing EKU, and non-Code-Signing EKU certs
+    // upfront during inspect (Microsoft/WHQL certs return with `is_microsoft_warning: true` so UI displays the red lock badge).
+    if signed {
+        if let Err(err) = validate_cert_block_eligibility(
+            &subject,
+            &issuer,
+            is_ca,
+            has_any_eku,
+            has_code_signing_eku,
+        ) {
+            if !is_protected_system_cert_subject(&subject) || is_ca {
+                return Err(err);
+            }
+        }
+    }
+
     let publisher = extract_cn(&subject);
-    let sub_low = subject.to_ascii_lowercase();
-    let is_ms = sub_low.contains("microsoft corporation")
-        || sub_low.contains("microsoft windows")
-        || sub_low.contains("windows hardware compatibility");
+    let is_ms = is_protected_system_cert_subject(&subject);
     let existing = list_disallowed_certs().unwrap_or_default();
     let already_blocked = !thumbprint.is_empty()
-        && existing.iter().any(|c| c.thumbprint.eq_ignore_ascii_case(&thumbprint));
+        && existing
+            .iter()
+            .any(|c| c.thumbprint.eq_ignore_ascii_case(&thumbprint));
 
     Ok(FileCertPreview {
         path: expanded,
         signed,
-        status: v.get("status").and_then(Value::as_str).unwrap_or("").to_string(),
+        status: v
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         subject,
         friendly_publisher: publisher,
-        issuer: v.get("issuer").and_then(Value::as_str).unwrap_or("").to_string(),
+        issuer,
         thumbprint,
-        not_after: v.get("notAfter").and_then(Value::as_str).unwrap_or("").to_string(),
-        cert_base64: v.get("certBase64").and_then(Value::as_str).unwrap_or("").to_string(),
+        not_after: v
+            .get("notAfter")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        cert_base64: v
+            .get("certBase64")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         is_microsoft_warning: is_ms,
         already_blocked,
     })
@@ -196,19 +437,63 @@ pub fn cert_disallowed_op_direct(
             let b64 = validate_cert_base64(
                 cert_base64.ok_or_else(|| AppError::InvalidInput("缺少证书 DER 数据".into()))?,
             )?;
-            let qb = ps_quote(&b64)?;
+            let expected_tp = match thumbprint.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(tp) => Some(validate_thumbprint(tp)?),
+                None => None,
+            };
+            let b64_expr = win_util::ps_utf8_expr(&b64);
+            let expected_tp_ps = expected_tp.as_deref().unwrap_or("");
             let script = format!(
                 r#"
-$bytes = [Convert]::FromBase64String({qb})
+$b64 = {b64_expr}
+$bytes = [Convert]::FromBase64String($b64)
 $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(,$bytes)
+$actualTp = ([string]$cert.Thumbprint).Trim().ToUpperInvariant()
+if ($actualTp.Length -ne 40) {{
+  throw '安全拦截：无法解析有效的 40 位 SHA-1 证书指纹'
+}}
+$expectedTp = '{expected_tp_ps}'
+if ($expectedTp -and $actualTp -ne $expectedTp) {{
+  throw "安全拦截：传入的指纹 ($expectedTp) 与 DER 证书实际 SHA-1 指纹 ($actualTp) 不一致，已拒绝写入！"
+}}
+$isCa = $false
+$hasAnyEku = $false
+$hasCodeSigningEku = $false
+foreach ($ext in $cert.Extensions) {{
+  if ($ext -is [System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]) {{
+    if ($ext.CertificateAuthority) {{ $isCa = $true }}
+  }}
+  if ($ext -is [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]) {{
+    $hasAnyEku = $true
+    foreach ($oid in $ext.EnhancedKeyUsages) {{
+      if ($oid.Value -eq '1.3.6.1.5.5.7.3.3') {{ $hasCodeSigningEku = $true }}
+    }}
+  }}
+}}
+if ($isCa) {{
+  throw '安全拦截：禁止拉黑根证书或中间 CA 证书（BasicConstraints.CA = true），否则会导致 HTTPS、驱动与系统组件失效！'
+}}
+$isSelfSigned = ([string]$cert.Subject).Trim().Equals(([string]$cert.Issuer).Trim(), [System.StringComparison]::OrdinalIgnoreCase)
+if ($isSelfSigned -and -not $hasCodeSigningEku) {{
+  throw '安全拦截：禁止拉黑不含代码签名用途（Code Signing EKU 1.3.6.1.5.5.7.3.3）的自签名根证书！'
+}}
+if ($hasAnyEku -and -not $hasCodeSigningEku) {{
+  throw '安全拦截：该证书不包含代码签名用途（Code Signing EKU 1.3.6.1.5.5.7.3.3），禁止拉黑！'
+}}
 $sub = ([string]$cert.Subject).ToLowerInvariant()
-if ($sub.Contains('microsoft windows') -or $sub.Contains('microsoft corporation')) {{
-  throw '安全拦截：禁止拉黑 Microsoft 官方系统签名证书，否则可能导致系统组件无法运行！'
+if ($sub.Contains('microsoft') -or $sub.Contains('windows hardware compatibility') -or $sub.Contains('windows phone') -or $sub.Contains('windows third party application component') -or $sub.Contains('windows driver')) {{
+  throw '安全拦截：禁止拉黑 Microsoft / WHQL / Windows 官方系统及驱动签名证书！'
 }}
 $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('Disallowed', '{store_loc}')
 $store.Open('ReadWrite')
-try {{ $store.Add($cert) }} finally {{ $store.Close() }}
-[PSCustomObject]@{{ thumbprint = [string]$cert.Thumbprint; subject = [string]$cert.Subject }} | ConvertTo-Json -Compress
+try {{
+  $existing = $store.Certificates.Find('FindByThumbprint', $actualTp, $false)
+  if ($existing.Count -gt 0) {{
+    throw "证书 $actualTp 已存在于 {store_loc}\Disallowed 列表中"
+  }}
+  $store.Add($cert)
+}} finally {{ $store.Close() }}
+[PSCustomObject]@{{ thumbprint = $actualTp; subject = [string]$cert.Subject }} | ConvertTo-Json -Compress
 "#
             );
             let out = win_util::run_powershell_utf8(&script)?;
@@ -218,12 +503,14 @@ try {{ $store.Add($cert) }} finally {{ $store.Close() }}
                     out.stderr.trim()
                 )));
             }
-            let parsed: Value = serde_json::from_str(out.stdout.trim()).unwrap_or_else(|_| json!({ "ok": true }));
+            let parsed: Value = serde_json::from_str(out.stdout.trim())
+                .map_err(|e| AppError::System(format!("解析拉黑证书返回结果失败: {e}")))?;
             Ok(parsed)
         }
         "remove" => {
             let tp = validate_thumbprint(
-                thumbprint.ok_or_else(|| AppError::InvalidInput("缺少证书指纹 thumbprint".into()))?,
+                thumbprint
+                    .ok_or_else(|| AppError::InvalidInput("缺少证书指纹 thumbprint".into()))?,
             )?;
             let script = format!(
                 r#"
@@ -231,6 +518,9 @@ $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('Dis
 $store.Open('ReadWrite')
 try {{
   $found = $store.Certificates.Find('FindByThumbprint', '{tp}', $false)
+  if ($found.Count -eq 0) {{
+    throw "未在 {store_loc}\Disallowed 中找到指纹为 {tp} 的证书"
+  }}
   foreach ($c in $found) {{ $store.Remove($c) }}
   [PSCustomObject]@{{ removed = $found.Count; thumbprint = '{tp}' }} | ConvertTo-Json -Compress
 }} finally {{ $store.Close() }}
@@ -243,7 +533,14 @@ try {{
                     out.stderr.trim()
                 )));
             }
-            let parsed: Value = serde_json::from_str(out.stdout.trim()).unwrap_or_else(|_| json!({ "removed": 1 }));
+            let parsed: Value = serde_json::from_str(out.stdout.trim())
+                .map_err(|e| AppError::System(format!("解析移除证书返回结果失败: {e}")))?;
+            let removed = parsed.get("removed").and_then(Value::as_u64).unwrap_or(0);
+            if removed == 0 {
+                return Err(AppError::NotFound(format!(
+                    "未在 {store_loc}\\Disallowed 中找到指纹为 {tp} 的证书"
+                )));
+            }
             Ok(parsed)
         }
         _ => Err(AppError::InvalidInput(format!("不支持的证书操作: {op}"))),
@@ -258,7 +555,7 @@ impl ActionHandler for CertBlockAction {
             id: "security.cert.block".into(),
             module: "security".into(),
             title: "拉黑软件签名证书（流氓拦截）".into(),
-            description: "将指定发布者证书加入系统「不受信任的证书」存储，阻止该厂商签名程序安装或运行（禁止拉黑微软官方证书，支持一键回滚）".into(),
+            description: "将指定发布者代码签名证书加入系统「不受信任的证书」存储（禁止拉黑 CA / 微软官方证书，支持一键回滚）".into(),
             risk: RiskLevel::High,
             requires_elevation: true,
             reversible: true,
@@ -286,20 +583,40 @@ impl ActionHandler for CertBlockAction {
             .get("publisher")
             .and_then(Value::as_str)
             .unwrap_or("未知发布者");
+        if is_protected_system_cert_subject(publisher) {
+            return Err(AppError::InvalidInput(
+                "安全拦截：禁止拉黑 Microsoft / WHQL 官方系统签名证书！".into(),
+            ));
+        }
         let scope = if input.get("scope").and_then(Value::as_str) == Some("user") {
             "user"
         } else {
             "machine"
         };
+        let existing = list_disallowed_certs().unwrap_or_default();
+        let already_blocked = existing
+            .iter()
+            .any(|c| c.thumbprint.eq_ignore_ascii_case(&tp) && c.scope == scope);
+
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
             summary: format!("将发布者「{publisher}」的签名证书加入不信任列表"),
             requires_elevation: scope == "machine",
             risk: RiskLevel::High,
-            before: json!({ "thumbprint": tp, "scope": scope, "publisher": publisher, "blocked": false }),
-            after: json!({ "thumbprint": tp, "scope": scope, "len": b64.len(), "blocked": true }),
-            changed: true,
+            before: json!({
+                "thumbprint": tp,
+                "scope": scope,
+                "publisher": publisher,
+                "blocked": already_blocked
+            }),
+            after: json!({
+                "thumbprint": tp,
+                "scope": scope,
+                "len": b64.len(),
+                "blocked": true
+            }),
+            changed: !already_blocked,
         })
     }
 
@@ -325,20 +642,26 @@ impl ActionHandler for CertBlockAction {
         } else {
             "machine"
         };
-        let used_elev = if scope == "machine" {
-            ctx.elevated.execute(ElevatedCommand::CertDisallowedOp {
+        let (res, used_elev) = if scope == "machine" {
+            let r = ctx.elevated.execute(ElevatedCommand::CertDisallowedOp {
                 op: "add".into(),
                 thumbprint: Some(tp.clone()),
                 cert_base64: Some(b64),
             })?;
-            true
+            (r, true)
         } else {
-            cert_disallowed_op_direct("add", Some(&tp), Some(&b64), "user")?;
-            false
+            let r = cert_disallowed_op_direct("add", Some(&tp), Some(&b64), "user")?;
+            (r, false)
         };
+        let actual_tp = res
+            .get("thumbprint")
+            .and_then(Value::as_str)
+            .and_then(|s| validate_thumbprint(s).ok())
+            .unwrap_or(tp);
+        let _ = record_windeck_tracked_cert(ctx.store, &actual_tp);
         Ok((
             format!("已拦截发布者「{publisher}」的签名证书（可随时在列表或审计页一键撤销）"),
-            json!({ "thumbprint": tp, "scope": scope, "publisher": publisher }),
+            json!({ "thumbprint": actual_tp, "scope": scope, "publisher": publisher }),
             used_elev,
         ))
     }
@@ -348,10 +671,12 @@ impl ActionHandler for CertBlockAction {
         snapshot: &Value,
         ctx: &ExecutionContext<'_>,
     ) -> AppResult<(String, Value, bool)> {
-        let tp = snapshot
-            .get("thumbprint")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::RollbackUnavailable("快照缺少 thumbprint".into()))?;
+        let tp = validate_thumbprint(
+            snapshot
+                .get("thumbprint")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AppError::RollbackUnavailable("快照缺少 thumbprint".into()))?,
+        )?;
         let scope = snapshot
             .get("scope")
             .and_then(Value::as_str)
@@ -359,14 +684,15 @@ impl ActionHandler for CertBlockAction {
         let used_elev = if scope == "machine" {
             ctx.elevated.execute(ElevatedCommand::CertDisallowedOp {
                 op: "remove".into(),
-                thumbprint: Some(tp.to_string()),
+                thumbprint: Some(tp.clone()),
                 cert_base64: None,
             })?;
             true
         } else {
-            cert_disallowed_op_direct("remove", Some(tp), None, "user")?;
+            cert_disallowed_op_direct("remove", Some(&tp), None, "user")?;
             false
         };
+        let _ = remove_windeck_tracked_cert(ctx.store, &tp);
         Ok((
             format!("已撤销对证书 {tp} 的拦截"),
             json!({ "thumbprint": tp, "removed": true }),
@@ -383,7 +709,7 @@ impl ActionHandler for CertUnblockAction {
             id: "security.cert.unblock".into(),
             module: "security".into(),
             title: "解除证书拦截".into(),
-            description: "从「不受信任的证书」存储移除该证书（自动备份原始证书数据以便回滚）".into(),
+            description: "从「不受信任的证书」存储移除该证书（系统内置吊销证书需显式二次确认，自动备份原始证书数据以便回滚）".into(),
             risk: RiskLevel::Elevated,
             requires_elevation: true,
             reversible: true,
@@ -394,7 +720,7 @@ impl ActionHandler for CertUnblockAction {
         Ok(json!({}))
     }
 
-    fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
+    fn preview(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
         let tp = validate_thumbprint(
             input
                 .get("thumbprint")
@@ -406,6 +732,17 @@ impl ActionHandler for CertUnblockAction {
         } else {
             "machine"
         };
+        let is_windeck_tracked = is_windeck_tracked_cert(ctx.store, &tp);
+        let confirm_system_revoked = input
+            .get("confirmSystemRevoked")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !is_windeck_tracked && !confirm_system_revoked {
+            return Err(AppError::InvalidInput(
+                "安全拦截：该证书并非由 WinDeck 拉黑，极可能是 Windows 系统内置吊销的恶意软件或受损 CA 证书！请先在界面确认高风险提示后再解除拦截。".into(),
+            ));
+        }
+
         let cur = list_disallowed_certs().unwrap_or_default();
         let found = cur
             .into_iter()
@@ -417,13 +754,22 @@ impl ActionHandler for CertUnblockAction {
         Ok(ActionPreview {
             action_id: self.spec().id,
             title: self.spec().title,
-            summary: format!("解除对发布者「{publisher}」证书的拦截"),
+            summary: if is_windeck_tracked {
+                format!("解除对发布者「{publisher}」证书的拦截")
+            } else {
+                format!("解除系统内置吊销证书「{publisher}」（已二次确认）")
+            },
             requires_elevation: scope == "machine",
-            risk: RiskLevel::Elevated,
+            risk: if is_windeck_tracked {
+                RiskLevel::Elevated
+            } else {
+                RiskLevel::High
+            },
             before: json!({
                 "thumbprint": tp,
                 "scope": scope,
                 "publisher": publisher,
+                "wasWindeckTracked": is_windeck_tracked,
                 "certBase64": found.as_ref().map(|c| c.cert_base64.clone()).unwrap_or_default(),
             }),
             after: json!({ "thumbprint": tp, "removed": true }),
@@ -443,6 +789,17 @@ impl ActionHandler for CertUnblockAction {
         } else {
             "machine"
         };
+        let is_windeck_tracked = is_windeck_tracked_cert(ctx.store, &tp);
+        let confirm_system_revoked = input
+            .get("confirmSystemRevoked")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !is_windeck_tracked && !confirm_system_revoked {
+            return Err(AppError::InvalidInput(
+                "安全拦截：该证书并非由 WinDeck 拉黑，解除系统内置吊销证书需要显式确认（confirmSystemRevoked = true）".into(),
+            ));
+        }
+
         let used_elev = if scope == "machine" {
             ctx.elevated.execute(ElevatedCommand::CertDisallowedOp {
                 op: "remove".into(),
@@ -454,6 +811,7 @@ impl ActionHandler for CertUnblockAction {
             cert_disallowed_op_direct("remove", Some(&tp), None, "user")?;
             false
         };
+        let _ = remove_windeck_tracked_cert(ctx.store, &tp);
         Ok((
             format!("已解除证书 {tp} 的拦截"),
             json!({ "thumbprint": tp, "scope": scope }),
@@ -471,6 +829,10 @@ impl ActionHandler for CertUnblockAction {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| AppError::RollbackUnavailable("快照未保存原始证书数据".into()))?;
+        let tp = snapshot
+            .get("thumbprint")
+            .and_then(Value::as_str)
+            .and_then(|s| validate_thumbprint(s).ok());
         let scope = snapshot
             .get("scope")
             .and_then(Value::as_str)
@@ -478,14 +840,23 @@ impl ActionHandler for CertUnblockAction {
         let used_elev = if scope == "machine" {
             ctx.elevated.execute(ElevatedCommand::CertDisallowedOp {
                 op: "add".into(),
-                thumbprint: None,
+                thumbprint: tp.clone(),
                 cert_base64: Some(b64.to_string()),
             })?;
             true
         } else {
-            cert_disallowed_op_direct("add", None, Some(b64), "user")?;
+            cert_disallowed_op_direct("add", tp.as_deref(), Some(b64), "user")?;
             false
         };
+        if snapshot
+            .get("wasWindeckTracked")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            if let Some(ref thumb) = tp {
+                let _ = record_windeck_tracked_cert(ctx.store, thumb);
+            }
+        }
         Ok(("已重新加回被解除的拦截证书".into(), snapshot.clone(), used_elev))
     }
 }
@@ -495,16 +866,102 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_thumbprint_and_cn() {
+    fn validates_strict_sha1_thumbprint_and_quoted_cn() {
         assert_eq!(
             validate_thumbprint("aa:bb:cc:dd:ee:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee")
                 .unwrap(),
             "AABBCCDDEE00112233445566778899AABBCCDDEE"
         );
+        // Reject 64-char SHA-256 and malformed thumbprints
+        assert!(validate_thumbprint(&"a".repeat(64)).is_err());
         assert!(validate_thumbprint("too_short").is_err());
+        assert!(validate_thumbprint(&"g".repeat(40)).is_err());
+
         assert_eq!(
             extract_cn("CN=\"Example Soft Ltd.\", O=Example, C=CN"),
             "Example Soft Ltd."
         );
+        assert_eq!(
+            extract_cn("O=Acme, CN=\"Acme, Inc.\", L=Shanghai, C=CN"),
+            "Acme, Inc."
+        );
+    }
+
+    #[test]
+    fn cert_block_eligibility_rejects_ca_self_signed_non_codesign_and_microsoft() {
+        // CA certificate must ALWAYS be rejected
+        assert!(validate_cert_block_eligibility(
+            "CN=DigiCert Global Root G2",
+            "CN=DigiCert Global Root G2",
+            true,
+            false,
+            false,
+        )
+        .is_err());
+        assert!(validate_cert_block_eligibility(
+            "CN=Intermediate CA",
+            "CN=Root CA",
+            true,
+            true,
+            true,
+        )
+        .is_err());
+
+        // Self-signed without Code Signing EKU must be rejected
+        assert!(validate_cert_block_eligibility(
+            "CN=Custom Root",
+            "CN=Custom Root",
+            false,
+            false,
+            false,
+        )
+        .is_err());
+
+        // Cert with non-Code-Signing EKU (e.g. TLS) must be rejected
+        assert!(validate_cert_block_eligibility(
+            "CN=example.com",
+            "CN=Let's Encrypt",
+            false,
+            true,
+            false,
+        )
+        .is_err());
+
+        // Microsoft / WHQL / Windows Phone subjects must be rejected
+        for ms_sub in [
+            "CN=Microsoft Windows, O=Microsoft Corporation",
+            "CN=Microsoft Root Authority",
+            "CN=Microsoft Code Verification Root",
+            "CN=Microsoft Windows Hardware Compatibility Publisher",
+            "CN=Windows Phone Intermediate PCA",
+            "CN=Microsoft Time-Stamp PCA 2010",
+        ] {
+            assert!(is_protected_system_cert_subject(ms_sub), "should protect {ms_sub}");
+            assert!(validate_cert_block_eligibility(ms_sub, "CN=Root", false, true, true).is_err());
+        }
+
+        // Regular third-party code signing leaf cert is allowed
+        assert!(validate_cert_block_eligibility(
+            "CN=Adware Corp, O=Adware Corp, C=CN",
+            "CN=DigiCert Trusted G4 Code Signing RSA4096 SHA384 2021 CA1",
+            false,
+            true,
+            true,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn kv_store_tracks_windeck_blocked_cert_thumbprints() {
+        let store = Store::open_in_memory().unwrap();
+        let tp = "AABBCCDDEE00112233445566778899AABBCCDDEE";
+        assert!(!is_windeck_tracked_cert(&store, tp));
+
+        record_windeck_tracked_cert(&store, tp).unwrap();
+        assert!(is_windeck_tracked_cert(&store, tp));
+        assert_eq!(list_windeck_tracked_cert_thumbprints(&store), vec![tp.to_string()]);
+
+        remove_windeck_tracked_cert(&store, tp).unwrap();
+        assert!(!is_windeck_tracked_cert(&store, tp));
     }
 }
