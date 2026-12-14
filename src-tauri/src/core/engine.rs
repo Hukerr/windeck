@@ -801,6 +801,62 @@ impl ActionEngine {
         let data_dir = self.data_dir_path()?;
         crate::core::updater::launch_downloaded_update(&data_dir)
     }
+
+    pub fn get_inspector_config(&self) -> crate::core::types::InspectorConfigStatus {
+        crate::core::link_inspector::get_config_status(&self.store)
+    }
+
+    pub fn save_inspector_config(
+        &self,
+        input: crate::core::types::InspectorConfigSaveInput,
+    ) -> AppResult<crate::core::types::InspectorConfigStatus> {
+        crate::core::link_inspector::save_config(&self.store, input)
+    }
+
+    pub fn test_inspector_keys(&self) -> crate::core::types::InspectorKeyTestResult {
+        crate::core::link_inspector::test_inspector_keys(&self.store)
+    }
+
+    pub fn inspect_suspicious_url(
+        &self,
+        url: &str,
+        force_rescan: bool,
+    ) -> AppResult<crate::core::types::LinkInspectReport> {
+        crate::core::link_inspector::inspect_url(&self.store, url, force_rescan)
+    }
+
+    pub fn inspect_suspicious_file(
+        &self,
+        path: &str,
+        run_cloud_hash: bool,
+        run_defender: bool,
+    ) -> AppResult<crate::core::types::FileInspectReport> {
+        crate::core::link_inspector::inspect_local_file(
+            &self.store,
+            path,
+            run_cloud_hash,
+            run_defender,
+        )
+    }
+
+    pub fn scan_file_defender_now(
+        &self,
+        path: &str,
+    ) -> crate::core::types::FileDefenderScanResult {
+        crate::core::link_inspector::scan_file_with_defender(path)
+    }
+
+    pub fn list_inspector_history(&self) -> Vec<crate::core::types::InspectorHistoryItem> {
+        crate::core::link_inspector::list_history(&self.store)
+    }
+
+    pub fn clear_inspector_history(&self) -> AppResult<()> {
+        crate::core::link_inspector::clear_history(&self.store)
+    }
+
+    pub fn open_inspector_external_url(&self, url: &str) -> AppResult<()> {
+        crate::core::link_inspector::open_inspector_external_url(url)
+    }
 }
 
 fn append_reverted_note(err: AppError) -> AppError {

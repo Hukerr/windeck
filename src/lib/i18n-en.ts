@@ -104,8 +104,8 @@ const EXACT: Record<string, string> = {
     'Multi-monitor layout & brightness, per-app audio routing, wireless battery & display/keyboard tests',
   '开机自启、CPU 防卡顿、内存自动释放、C 盘大文件与缓存清理、硬盘健康':
     'Startup apps, CPU anti-stutter, auto memory trim, large file & cache cleanup, disk SMART health',
-  '软件更新卸载、Win11 预装精简、驱动备份、暂停系统更新、反广告与系统一键修复':
-    'WinGet updates, preinstalled app debloat, driver backup, pause updates, ad-free privacy & repair',
+  '可疑链接与文件云端查验、软件更新卸载、Win11 预装精简、驱动备份、暂停更新与反广告':
+    'Cloud link & file security inspector, WinGet updates, UWP debloat, driver backup, pause updates & ad-free privacy',
   '我的绿色便携工具、删不掉文件解锁、取色与字体、电源方案与定时开关机':
     'Portable tools launcher, file locksmith, color/font utilities, power plans & scheduled actions',
   '恢复 Win10 经典右键、显示文件后缀与隐藏文件、任务栏对齐、深浅色与游戏模式':
@@ -1323,6 +1323,93 @@ const EXACT: Record<string, string> = {
   '条记录可一键撤销': 'reversible changes available',
   '你在这里做的每一次重要修改都会自动留底；如果改完觉得不习惯，直接点右侧「撤销这次修改」就能恢复原样。':
     'Every important change you make is backed up automatically; click "Undo Change" anytime to restore the previous state.',
+
+  // ---- Cloud Link & File Security Inspector ----
+  '可疑链接与文件云端查验': 'Cloud Link & File Inspector',
+  '本机零接触目标链接防偷 IP：双云端 (urlscan.io + VirusTotal) 全中文判毒与网页截图，支持文件指纹查毒':
+    'Zero local contact with suspicious URLs to protect your IP: dual-cloud urlscan.io screenshots + VirusTotal 90+ AV check & hash-only file inspection',
+  '本机零接触 · 防偷 IP': 'Zero Local Contact · Anti-IP-Leak',
+  '防偷 IP': 'Anti-IP-Leak',
+  '云端密钥设置': 'Cloud API Keys',
+  '双云端就绪': 'Dual Cloud Ready',
+  '已配 1 项': '1 Configured',
+  '待配置': 'Setup Keys',
+  '可疑链接查验': 'Suspicious Link Check',
+  '可疑文件体检': 'Suspicious File Check',
+  '已内置本地抓 IP 站识别（webhook.site / grabify / iplogger 等）':
+    'Built-in offline IP-grabber detection (webhook.site, grabify, iplogger, etc.)',
+  '只读静态体检：绝不运行文件、默认绝不上传原件':
+    'Read-only static check: never executes files, never uploads originals by default',
+  '本机云端查验密钥（免费注册填入）': 'Local Cloud API Keys (Free Account BYOK)',
+  'Windows DPAPI 加密存储': 'Windows DPAPI Encrypted',
+  '密钥仅加密保存在你当前 Windows 账户的本地数据库中，配置备份时自动跳过不导出；两个接口各自独立，只填其中一个也能使用。':
+    'Keys are encrypted locally via Windows DPAPI for your user account only and excluded from config exports. Either engine works independently.',
+  '云端替你打开网页、拍实拍截图、展开真实跳转（免费 1,000 次/天）':
+    'Opens pages in the cloud, captures real screenshots & reveals redirects (free 1,000/day)',
+  '全球 90+ 杀毒/反钓鱼引擎投票 + 文件 SHA-256 指纹查毒（免费 500 次/天）':
+    '90+ global AV/anti-phishing engines + SHA-256 hash-only file lookup (free 500/day)',
+  '已配置': 'Configured',
+  '未配置': 'Not Set',
+  '清除': 'Clear',
+  '扫描可见性：': 'Scan Visibility:',
+  '不公开列表 (推荐)': 'Unlisted (Recommended)',
+  '公开扫描': 'Public Scan',
+  '免费获取 Key': 'Get Free Key',
+  '文件查毒仅发送哈希，绝不上传原件': 'File check sends SHA-256 hash only — original never uploaded',
+  '测试连通性': 'Test Keys',
+  '测试中…': 'Testing…',
+  '保存密钥': 'Save Keys',
+  '取消查验': 'Cancel',
+  '开始云端查验': 'Inspect in Cloud',
+  '云端查验中…': 'Inspecting…',
+  '跳过 VirusTotal 缓存强制重扫': 'Skip VirusTotal cache & force fresh scan',
+  '安全提示：请勿提交包含你个人私密密码、网盘私密链接或公司内部 Token 的网址至云端扫描。':
+    'Privacy tip: Do not submit URLs containing private passwords, personal cloud share codes, or internal company tokens.',
+  '逐项安全研判明细': 'Detailed Security Findings',
+  'urlscan.io 云端实拍与解析': 'urlscan.io Cloud Capture & Analysis',
+  '查看大图': 'Full Image',
+  '最终落地域名': 'Final Domain',
+  '服务器归属地': 'Server Location',
+  '机房 / 运营商': 'ASN / Provider',
+  '请求规模': 'Network Activity',
+  '在 urlscan.io 查看原始报告': 'View Full Report on urlscan.io',
+  'VirusTotal 全球安全引擎投票': 'VirusTotal 90+ Engine Consensus',
+  '恶意': 'Malicious',
+  '可疑': 'Suspicious',
+  '安全': 'Harmless',
+  '未检出': 'Undetected',
+  '报警安全厂商清单': 'Flagging Security Vendors',
+  '无任何安全厂商对该网址标记恶意或钓鱼。': 'No security vendor flagged this URL as malicious or phishing.',
+  '在 VirusTotal 查看完整报告': 'View Full Report on VirusTotal',
+  '选择文件…': 'Browse File…',
+  '开始安全体检': 'Inspect File',
+  '体检中…': 'Inspecting…',
+  '仅发送 SHA-256 指纹查 VirusTotal 杀毒库（不上传原件）':
+    'Look up SHA-256 hash on VirusTotal (original file is never uploaded)',
+  '同时调用本机 Windows 安全中心 (Defender) 扫毒':
+    'Also run local Windows Defender single-file scan',
+  '用 Windows 安全中心扫毒': 'Scan with Windows Defender',
+  'Defender 扫毒中…': 'Defender Scanning…',
+  '文件名与大小': 'File Name & Size',
+  '真实格式识别（文件头）': 'True Format (Magic Bytes)',
+  '下载来源标记 (MOTW)': 'Download Origin (MOTW)',
+  '数字签名状态': 'Digital Signature',
+  '复制指纹': 'Copy Hash',
+  '本地只读体检明细': 'Local Read-Only Findings',
+  'VirusTotal 指纹查毒（零上传）': 'VirusTotal Hash Lookup (Zero Upload)',
+  '在 VirusTotal 查看该指纹报告': 'View Hash Report on VirusTotal',
+  '本机 Windows 安全中心 (Defender)': 'Local Windows Defender Scan',
+  '最近查验记录（仅保存在本机）': 'Recent Checks (Local Only)',
+  '清空记录': 'Clear History',
+  '高危': 'Danger',
+  '警惕': 'Caution',
+  '正常': 'Clean',
+  '初筛': 'Local',
+  '链接': 'URL',
+  '文件': 'File',
+  '报毒': 'Malicious',
+  '总引擎': 'Engines',
+  '本地规则': 'Local Rule',
 };
 
 type RegexRule = [RegExp, string | ((...args: string[]) => string)];

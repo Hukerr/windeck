@@ -2410,3 +2410,198 @@ export interface ProxyControllerTestResult {
   activeConnections: number;
   message: string;
 }
+
+// ==================== Cloud Link & File Security Inspector ====================
+
+export type InspectorVerdict = 'danger' | 'warn' | 'safe' | 'unknown';
+
+export interface InspectorConfigStatus {
+  urlscanConfigured: boolean;
+  urlscanMasked: string;
+  virustotalConfigured: boolean;
+  virustotalMasked: string;
+  urlscanVisibility: 'unlisted' | 'public' | string;
+  dpapiProtected: boolean;
+}
+
+export interface InspectorConfigSaveInput {
+  urlscanApiKey?: string | null;
+  virustotalApiKey?: string | null;
+  urlscanVisibility?: 'unlisted' | 'public' | null;
+}
+
+export interface InspectorKeyTestResult {
+  urlscanOk: boolean | null;
+  urlscanMessage: string;
+  virustotalOk: boolean | null;
+  virustotalMessage: string;
+}
+
+export interface InspectorFinding {
+  severity: 'danger' | 'warn' | 'info' | 'ok' | string;
+  title: string;
+  detail: string;
+  source: 'local' | 'urlscan' | 'virustotal' | 'defender' | string;
+}
+
+export interface UrlOfflineAnalysis {
+  rawInput: string;
+  normalizedUrl: string;
+  validHttpUrl: boolean;
+  scheme: string;
+  host: string;
+  registrableDomain: string;
+  port: number | null;
+  pathPreview: string;
+  isIpLiteral: boolean;
+  isPrivateOrLocal: boolean;
+  isShortener: boolean;
+  isIpGrabber: boolean;
+  isRequestLogger: boolean;
+  hasPunycode: boolean;
+  hasCredentials: boolean;
+  hasExecutableExt: boolean;
+  findings: InspectorFinding[];
+}
+
+export interface UrlscanCloudReport {
+  status: 'ok' | 'skipped' | 'error' | 'timeout' | 'cancelled' | string;
+  message: string;
+  scanId: string | null;
+  visibility: string | null;
+  reportUrl: string | null;
+  scannedFrom: string | null;
+  finalUrl: string | null;
+  finalDomain: string | null;
+  pageTitle: string | null;
+  httpStatus: number | null;
+  serverIp: string | null;
+  serverCountryCode: string | null;
+  serverCountryZh: string | null;
+  serverCity: string | null;
+  asnName: string | null;
+  tlsIssuer: string | null;
+  tlsAgeDays: number | null;
+  requestsCount: number;
+  uniqueIps: number;
+  uniqueCountries: number;
+  uniqueDomains: number;
+  redirectChain: string[];
+  overallScore: number;
+  malicious: boolean;
+  categoriesZh: string[];
+  brands: string[];
+  screenshotDataUrl: string | null;
+  summaryZh: string;
+}
+
+export interface VtEngineHit {
+  engine: string;
+  category: string;
+  categoryZh: string;
+  resultRaw: string;
+  resultZh: string;
+}
+
+export interface VirusTotalCloudReport {
+  status: 'ok' | 'not_found' | 'skipped' | 'error' | 'timeout' | 'cancelled' | string;
+  message: string;
+  reportUrl: string | null;
+  cachedHit: boolean;
+  malicious: number;
+  suspicious: number;
+  harmless: number;
+  undetected: number;
+  timeout: number;
+  totalEngines: number;
+  reputation: number | null;
+  finalUrl: string | null;
+  pageTitle: string | null;
+  threatLabel: string | null;
+  lastAnalysisDate: string | null;
+  flaggedEngines: VtEngineHit[];
+  summaryZh: string;
+}
+
+export interface LinkInspectReport {
+  id: string;
+  checkedAt: string;
+  elapsedMs: number;
+  verdict: InspectorVerdict | string;
+  verdictTitle: string;
+  verdictSummary: string;
+  adviceZh: string;
+  offline: UrlOfflineAnalysis;
+  urlscan: UrlscanCloudReport;
+  virustotal: VirusTotalCloudReport;
+  combinedFindings: InspectorFinding[];
+}
+
+export interface FileMotwInfo {
+  present: boolean;
+  zoneId: number | null;
+  zoneLabelZh: string;
+  referrerUrl: string | null;
+  hostUrl: string | null;
+}
+
+export interface FileSignatureInfo {
+  checked: boolean;
+  signed: boolean;
+  valid: boolean;
+  status: string;
+  statusZh: string;
+  publisher: string;
+  issuer: string;
+  notAfter: string;
+}
+
+export interface FileDefenderScanResult {
+  status: 'clean' | 'threat' | 'skipped' | 'error' | string;
+  message: string;
+  threatNames: string[];
+  elapsedMs: number;
+}
+
+export interface FileInspectReport {
+  id: string;
+  checkedAt: string;
+  elapsedMs: number;
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+  extension: string;
+  detectedMagicZh: string;
+  sha256: string;
+  verdict: InspectorVerdict | string;
+  verdictTitle: string;
+  verdictSummary: string;
+  adviceZh: string;
+  motw: FileMotwInfo;
+  signature: FileSignatureInfo;
+  zipEntriesChecked: number;
+  extractedUrls: string[];
+  virustotal: VirusTotalCloudReport;
+  defender: FileDefenderScanResult;
+  findings: InspectorFinding[];
+}
+
+export interface InspectorHistoryItem {
+  id: string;
+  checkedAt: string;
+  kind: 'url' | 'file' | string;
+  target: string;
+  verdict: InspectorVerdict | string;
+  verdictTitle: string;
+  summary: string;
+  vtMalicious: number;
+  vtTotal: number;
+  urlscanReportUrl: string | null;
+  vtReportUrl: string | null;
+}
+
+export interface InspectorProgressEvent {
+  phase: string;
+  message: string;
+  percent: number;
+}

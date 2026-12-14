@@ -19,6 +19,7 @@ export type FeatureIconId =
   | 'monitor'
   | 'bluetooth'
   | 'scan-eye'
+  | 'scan-search'
   | 'keyboard'
   | 'rocket'
   | 'cpu'
@@ -495,10 +496,10 @@ export const PRIMARY_HUBS: HubDefinition[] = [
   {
     id: 'apps',
     label: '应用与隐私',
-    shortDesc: '软件更新卸载、Win11 预装精简、驱动备份、暂停系统更新、反广告与系统一键修复',
+    shortDesc: '可疑链接与文件云端查验、软件更新卸载、Win11 预装精简、驱动备份、暂停更新与反广告',
     gradient: 'linear-gradient(180deg, #a78bfa 0%, #6d5dfc 100%)',
     icon: 'shield-check',
-    keywords: ['软件', '卸载', '升级', '预装', '驱动', '更新', '广告', '隐私', '安全', '修复', '白纸图标', 'defender'],
+    keywords: ['软件', '卸载', '升级', '预装', '驱动', '更新', '广告', '隐私', '安全', '修复', '白纸图标', 'defender', '链接查验', '钓鱼', '偷ip', 'urlscan', 'virustotal', '查毒', '沙盒'],
     prefetchRoutes: ['software', 'security'],
     sections: [
       {
@@ -551,6 +552,17 @@ export const PRIMARY_HUBS: HubDefinition[] = [
         id: 'apps-privacy-repair',
         title: '系统更新、隐私去噪与修复',
         items: [
+          {
+            id: 'feat:link-inspector',
+            route: 'security',
+            tab: 'inspector',
+            title: '可疑链接与文件云端查验',
+            desc: '本机零接触目标链接防偷 IP：双云端 (urlscan.io + VirusTotal) 全中文判毒与网页截图，支持文件指纹查毒',
+            icon: 'scan-search',
+            iconBg: 'linear-gradient(180deg, #2dd4bf 0%, #0d9488 100%)',
+            badge: '防偷 IP',
+            keywords: ['可疑链接', '链接查验', '防钓鱼', '钓鱼链接', '偷ip', '抓ip', 'webhook', 'grabify', 'urlscan', 'virustotal', '云端沙盒', '沙盒', '查毒', '可疑文件', '文件体检'],
+          },
           {
             id: 'feat:security-main',
             route: 'security',

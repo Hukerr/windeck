@@ -21,6 +21,7 @@
   } from 'lucide-svelte';
   import ModeToggle from '../components/ModeToggle.svelte';
   import CertBlockerPanel from '../components/panels/CertBlockerPanel.svelte';
+  import LinkInspectorPanel from '../components/panels/LinkInspectorPanel.svelte';
   import { api, formatApiError } from '../lib/api';
   import { appStore } from '../lib/stores/app.svelte';
   import type {
@@ -30,6 +31,9 @@
   } from '../lib/types';
 
   let secData = $state<SecuritySnapshot | null>(null);
+  let activeTab = $state<'main' | 'inspector'>(
+    appStore.activeRoute === 'security' && appStore.activeTab === 'inspector' ? 'inspector' : 'main',
+  );
   let loading = $state(false);
   let startHour = $state(8);
   let endHour = $state(23);
@@ -46,10 +50,19 @@
   $effect(() => {
     void appStore.tabRequestNonce;
     const req = appStore.consumeTabFor('security');
-    if (req === 'certs') {
+    if (req === 'inspector') {
+      activeTab = 'inspector';
+    } else if (req === 'certs') {
+      activeTab = 'main';
+      if (!secData && !loading) void refresh();
       queueMicrotask(() => certEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     } else if (req === 'defender') {
+      activeTab = 'main';
+      if (!secData && !loading) void refresh();
       queueMicrotask(() => defenderEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    } else if (req === 'main') {
+      activeTab = 'main';
+      if (!secData && !loading) void refresh();
     }
   });
 
@@ -413,10 +426,15 @@
   }
 
   onMount(() => {
-    void refresh();
+    if (activeTab === 'main') {
+      void refresh();
+    }
   });
 </script>
 
+{#if activeTab === 'inspector'}
+  <LinkInspectorPanel />
+{:else}
 <div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}">
   <!-- Header -->
   <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-panel px-5 py-4">
@@ -956,3 +974,4 @@
     {/if}
   {/if}
 </div>
+{/if}

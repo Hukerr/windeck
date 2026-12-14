@@ -33,6 +33,7 @@
     Rocket,
     Route,
     ScanEye,
+    ScanSearch,
     ServerCog,
     ShieldAlert,
     ShieldCheck,
@@ -87,6 +88,8 @@
   <Bluetooth {size} class={className} />
 {:else if name === 'scan-eye'}
   <ScanEye {size} class={className} />
+{:else if name === 'scan-search'}
+  <ScanSearch {size} class={className} />
 {:else if name === 'keyboard'}
   <Keyboard {size} class={className} />
 {:else if name === 'rocket'}

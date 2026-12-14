@@ -45,6 +45,8 @@ import type {
   FavoriteItem,
   FeaturesRuntimesSnapshot,
   FileCertPreview,
+  FileDefenderScanResult,
+  FileInspectReport,
   FileLockReport,
   FloatBallConfig,
   FloatBallStatus,
@@ -52,9 +54,14 @@ import type {
   HealthCheckReport,
   HealthCheckStatus,
   HistoryItem,
+  InspectorConfigSaveInput,
+  InspectorConfigStatus,
+  InspectorHistoryItem,
+  InspectorKeyTestResult,
   InstalledAppItem,
   IpGuardConfig,
   IpGuardStatus,
+  LinkInspectReport,
   MemoryGuardConfig,
   MemoryGuardStatus,
   MemorySnapshot,
@@ -486,6 +493,25 @@ export const api = {
   testProxyController: (url: string, secret = '') =>
     invoke<ProxyControllerTestResult>('test_proxy_controller', { url, secret }),
   clearProxyTrafficHistory: () => invoke<ProxyTrafficStatus>('clear_proxy_traffic_history'),
+  getInspectorConfig: () => invoke<InspectorConfigStatus>('get_inspector_config'),
+  saveInspectorConfig: (input: InspectorConfigSaveInput) =>
+    invoke<InspectorConfigStatus>('save_inspector_config', { input }),
+  testInspectorKeys: () => invoke<InspectorKeyTestResult>('test_inspector_keys'),
+  inspectSuspiciousUrl: (url: string, forceRescan = false) =>
+    invoke<LinkInspectReport>('inspect_suspicious_url', { url, forceRescan }),
+  inspectSuspiciousFile: (path: string, runCloudHash = true, runDefender = false) =>
+    invoke<FileInspectReport>('inspect_suspicious_file', {
+      path,
+      runCloudHash,
+      runDefender,
+    }),
+  scanFileDefenderNow: (path: string) =>
+    invoke<FileDefenderScanResult>('scan_file_defender_now', { path }),
+  cancelInspectorScan: () => invoke<void>('cancel_inspector_scan'),
+  listInspectorHistory: () => invoke<InspectorHistoryItem[]>('list_inspector_history'),
+  clearInspectorHistory: () => invoke<void>('clear_inspector_history'),
+  openInspectorExternalUrl: (url: string) =>
+    invoke<void>('open_inspector_external_url', { url }),
   restartAsAdmin: (openRoute?: string | null) =>
     invoke<string>('restart_as_admin', { openRoute: openRoute ?? null }),
   minimizeToTrayOnly: () => {

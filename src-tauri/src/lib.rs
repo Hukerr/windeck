@@ -1488,6 +1488,94 @@ async fn restart_as_admin(app: AppHandle, open_route: Option<String>) -> AppResu
 }
 
 #[tauri::command]
+fn get_inspector_config(
+    state: State<'_, AppState>,
+) -> crate::core::types::InspectorConfigStatus {
+    state.engine.get_inspector_config()
+}
+
+#[tauri::command]
+fn save_inspector_config(
+    state: State<'_, AppState>,
+    input: crate::core::types::InspectorConfigSaveInput,
+) -> AppResult<crate::core::types::InspectorConfigStatus> {
+    state.engine.save_inspector_config(input)
+}
+
+#[tauri::command]
+async fn test_inspector_keys(
+    state: State<'_, AppState>,
+) -> AppResult<crate::core::types::InspectorKeyTestResult> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.test_inspector_keys())
+        .await
+        .map_err(|e| AppError::System(format!("密钥测试任务异常: {e}")))
+}
+
+#[tauri::command]
+async fn inspect_suspicious_url(
+    state: State<'_, AppState>,
+    url: String,
+    force_rescan: Option<bool>,
+) -> AppResult<crate::core::types::LinkInspectReport> {
+    let engine = state.engine.clone();
+    let force = force_rescan.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || engine.inspect_suspicious_url(&url, force))
+        .await
+        .map_err(|e| AppError::System(format!("链接查验任务异常: {e}")))?
+}
+
+#[tauri::command]
+async fn inspect_suspicious_file(
+    state: State<'_, AppState>,
+    path: String,
+    run_cloud_hash: Option<bool>,
+    run_defender: Option<bool>,
+) -> AppResult<crate::core::types::FileInspectReport> {
+    let engine = state.engine.clone();
+    let cloud = run_cloud_hash.unwrap_or(true);
+    let defender = run_defender.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        engine.inspect_suspicious_file(&path, cloud, defender)
+    })
+    .await
+    .map_err(|e| AppError::System(format!("文件查验任务异常: {e}")))?
+}
+
+#[tauri::command]
+async fn scan_file_defender_now(
+    state: State<'_, AppState>,
+    path: String,
+) -> AppResult<crate::core::types::FileDefenderScanResult> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.scan_file_defender_now(&path))
+        .await
+        .map_err(|e| AppError::System(format!("Windows 安全中心扫毒异常: {e}")))
+}
+
+#[tauri::command]
+fn cancel_inspector_scan() {
+    crate::core::link_inspector::cancel_active_inspect();
+}
+
+#[tauri::command]
+fn list_inspector_history(
+    state: State<'_, AppState>,
+) -> Vec<crate::core::types::InspectorHistoryItem> {
+    state.engine.list_inspector_history()
+}
+
+#[tauri::command]
+fn clear_inspector_history(state: State<'_, AppState>) -> AppResult<()> {
+    state.engine.clear_inspector_history()
+}
+
+#[tauri::command]
+fn open_inspector_external_url(state: State<'_, AppState>, url: String) -> AppResult<()> {
+    state.engine.open_inspector_external_url(&url)
+}
+
+#[tauri::command]
 fn minimize_to_tray_only(app: AppHandle, state: State<'_, AppState>) {
     state.health_runner.clear_warm_caches();
     tray::release_main_window(&app);
@@ -1680,6 +1768,12 @@ pub fn run() {
                     let _ = h_upd.emit("windeck://update-state", status);
                 }
             }));
+            let h_insp = app.handle().clone();
+            crate::core::link_inspector::set_progress_callback(Arc::new(move |ev| {
+                if h_insp.get_webview_window(tray::MAIN_WINDOW_LABEL).is_some() {
+                    let _ = h_insp.emit("windeck://inspector-progress", ev);
+                }
+            }));
             if !start_minimized {
                 tray::ensure_main_window(app.handle())?;
             } else {
@@ -1824,6 +1918,16 @@ pub fn run() {
             get_proxy_traffic_report,
             test_proxy_controller,
             clear_proxy_traffic_history,
+            get_inspector_config,
+            save_inspector_config,
+            test_inspector_keys,
+            inspect_suspicious_url,
+            inspect_suspicious_file,
+            scan_file_defender_now,
+            cancel_inspector_scan,
+            list_inspector_history,
+            clear_inspector_history,
+            open_inspector_external_url,
             restart_as_admin,
             minimize_to_tray_only,
             quit_app,

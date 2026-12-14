@@ -349,7 +349,7 @@ pub fn open_allowed_release_url(url: &str) -> AppResult<()> {
 // Minimal Pure-Rust FIPS 180-4 SHA-256 (zero external crates, zero unsafe)
 // ---------------------------------------------------------------------------
 
-struct Sha256 {
+pub(crate) struct Sha256 {
     h: [u32; 8],
     buf: [u8; 64],
     buf_len: usize,
@@ -370,7 +370,7 @@ impl Sha256 {
         0xc67178f2,
     ];
 
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             h: [
                 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
@@ -479,8 +479,7 @@ impl Sha256 {
     }
 }
 
-#[cfg(windows)]
-fn sha256_file_hex(path: &Path) -> AppResult<String> {
+pub(crate) fn sha256_file_hex(path: &Path) -> AppResult<String> {
     use std::io::Read;
     let mut f =
         fs::File::open(path).map_err(|e| AppError::System(format!("读取更新文件失败: {e}")))?;

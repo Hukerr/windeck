@@ -3978,3 +3978,239 @@ pub struct ProxyControllerTestResult {
     pub active_connections: usize,
     pub message: String,
 }
+
+// ==================== Cloud Link & File Security Inspector ====================
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct InspectorConfigStatus {
+    pub urlscan_configured: bool,
+    pub urlscan_masked: String,
+    pub virustotal_configured: bool,
+    pub virustotal_masked: String,
+    /// "unlisted" (default) | "public"
+    pub urlscan_visibility: String,
+    pub dpapi_protected: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct InspectorConfigSaveInput {
+    /// None = keep existing; Some("") = clear; Some(key) = replace.
+    pub urlscan_api_key: Option<String>,
+    /// None = keep existing; Some("") = clear; Some(key) = replace.
+    pub virustotal_api_key: Option<String>,
+    /// Optional: "unlisted" | "public"
+    pub urlscan_visibility: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct InspectorKeyTestResult {
+    pub urlscan_ok: Option<bool>,
+    pub urlscan_message: String,
+    pub virustotal_ok: Option<bool>,
+    pub virustotal_message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectorFinding {
+    /// "danger" | "warn" | "info" | "ok"
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+    /// "local" | "urlscan" | "virustotal" | "defender"
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UrlOfflineAnalysis {
+    pub raw_input: String,
+    pub normalized_url: String,
+    pub valid_http_url: bool,
+    pub scheme: String,
+    pub host: String,
+    pub registrable_domain: String,
+    pub port: Option<u16>,
+    pub path_preview: String,
+    pub is_ip_literal: bool,
+    pub is_private_or_local: bool,
+    pub is_shortener: bool,
+    pub is_ip_grabber: bool,
+    pub is_request_logger: bool,
+    pub has_punycode: bool,
+    pub has_credentials: bool,
+    pub has_executable_ext: bool,
+    pub findings: Vec<InspectorFinding>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UrlscanCloudReport {
+    /// "ok" | "skipped" | "error" | "timeout" | "cancelled"
+    pub status: String,
+    pub message: String,
+    pub scan_id: Option<String>,
+    pub visibility: Option<String>,
+    pub report_url: Option<String>,
+    pub scanned_from: Option<String>,
+    pub final_url: Option<String>,
+    pub final_domain: Option<String>,
+    pub page_title: Option<String>,
+    pub http_status: Option<u16>,
+    pub server_ip: Option<String>,
+    pub server_country_code: Option<String>,
+    pub server_country_zh: Option<String>,
+    pub server_city: Option<String>,
+    pub asn_name: Option<String>,
+    pub tls_issuer: Option<String>,
+    pub tls_age_days: Option<i64>,
+    pub requests_count: u32,
+    pub unique_ips: u32,
+    pub unique_countries: u32,
+    pub unique_domains: u32,
+    pub redirect_chain: Vec<String>,
+    pub overall_score: i32,
+    pub malicious: bool,
+    pub categories_zh: Vec<String>,
+    pub brands: Vec<String>,
+    pub screenshot_data_url: Option<String>,
+    pub summary_zh: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VtEngineHit {
+    pub engine: String,
+    pub category: String,
+    pub category_zh: String,
+    pub result_raw: String,
+    pub result_zh: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VirusTotalCloudReport {
+    /// "ok" | "not_found" | "skipped" | "error" | "timeout" | "cancelled"
+    pub status: String,
+    pub message: String,
+    pub report_url: Option<String>,
+    pub cached_hit: bool,
+    pub malicious: u32,
+    pub suspicious: u32,
+    pub harmless: u32,
+    pub undetected: u32,
+    pub timeout: u32,
+    pub total_engines: u32,
+    pub reputation: Option<i64>,
+    pub final_url: Option<String>,
+    pub page_title: Option<String>,
+    pub threat_label: Option<String>,
+    pub last_analysis_date: Option<String>,
+    pub flagged_engines: Vec<VtEngineHit>,
+    pub summary_zh: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkInspectReport {
+    pub id: String,
+    pub checked_at: String,
+    pub elapsed_ms: u64,
+    /// "danger" | "warn" | "safe" | "unknown"
+    pub verdict: String,
+    pub verdict_title: String,
+    pub verdict_summary: String,
+    pub advice_zh: String,
+    pub offline: UrlOfflineAnalysis,
+    pub urlscan: UrlscanCloudReport,
+    pub virustotal: VirusTotalCloudReport,
+    pub combined_findings: Vec<InspectorFinding>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FileMotwInfo {
+    pub present: bool,
+    pub zone_id: Option<u32>,
+    pub zone_label_zh: String,
+    pub referrer_url: Option<String>,
+    pub host_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FileSignatureInfo {
+    pub checked: bool,
+    pub signed: bool,
+    pub valid: bool,
+    pub status: String,
+    pub status_zh: String,
+    pub publisher: String,
+    pub issuer: String,
+    pub not_after: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FileDefenderScanResult {
+    /// "clean" | "threat" | "skipped" | "error"
+    pub status: String,
+    pub message: String,
+    pub threat_names: Vec<String>,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileInspectReport {
+    pub id: String,
+    pub checked_at: String,
+    pub elapsed_ms: u64,
+    pub file_path: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub extension: String,
+    pub detected_magic_zh: String,
+    pub sha256: String,
+    /// "danger" | "warn" | "safe" | "unknown"
+    pub verdict: String,
+    pub verdict_title: String,
+    pub verdict_summary: String,
+    pub advice_zh: String,
+    pub motw: FileMotwInfo,
+    pub signature: FileSignatureInfo,
+    pub zip_entries_checked: u32,
+    pub extracted_urls: Vec<String>,
+    pub virustotal: VirusTotalCloudReport,
+    pub defender: FileDefenderScanResult,
+    pub findings: Vec<InspectorFinding>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct InspectorHistoryItem {
+    pub id: String,
+    pub checked_at: String,
+    /// "url" | "file"
+    pub kind: String,
+    pub target: String,
+    /// "danger" | "warn" | "safe" | "unknown"
+    pub verdict: String,
+    pub verdict_title: String,
+    pub summary: String,
+    pub vt_malicious: u32,
+    pub vt_total: u32,
+    pub urlscan_report_url: Option<String>,
+    pub vt_report_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectorProgressEvent {
+    pub phase: String,
+    pub message: String,
+    pub percent: u8,
+}
