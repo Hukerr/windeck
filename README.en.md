@@ -17,6 +17,7 @@
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
   <img src="https://img.shields.io/badge/TESTS-197%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="197 Unit Tests Passed" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-3b82f6?style=flat-square&labelColor=0f1624" alt="MIT License" /></a>
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
 
@@ -375,6 +376,16 @@ docs/assets/                      # Dark/light adaptive SVG banners, charts & UI
 ```
 
 </details>
+
+---
+
+## License & Code Signing Policy
+
+- **Open Source License**: WinDeck is licensed under the OSI-approved [**MIT License**](./LICENSE). It contains no proprietary components, adware, telemetry, or vulnerable kernel drivers (see [SECURITY.md](./SECURITY.md) for our full privacy & security policy).
+- **Code Signing Policy**:
+  - Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(application in progress — pending approval for GitHub Actions release signing)*.
+  - **Committers, Reviewers, and Approvers**: [@Hukerr](https://github.com/Hukerr)
+  - All candidate release binaries are built reproducibly on GitHub-hosted `windows-latest` runners via [`.github/workflows/release.yml`](./.github/workflows/release.yml) and published with `SHA256SUMS.txt` verification manifests.
 
 ---
 

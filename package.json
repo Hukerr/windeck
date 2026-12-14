@@ -2,6 +2,7 @@
   "name": "windeck",
   "private": true,
   "version": "0.1.21",
+  "license": "MIT",
   "description": "Lightweight Windows 11 unified system control center (Tauri v2 + Rust + Svelte 5)",
   "type": "module",
   "scripts": {

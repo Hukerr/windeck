@@ -1,0 +1,171 @@
+name: Release (Signed via SignPath)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build & sign (e.g. v0.1.22, defaults to package.json version)'
+        required: false
+        default: ''
+      signing_policy:
+        description: 'SignPath signing policy slug'
+        required: false
+        default: 'release-signing'
+        type: choice
+        options:
+          - release-signing
+          - test-signing
+      publish_release:
+        description: 'Upload final artifacts to GitHub Release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-unsigned:
+    name: Build Unsigned Windows x64 Artifacts
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      setup_artifact_id: ${{ steps.upload-setup.outputs.artifact-id }}
+      portable_artifact_id: ${{ steps.upload-portable.outputs.artifact-id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version & tag
+        id: meta
+        shell: pwsh
+        run: |
+          $pkg = Get-Content -Raw package.json | ConvertFrom-Json
+          $ver = $pkg.version
+          $tag = if ('${{ inputs.tag }}'.Trim()) { '${{ inputs.tag }}'.Trim() } else { "v$ver" }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Quality gates (check + Rust unit tests)
+        run: |
+          pnpm check
+          cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+      - name: Build NSIS installer
+        run: pnpm tauri build --bundles nsis
+
+      - name: Stage unsigned NSIS installer
+        shell: pwsh
+        run: |
+          $ver = '${{ steps.meta.outputs.version }}'
+          New-Item -ItemType Directory -Force -Path dist-unsigned | Out-Null
+          Copy-Item -Force "src-tauri\target\release\bundle\nsis\WinDeck_${ver}_x64-setup.exe" "dist-unsigned\WinDeck-${ver}-x64-setup.exe"
+
+      - name: Build unpatched portable binary
+        run: pnpm tauri build --no-bundle
+
+      - name: Stage unsigned portable binary
+        shell: pwsh
+        run: |
+          $ver = '${{ steps.meta.outputs.version }}'
+          Copy-Item -Force "src-tauri\target\release\windeck.exe" "dist-unsigned\WinDeck-${ver}-x64-portable.exe"
+
+      - name: Upload unsigned NSIS installer artifact
+        id: upload-setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: windeck-unsigned-setup
+          path: dist-unsigned/WinDeck-${{ steps.meta.outputs.version }}-x64-setup.exe
+          retention-days: 7
+
+      - name: Upload unsigned portable artifact
+        id: upload-portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: windeck-unsigned-portable
+          path: dist-unsigned/WinDeck-${{ steps.meta.outputs.version }}-x64-portable.exe
+          retention-days: 7
+
+  sign-and-checksum:
+    name: Sign Artifacts via SignPath Foundation
+    needs: build-unsigned
+    if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    runs-on: windows-latest
+    steps:
+      - name: Submit NSIS installer to SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: windeck
+          signing-policy-slug: ${{ inputs.signing_policy || 'release-signing' }}
+          github-artifact-id: ${{ needs.build-unsigned.outputs.setup_artifact_id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-signed
+
+      - name: Submit portable binary to SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: windeck
+          signing-policy-slug: ${{ inputs.signing_policy || 'release-signing' }}
+          github-artifact-id: ${{ needs.build-unsigned.outputs.portable_artifact_id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-signed
+
+      - name: Generate SHA256SUMS.txt for signed artifacts
+        shell: pwsh
+        run: |
+          $ver = '${{ needs.build-unsigned.outputs.version }}'
+          $setup = "dist-signed\WinDeck-${ver}-x64-setup.exe"
+          $port  = "dist-signed\WinDeck-${ver}-x64-portable.exe"
+          $hSetup = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
+          $hPort  = (Get-FileHash -Algorithm SHA256 $port).Hash.ToLowerInvariant()
+          $text = "$hSetup  WinDeck-${ver}-x64-setup.exe`n$hPort  WinDeck-${ver}-x64-portable.exe`n"
+          [System.IO.File]::WriteAllText('dist-signed\SHA256SUMS.txt', $text, (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content dist-signed\SHA256SUMS.txt
+
+      - name: Upload signed release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windeck-signed-release-${{ needs.build-unsigned.outputs.tag }}
+          path: dist-signed/*
+          retention-days: 14
+
+      - name: Publish signed artifacts to GitHub Release
+        if: ${{ inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = '${{ needs.build-unsigned.outputs.tag }}'
+          $ver = '${{ needs.build-unsigned.outputs.version }}'
+          gh release upload $tag `
+            "dist-signed\WinDeck-${ver}-x64-setup.exe" `
+            "dist-signed\WinDeck-${ver}-x64-portable.exe" `
+            "dist-signed\SHA256SUMS.txt" `
+            --clobber

@@ -2,7 +2,9 @@
 name = "windeck"
 version = "0.1.21"
 description = "Lightweight unified Windows 11 system control center"
-authors = ["Local Owner"]
+license = "MIT"
+repository = "https://github.com/Hukerr/windeck"
+authors = ["Hukerr"]
 edition = "2021"
 rust-version = "1.82"
 

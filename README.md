@@ -17,6 +17,7 @@
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
   <img src="https://img.shields.io/badge/TESTS-197%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="197 Unit Tests Passed" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-3b82f6?style=flat-square&labelColor=0f1624" alt="MIT License" /></a>
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
 
@@ -375,6 +376,16 @@ docs/assets/                      # 深/浅色自适应 SVG 横幅、性能图�
 ```
 
 </details>
+
+---
+
+## 开源协议与代码签名政策（Code Signing Policy）
+
+- **开源协议**：本项目以 [**MIT License**](./LICENSE) 完全开源，不含闭源专有代码、广告推广、遥测埋点或高危内核驱动（完整安全与隐私承诺见 [SECURITY.md](./SECURITY.md)）。
+- **代码签名政策**：
+  - Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(application in progress — pending approval for GitHub Actions release signing)*.
+  - **项目角色与审核人（Committers / Reviewers / Approvers）**：[@Hukerr](https://github.com/Hukerr)
+  - 所有拟签名发布产物均在 GitHub 官方托管 Runner（`windows-latest`）中由公开工作流 [`.github/workflows/release.yml`](./.github/workflows/release.yml) 构建，并附带 `SHA256SUMS.txt` 完整校验。
 
 ---
 
