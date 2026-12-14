@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-189%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="189 Unit Tests Passed" />
+  <img src="https://img.shields.io/badge/TESTS-197%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="197 Unit Tests Passed" />
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
 
@@ -246,7 +246,7 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 | **Advanced Tuning** | **Hardware & Cleanup** | **CPU Anti-Stutter Guard & stutter diagnosis**, **Cargo build jobs**, **Memory Guard & Floating Ball**, unprivileged NVMe SMART IOCTL & TRIM, space analyzer, cache cleanup |
 | | **Toolbox** | File Locksmith, Window Manager (pin/opacity/borderless/click-through), **Cursor Lock Guard (`ClipCursor` + global hotkey)**, **color picker / font preview / clipboard rescue**, external portable tool launcher |
 | | **Tweaks & Repair** | **Classic Win10 context menu (Win11 21H2–26H2 dual-engine) & 26H2 modern tweaks**, pinned Windows Terminal menu, **DISM / SFC / WinSxS repair**, Env Vars & PATH dedupe, WSL2 `.wslconfig` |
-| | **Security & Updates** | UAC levels, update pause & anti-reboot, **Defender dev-directory exclusions**, AI / Copilot / Recall / ad cleanup, rogue certificate blocker |
+| | **Security & Updates** | **Cloud Link & File Inspector (`urlscan.io` + `VirusTotal` anti-IP-leak screenshots & hash-only file check)**, UAC levels, update pause & anti-reboot, **Defender exclusions**, AI / Copilot / Recall / ad cleanup, rogue cert blocker |
 | **Security & Core** | **Audit & BSOD** | SQLite WAL full operation audit & **one-click rollback**, System Restore Points, **BSOD Minidump & Event Log stop-code analyzer** |
 | | **Settings** | **Instant Chinese / English switch (default Chinese, synced to tray)**, Liquid Glass themes & DWM backdrop, WebView2 disposal policy, UAC timed window (60–1800s), quiet auto-updates & JSON backup |
 
@@ -265,7 +265,7 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 <br />
 
 - **Zero Listening Ports & Explicit Network Boundaries**: No embedded background HTTP server; background guards (`ip_guard`, `proxy_traffic`, `cpu_guard`, etc.) default to `off` with `Condvar` zero-polling; update checks are strictly cooldown-gated against official GitHub Releases HTTPS-443 allowlists, and Clash/sing-box controller queries are locked to loopback (`127.0.0.1` / `localhost` / `::1`).
-- **Zero Arbitrary Shell Passthrough**: All mutations route through `133` strongly typed IPC commands, `94` allowlisted `ActionHandler`s, and `41` `ElevatedCommand`s persisted to SQLite WAL.
+- **Zero Arbitrary Shell Passthrough**: All mutations route through `143` strongly typed IPC commands, `94` allowlisted `ActionHandler`s, and `41` `ElevatedCommand`s persisted to SQLite WAL.
 - **On-Demand Short-Lived UAC Elevation**: Headless `--elevated-worker` communicates over a local named pipe hardened with SDDL ACLs, parent PID verification, one-time burn tokens, and constant-time comparison (`subtle`). Background guards **never trigger surprise UAC prompts**.
 - **Multi-Layer Read-Only & Hard-Lock Guards**: Protects critical kernel processes, core Microsoft services, active drivers, core UWP packages, WeChat/QQ chat logs, Ollama/LM Studio weights, WSL `.vhdx` disks, and drive-root Defender exclusions.
 
@@ -283,12 +283,12 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 
 ## Download and Quick Start
 
-Grab the latest release (**`v0.1.20`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest):
+Grab the latest release (**`v0.1.21`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest):
 
-| Artifact | Description | Size (`v0.1.20`) | Best For |
+| Artifact | Description | Size (`v0.1.21`) | Best For |
 | --- | --- | ---: | --- |
-| **`WinDeck-0.1.20-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.40 MB` | Standard desktop installation |
-| **`WinDeck-0.1.20-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `9.98 MB` | Portable / pinned taskbar users |
+| **`WinDeck-0.1.21-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.48 MB` | Standard desktop installation |
+| **`WinDeck-0.1.21-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `10.22 MB` | Portable / pinned taskbar users |
 | **`SHA256SUMS.txt`** | SHA-256 verification manifest for all release artifacts | `193 B` | Integrity verification |
 
 ### CLI Launch & Deep Links
@@ -305,7 +305,8 @@ windeck.exe --open display:bluetooth # Bluetooth & 2.4G wireless peripheral batt
 windeck.exe --open network:ping      # Continuous ICMP Ping & Traceroute
 windeck.exe --open toolbox:cursor    # ClipCursor trap detector & unlocker
 windeck.exe --open toolbox:utils     # Color picker, font preview & clipboard rescue
-windeck.exe --open security:defender # Defender developer exclusion whitelist
+windeck.exe --open security:inspector # Cloud Link & File Inspector (anti-IP-leak / AV check)
+windeck.exe --open security:defender  # Defender developer exclusion whitelist
 ```
 
 > Local data is stored at `%LOCALAPPDATA%\WinDeck\windeck.db` (SQLite WAL; automatically migrates legacy `%LOCALAPPDATA%\PCControl\pc_control.db` losslessly on first launch).
@@ -323,7 +324,7 @@ pnpm install
 # 2. Run hot-reload desktop dev mode
 pnpm tauri dev
 
-# 3. Quality gates (typecheck + frontend build + 189 Rust unit tests)
+# 3. Quality gates (typecheck + frontend build + 197 Rust unit tests)
 pnpm check
 pnpm build
 cargo test --manifest-path src-tauri/Cargo.toml
@@ -351,7 +352,7 @@ src/                              # Svelte 5 frontend (route-level dynamic impor
 └── views/                        # 14 lazily-loaded main views
 src-tauri/src/
 ├── main.rs                       # Intercepts --elevated-worker before WebView2 initialization
-├── lib.rs                        # Tauri entry, single-instance deep links, 133 IPCs & 19 events
+├── lib.rs                        # Tauri entry, single-instance deep links, 143 IPCs & 20 events
 ├── tray.rs                       # Pure-Rust bilingual tray menu, WebView2 disposal & cleanup
 ├── elevation/                    # On-demand UAC pipe (SDDL + parent PID + burn token + subtle)
 └── core/                         # Pure-Rust core layer (zero tauri::* dependencies)
@@ -368,6 +369,7 @@ src-tauri/src/
     ├── ip_guard.rs               # Isolated dual-channel public IP monitor (zero cross-fallback)
     ├── display_ccd.rs            # CCD multi-monitor topology engine & 15s auto-revert
     ├── specs.rs                  # Single-flight HealthCheckRunner + 45s warm cache + WMI COM
+    ├── link_inspector.rs         # urlscan.io + VirusTotal dual-cloud inspector, offline anti-IP-leak & DPAPI keys
     └── hardware.rs / software.rs / startup.rs / power.rs / tweaks.rs / sys_repair.rs / security.rs …
 docs/assets/                      # Dark/light adaptive SVG banners, charts & UI screenshots
 ```

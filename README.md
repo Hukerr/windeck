@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-189%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="189 Unit Tests Passed" />
+  <img src="https://img.shields.io/badge/TESTS-197%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="197 Unit Tests Passed" />
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
 
@@ -246,7 +246,7 @@
 | **进阶调优** | **硬件、磁盘与清理** | **CPU 防卡顿守护 & 卡顿真凶诊断**、**Cargo 并发核数**、**连续内存守护 & 桌面悬浮球**、免管理员 NVMe SMART IOCTL & TRIM、大文件分析、缓存清理 |
 | | **实用工具箱** | 文件占用解锁（File Locksmith）、窗口置顶/透明/无边框/穿透、**鼠标锁定抓凶与解锁 (`ClipCursor` + 全局热键)**、**屏幕取色器 / 字体预览 / 剪贴板急救**、外部绿色工具收录 |
 | | **系统偏好与修复** | **Win10 经典右键菜单（兼容 21H2–26H2 双引擎）与 26H2 原生菜单微调**、右键固定「在终端中打开」、**DISM / SFC / WinSxS 修复**、环境变量 & PATH 去重、WSL2 `.wslconfig` |
-| | **安全与更新策略** | UAC 等级、暂停更新与防重启、**Defender 编译白名单（一键发现开发目录）**、AI / Copilot / Recall / 广告去噪、流氓证书拦截 |
+| | **安全与更新策略** | **可疑链接与文件云端查验（`urlscan.io` + `VirusTotal` 双云端防偷 IP 与实拍截图 / 文件指纹查毒）**、UAC 等级、暂停更新与防重启、**Defender 编译白名单**、AI / Copilot / Recall / 广告去噪、流氓证书拦截 |
 | **安全底座** | **审计、回滚与蓝屏** | SQLite WAL 全量操作审计与**一键回滚**、系统还原点创建、**BSOD Minidump 与事件日志中文停机码解读** |
 | | **软件设置** | **中 / EN 双语即时切换（默认中文，含托盘）**、Liquid Glass 主题与 DWM 透底材质、关窗销毁 WebView2 策略、UAC 短时授权窗（60–1800s）、低频无打扰更新与后台预下载、配置备份导入 |
 
@@ -265,7 +265,7 @@
 <br />
 
 - **零监听端口 & 透明可控外联**：无内嵌后台 HTTP 服务；`ip_guard` / `proxy_traffic` / `cpu_guard` 等守护均默认关闭且 `Condvar` 零轮询挂起；低频更新仅在打开主窗口时按冷却查询官方 GitHub Releases（可一键设为仅检查或关闭）；全部外网请求严格锁定 HTTPS-443 域名白名单，Clash/sing-box 控制器仅允许回环地址（`127.0.0.1` / `localhost` / `::1`）。
-- **零任意 Shell 透传**：全部变更经由 `133` 个强类型 IPC、`94` 个 `ActionHandler`、`41` 个 `ElevatedCommand` 白名单分发，完整落盘 SQLite WAL。
+- **零任意 Shell 透传**：全部变更经由 `143` 个强类型 IPC、`94` 个 `ActionHandler`、`41` 个 `ElevatedCommand` 白名单分发，完整落盘 SQLite WAL。
 - **按需 UAC 短时提权通道**：无头 `--elevated-worker` + 受 SDDL / 父 PID 校验 / 一次性焚毁令牌 / 常量时间比较（`subtle`）保护的本地命名管道，后台守护**绝不静默弹 UAC**。
 - **多层只读与硬锁保护**：关键内核进程、微软核心服务、活动驱动、系统核心 UWP、微信/QQ 聊天记录、Ollama / LM Studio 模型权重、WSL `.vhdx` 虚拟磁盘、整盘根目录 Defender 排除均设防误删硬锁。
 
@@ -283,12 +283,12 @@
 
 ## 下载与快速上手
 
-前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.20`**，需 **Windows 11 x64**，复用系统内置 WebView2）：
+前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.21`**，需 **Windows 11 x64**，复用系统内置 WebView2）：
 
-| 分发包 | 说明 | 体积 (`v0.1.20`) | 推荐人群 |
+| 分发包 | 说明 | 体积 (`v0.1.21`) | 推荐人群 |
 | --- | --- | ---: | --- |
-| **`WinDeck-0.1.20-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.40 MB` | 首次安装 / 常规桌面用户 |
-| **`WinDeck-0.1.20-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `9.98 MB` | 便携绿软 / 固定任务栏用户 |
+| **`WinDeck-0.1.21-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.48 MB` | 首次安装 / 常规桌面用户 |
+| **`WinDeck-0.1.21-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `10.22 MB` | 便携绿软 / 固定任务栏用户 |
 | **`SHA256SUMS.txt`** | 上述构建产物的 SHA-256 校验清单 | `193 B` | 完整性校验 |
 
 ### 命令行快捷启动与深链
@@ -305,7 +305,8 @@ windeck.exe --open display:bluetooth # 直达蓝牙 / 2.4G 外设电量与低电
 windeck.exe --open network:ping      # 直达连续 Ping 与路由抖动图
 windeck.exe --open toolbox:cursor    # 直达鼠标锁定抓凶与解锁
 windeck.exe --open toolbox:utils     # 直达屏幕取色器与字体预览
-windeck.exe --open security:defender # 直达 Defender 编译白名单
+windeck.exe --open security:inspector # 直达可疑链接与文件云端查验（防偷 IP / 判毒）
+windeck.exe --open security:defender  # 直达 Defender 编译白名单
 ```
 
 > 数据目录位于 `%LOCALAPPDATA%\WinDeck\windeck.db`（SQLite WAL 模式；首次启动自动无损兼容迁移旧版 `%LOCALAPPDATA%\PCControl\pc_control.db`）。
@@ -323,7 +324,7 @@ pnpm install
 # 2. 启动热重载桌面开发模式
 pnpm tauri dev
 
-# 3. 质量门禁（类型检查 + 前端构建 + 189 项 Rust 单元测试）
+# 3. 质量门禁（类型检查 + 前端构建 + 197 项 Rust 单元测试）
 pnpm check
 pnpm build
 cargo test --manifest-path src-tauri/Cargo.toml
@@ -351,7 +352,7 @@ src/                              # Svelte 5 前端（按路由动态 import() �
 └── views/                        # 14 个按需拆分主视图
 src-tauri/src/
 ├── main.rs                       # 最先拦截 --elevated-worker，无头模式零 WebView2 初始化
-├── lib.rs                        # Tauri 入口、单实例深链转发、133 个 IPC 命令与 19 路事件桥接
+├── lib.rs                        # Tauri 入口、单实例深链转发、143 个 IPC 命令与 20 路事件桥接
 ├── tray.rs                       # 纯 Rust 托盘菜单、精简 WebView2 参数、关窗销毁与退出还原
 ├── elevation/                    # 按需 UAC 提权通道（SDDL + 父 PID + 焚毁令牌 + 常量时间校验）
 └── core/                         # 零 tauri::* 依赖的纯 Rust 核心层
@@ -368,6 +369,7 @@ src-tauri/src/
     ├── ip_guard.rs               # 双通道隔离公网 IP 监控（零跨区回退 + GBK 解码）
     ├── display_ccd.rs            # CCD 多屏拓扑引擎与 15s 防黑屏自动还原
     ├── specs.rs                  # 单飞 HealthCheckRunner + 45s 预热快照 + WMI COM 还原点
+    ├── link_inspector.rs         # urlscan.io + VirusTotal 双云端查验、离线防偷 IP、DPAPI 密钥与只读文件体检
     └── hardware.rs / software.rs / startup.rs / power.rs / tweaks.rs / sys_repair.rs / security.rs …
 docs/assets/                      # 深/浅色自适应 SVG 横幅、性能图、架构图与 10 张实拍截图
 ```
