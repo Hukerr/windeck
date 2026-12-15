@@ -167,6 +167,10 @@ export type NativeToolId =
   | 'display_settings'
   | 'windows_update'
   | 'bluetooth_settings'
+  | 'input_languages'
+  | 'advanced_keyboard'
+  | 'keyboard_accessibility'
+  | 'pinyin_keys'
   | 'startup_folder_user';
 
 export type RouteId =
@@ -628,6 +632,36 @@ export interface DisplayAudioSnapshot {
   audioInputs: AudioDeviceInfo[];
   appSessions: AudioAppSession[];
   appRoutingSupported: boolean;
+}
+
+export interface InputMethodLiveState {
+  activeTip: string | null;
+  caps: boolean;
+  num: boolean;
+  leftShift: boolean;
+  rightShift: boolean;
+  ctrl: boolean;
+  alt: boolean;
+}
+
+export interface InputMethodSnapshot {
+  languages: {
+    methods: { id: string; language: string; name: string }[];
+    perWindow: boolean;
+    legacyBar: boolean;
+  } | null;
+  defaultTip: string | null;
+  shortcuts: { language: string | null; layout: string | null; legacy: string | null } | null;
+  service: { name: string; state: string; disabled: boolean } | null;
+  ctfmon: boolean | null;
+  weTypeSettings: boolean;
+  keyboard: {
+    toggleTone: boolean | null;
+    sticky: boolean | null;
+    stickyShortcut: boolean | null;
+    filter: boolean | null;
+    filterShortcut: boolean | null;
+  };
 }
 
 // ==================== Module H: System Tweaks & WSL2 ====================

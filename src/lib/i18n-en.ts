@@ -99,8 +99,8 @@ const EXACT: Record<string, string> = {
   '收起功能分类索引': 'Hide feature categories',
   '展开 3 项进阶网络工具': 'Show 3 advanced network tools',
   '（网址跳转 / 端口占用排查与结束 / 远程桌面与远程开机）': '(Hosts / Listening Ports / RDP & WOL)',
-  '右键菜单管理、Win11 顺手设置、鼠标防锁死、窗口置顶与桌面悬浮球':
-    'Context menu manager, Win11 tweaks, cursor lock guard, window pinning & floating overlay',
+  '输入法与键盘、右键菜单、Win11 顺手设置、鼠标防锁死、窗口置顶与桌面悬浮球':
+    'Input methods, keyboards, context menus, Win11 tweaks, cursor lock guard, window pinning & floating overlay',
   '梯子分软件流量排行、双通道 IP 监控、宽带测速、Ping 抖动、Wi-Fi 密码与断网修复':
     'Per-app proxy traffic, dual-channel IP monitor, speed test, Ping jitter, Wi-Fi passwords & repair',
   '多屏布局与亮度、单应用音频切换、蓝牙 / 2.4G 外设电量与屏幕键盘自检':
@@ -618,6 +618,103 @@ const EXACT: Record<string, string> = {
   '手动刷新一次硬件状态（平时零后台轮询）': 'Manually refresh hardware telemetry (zero idle polling)',
   '添加自定义组件卡片或调整首页区块顺序': 'Add custom widget cards or rearrange dashboard sections',
 
+  // ---- Input methods & keyboard ----
+  '输入法与键盘修复': 'Input Methods & Keyboard Repair',
+  '检查中英文切换、大小写锁定和输入服务，调整默认输入法与按键习惯':
+    'Check language switching, Caps Lock and input services. Set your default input method and shortcuts.',
+  '正在选词': 'Composing',
+  '含全角字母或数字': 'Full-width letters or digits detected',
+  '英文字母均为大写': 'Uppercase letters',
+  '英文字母均为小写': 'Lowercase letters',
+  '大小写混合': 'Mixed case',
+  '已输入汉字': 'Chinese characters detected',
+  '大写锁定仍开启，请检查键盘或系统的解锁方式': 'Caps Lock is still on. Check your keyboard and unlock settings.',
+  '暂未确认输入法切换，请在试打区验证': 'Switch unconfirmed. Try typing in the test area.',
+  '已轻按左 Shift，请在试打区确认中英文状态': 'Left Shift sent. Check the input mode in the test area.',
+  '已复制试打内容': 'Test text copied',
+  '其他快捷键': 'Custom shortcut',
+  '不分配': 'Unassigned',
+  '状态未知': 'Status unknown',
+  '撤销上次调整': 'Undo last change',
+  '正在处理…': 'Working…',
+  '重新检测': 'Check again',
+  '按键状态与试打': 'Key state & typing test',
+  '当前窗口': 'Current window',
+  '完整键盘测试': 'Full keyboard test',
+  '大写锁定已开启，英文字母可能一直大写。': 'Caps Lock is on. Letters may appear in uppercase.',
+  '关闭大写锁定': 'Turn off Caps Lock',
+  '有组合键处于按下状态。若已松手，请轻按对应按键并检查粘滞键。':
+    'A modifier is down. If you have released it, tap the key and check Sticky Keys.',
+  '试打区': 'Typing test',
+  '试着输入 abc、ABC 和中文，或粘贴需要修正的文字': 'Try abc, ABC and Chinese characters, or paste text to correct it',
+  '轻按 Shift 切中英文': 'Tap Shift to switch modes',
+  '转小写': 'Lowercase',
+  '转大写': 'Uppercase',
+  '字母数字转半角': 'Half-width letters and digits',
+  '试打文字仅留在本页。选中文字可局部转换。': 'Test text stays on this page. Select a range to convert just that part.',
+  '微信输入法设置': 'WeType settings',
+  '微软拼音按键设置': 'Microsoft Pinyin keys',
+  '输入法切换': 'Switch input methods',
+  '添加或管理输入法': 'Manage input methods',
+  '高级键盘设置': 'Advanced keyboard settings',
+  '未能读取用户语言列表，请重新检测或打开 Windows 高级键盘设置。':
+    'Language list unavailable. Check again or open Windows advanced keyboard settings.',
+  '默认输入法已不在启用列表中。可改为跟随语言列表，或选择下方可用输入法。':
+    'The saved default is missing from your enabled methods. Use the language list or choose another default below.',
+  '默认输入法': 'Default input method',
+  '默认项读取失败': 'Default unavailable',
+  '原默认项不可用': 'Previous default unavailable',
+  '跟随语言列表': 'Use language list',
+  '应用默认项': 'Apply default',
+  '当前使用': 'Active',
+  '切换到此输入法': 'Switch to this method',
+  '当前语言列表没有可识别的输入法，请在 Windows 中添加键盘。':
+    'No input method recognized in your language list. Add a keyboard in Windows.',
+  '仅启用一种输入法。Win + 空格用于切换输入法，中英文切换键由输入法自身设置。':
+    'One input method is enabled. Win + Space changes methods. Your IME controls the shortcut for Chinese and English modes.',
+  '点击切换会向当前桌面发送切换请求。也可按 Win + 空格选择输入法。':
+    'Switching applies to the current desktop. You can also use Win + Space to select a method.',
+  '为每个窗口记住输入法': 'Remember input method per window',
+  '切换应用时想继续使用同一种输入法，可关闭此项。': 'Turn off to use the same input method across apps.',
+  '使用桌面语言栏': 'Use desktop language bar',
+  '任务栏输入法图标消失时，可关闭旧版语言栏。': 'If the taskbar indicator disappears, try turning off the legacy bar.',
+  '切换快捷键': 'Switching shortcuts',
+  '切换输入语言': 'Switch input language',
+  '切换键盘布局': 'Switch keyboard layout',
+  '应用快捷键': 'Apply shortcuts',
+  '语言和键盘布局需要使用不同的快捷键': 'Choose different shortcuts for language and layout.',
+  '请为两项分别选择组合键或“不分配”。Win + 空格仍可用于切换。':
+    'Set a shortcut or choose Unassigned for each action. Win + Space remains available.',
+  '请在高级键盘设置中查看自定义快捷键。': 'Check custom shortcuts in advanced keyboard settings.',
+  '大小写与误触': 'Caps Lock & accidental key presses',
+  '键盘辅助设置': 'Keyboard accessibility',
+  '锁定键提示音': 'Toggle Keys sounds',
+  '按下 Caps Lock、Num Lock 或 Scroll Lock 时播放提示音。': 'Play a tone when Caps Lock, Num Lock or Scroll Lock changes.',
+  '粘滞键': 'Sticky Keys',
+  '松开 Shift 后仍像按住一样时，检查此项。': 'Check this if Shift seems to stay down after you release it.',
+  '连按五次 Shift 启用粘滞键': 'Press Shift five times for Sticky Keys',
+  '中英文切换时经常弹出粘滞键提示，可关闭该快捷方式。': 'Turn off if switching input modes brings up the Sticky Keys prompt.',
+  '筛选键': 'Filter Keys',
+  '快速输入时漏字、短按没有反应，可检查此项。': 'Check this if quick or brief keystrokes are missed.',
+  '长按右 Shift 八秒启用筛选键': 'Hold right Shift for eight seconds for Filter Keys',
+  '长按 Shift 容易误触时，可关闭该快捷方式。': 'Turn off to prevent accidental activation when holding Shift.',
+  '切换失灵与输入服务': 'Input services & switching issues',
+  'Windows 服务': 'Windows services',
+  '文字输入服务': 'Text input service',
+  '已禁用，打开服务管理器': 'Disabled · Open Services',
+  '启动服务（管理员）': 'Start service (admin)',
+  '当前会话的输入进程': 'Input process for this session',
+  '恢复输入进程': 'Start input process',
+  '在服务属性中把启动类型设为手动或自动，启动服务后重新登录 Windows。':
+    'Set the service to Manual or Automatic, start it, then sign out of Windows and back in.',
+  '输入法与键盘偏好': 'Input method & keyboard preferences',
+  '桌面语言栏': 'Desktop language bar',
+  '粘滞键快捷方式': 'Sticky Keys shortcut',
+  '筛选键快捷方式': 'Filter Keys shortcut',
+  '请先松开 Shift、Ctrl、Alt、Win 和 Caps Lock 键': 'Release Shift, Ctrl, Alt, Win and Caps Lock first.',
+  '找不到已启用的输入法，请重新检测或按 Win + 空格切换': 'Input method unavailable. Check again or press Win + Space.',
+  '未能验证微信输入法的腾讯签名，请从输入法菜单打开设置': 'WeType publisher verification failed. Open settings from the IME menu.',
+  '未检测到输入进程启动，请检查文字输入服务': 'Input process did not start. Check the text input service.',
   // ---- Network & Proxy Traffic ----
   'Codex 网页入口可达': 'Codex web endpoint reachable',
   '短请求已收到响应。若会话仍中断，可换节点复测，并检查代理的 WebSocket 空闲超时。':
@@ -1505,6 +1602,8 @@ const EXACT: Record<string, string> = {
 type RegexRule = [RegExp, string | ((...args: string[]) => string)];
 
 const PATTERNS: RegexRule[] = [
+  [/^已(更新|恢复)(默认输入法|切换快捷键|为每个窗口记住输入法|桌面语言栏|锁定键提示音|粘滞键|粘滞键快捷方式|筛选键|筛选键快捷方式)$/, (_, verb, pref) =>
+    `${EXACT[pref]} ${verb === '更新' ? 'updated' : 'restored'}`],
   // Uptime & Overview header
   [/^运行正常\s*·\s*已开机\s*(.+)$/, (_, u) => `Healthy · Uptime ${translateUnits(u)}`],
   [/^已开机\s*(.+)$/, (_, u) => `Uptime ${translateUnits(u)}`],

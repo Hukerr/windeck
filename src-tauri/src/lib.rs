@@ -19,6 +19,8 @@ use crate::core::engine::ActionEngine;
 use crate::core::error::{AppError, AppResult};
 use crate::core::float_ball::{FloatBallEvent, FloatBallManager};
 use crate::core::ip_guard::IpGuard;
+#[cfg(windows)]
+use crate::core::input_method;
 use crate::core::mem_guard::MemoryGuard;
 use crate::core::proxy_traffic::ProxyTrafficGuard;
 use crate::core::store::Store;
@@ -392,6 +394,62 @@ async fn get_tweaks_snapshot(state: State<'_, AppState>) -> AppResult<TweaksSnap
     tauri::async_runtime::spawn_blocking(move || engine.get_tweaks_snapshot())
         .await
         .map_err(|e| AppError::System(format!("读取系统偏好与 WSL2 异常: {e}")))?
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn get_input_method_snapshot() -> AppResult<input_method::Snapshot> {
+    tauri::async_runtime::spawn_blocking(input_method::snapshot)
+        .await
+        .map_err(|e| AppError::System(format!("读取输入法状态失败：{e}")))
+}
+
+// TSF profiles and the Caps Lock toggle bit belong to the UI thread's input queue.
+#[cfg(windows)]
+async fn on_input_thread<T: Send + 'static>(
+    app: AppHandle,
+    task: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    let (send, mut receive) = tauri::async_runtime::channel(1);
+    app.run_on_main_thread(move || {
+        let _ = send.try_send(task());
+    })
+    .map_err(|e| AppError::System(format!("无法访问输入线程：{e}")))?;
+    receive.recv().await.ok_or_else(|| AppError::System("输入窗口已关闭".into()))?
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn input_method_live_state(app: AppHandle) -> AppResult<input_method::LiveState> {
+    on_input_thread(app, input_method::live_state).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn input_method_key(app: AppHandle, action: input_method::InputKey) -> AppResult<()> {
+    on_input_thread(app, move || input_method::send_key(action)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn switch_input_method(app: AppHandle, id: String) -> AppResult<()> {
+    on_input_thread(app, move || input_method::switch_profile(&id)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn start_input_process() -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(input_method::start_ctfmon)
+        .await
+        .map_err(|e| AppError::System(format!("启动输入进程失败：{e}")))?
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn open_wetype_settings() -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(input_method::open_wetype_settings)
+        .await
+        .map_err(|e| AppError::System(format!("打开微信输入法设置失败：{e}")))?
 }
 
 #[tauri::command]
@@ -1853,6 +1911,18 @@ pub fn run() {
             revert_display_change,
             get_pending_display_change_secs,
             get_tweaks_snapshot,
+            #[cfg(windows)]
+            get_input_method_snapshot,
+            #[cfg(windows)]
+            input_method_live_state,
+            #[cfg(windows)]
+            input_method_key,
+            #[cfg(windows)]
+            switch_input_method,
+            #[cfg(windows)]
+            start_input_process,
+            #[cfg(windows)]
+            open_wetype_settings,
             get_security_snapshot,
             query_defender_elevated,
             get_dashboard_extra,

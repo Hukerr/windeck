@@ -59,6 +59,8 @@ import type {
   InspectorConfigStatus,
   InspectorHistoryItem,
   InspectorKeyTestResult,
+  InputMethodLiveState,
+  InputMethodSnapshot,
   InstalledAppItem,
   IpGuardConfig,
   IpGuardStatus,
@@ -231,6 +233,12 @@ export const api = {
   confirmDisplayChange: () => invoke<boolean>('confirm_display_change'),
   revertDisplayChange: () => invoke<boolean>('revert_display_change'),
   getPendingDisplayChangeSecs: () => invoke<number | null>('get_pending_display_change_secs'),
+  getInputMethodSnapshot: () => invoke<InputMethodSnapshot>('get_input_method_snapshot'),
+  inputMethodLiveState: () => invoke<InputMethodLiveState>('input_method_live_state'),
+  inputMethodKey: (action: 'capsOff' | 'toggleMode') => invoke<void>('input_method_key', { action }),
+  switchInputMethod: (id: string) => invoke<void>('switch_input_method', { id }),
+  startInputProcess: () => invoke<void>('start_input_process'),
+  openWeTypeSettings: () => invoke<void>('open_wetype_settings'),
   getTweaksSnapshot: (force = false) =>
     cachedInvoke(
       'tweaks:state',

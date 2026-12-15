@@ -340,6 +340,10 @@ pub enum NativeToolId {
     DisplaySettings,
     WindowsUpdate,
     BluetoothSettings,
+    InputLanguages,
+    AdvancedKeyboard,
+    KeyboardAccessibility,
+    PinyinKeys,
     StartupFolderUser,
 }
 

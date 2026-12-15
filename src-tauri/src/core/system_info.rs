@@ -457,6 +457,10 @@ mod win {
             NativeToolId::DisplaySettings => ("ms-settings:display".into(), "".into()),
             NativeToolId::WindowsUpdate => ("ms-settings:windowsupdate".into(), "".into()),
             NativeToolId::BluetoothSettings => ("ms-settings:bluetooth".into(), "".into()),
+            NativeToolId::InputLanguages => ("ms-settings:regionlanguage".into(), "".into()),
+            NativeToolId::AdvancedKeyboard => ("ms-settings:keyboard-advanced".into(), "".into()),
+            NativeToolId::KeyboardAccessibility => ("ms-settings:easeofaccess-keyboard".into(), "".into()),
+            NativeToolId::PinyinKeys => ("ms-settings:regionlanguage-chsime-pinyin-keyconfig".into(), "".into()),
             NativeToolId::StartupFolderUser => {
                 let appdata = std::env::var("APPDATA").map_err(|_| {
                     AppError::System("无法读取 APPDATA 环境变量".to_string())

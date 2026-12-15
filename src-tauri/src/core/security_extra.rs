@@ -303,6 +303,7 @@ $c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(,
         format!(
             r#"
 $fp = {path_expr}
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop
 $sig = Get-AuthenticodeSignature -LiteralPath $fp
 if ($null -eq $sig -or $null -eq $sig.SignerCertificate) {{
   $st = if ($null -ne $sig) {{ [string]$sig.Status }} else {{ 'UnknownError' }}

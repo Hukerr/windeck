@@ -138,6 +138,8 @@ pub fn build_registry() -> Vec<Arc<dyn ActionHandler>> {
         Arc::new(display::AudioAppRouteSetAction),
         Arc::new(display::AudioAppRouteResetAllAction),
         // Module H: System Tweaks & WSL2
+        #[cfg(windows)]
+        Arc::new(crate::core::input_method::InputPreferenceAction),
         Arc::new(tweaks::TweaksPathSetAction),
         Arc::new(tweaks::TweaksAppearanceSetAction),
         Arc::new(tweaks::TweaksExplorerRestartAction),

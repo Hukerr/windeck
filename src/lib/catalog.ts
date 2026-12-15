@@ -373,6 +373,7 @@ export const SUB_TOOL_SHORTCUTS: SubToolShortcut[] = [
   { id: 'sub:repair', route: 'system', tab: 'repair', label: '系统健康与一键修复 (SFC/DISM)', desc: 'DISM 映像修复、SFC 文件校验、WinSxS 清理、重建白纸图标缓存与更新重置', keywords: ['修复', 'sfc', 'dism', 'winsxs', '图标', '白纸', '缩略图', '更新卡死'] },
   { id: 'sub:env', route: 'system', tab: 'env', label: '全量环境变量编辑器', desc: '管理全部用户/系统环境变量与专用 PATH 可视化编辑', keywords: ['环境变量', 'env', 'path', 'java_home', '导出'] },
   { id: 'sub:ctxmenu', route: 'system', tab: 'context', label: '完整右键菜单管理', desc: '软禁用/恢复右键文件、文件夹、发送到与 Win+X 菜单项', keywords: ['右键', '菜单', 'sendto', 'winx', '清理右键'] },
+  { id: 'sub:ime', route: 'system', tab: 'ime', label: '输入法与键盘修复', desc: '检查中英文切换、大小写锁定和输入服务，调整默认输入法与按键习惯', keywords: ['输入法', '切换', '大小写', '键盘', '微信输入法', 'shift', 'capslock', 'ime', 'ctfmon'] },
   { id: 'sub:certs', route: 'security', tab: 'certs', label: '流氓软件证书拦截', desc: '将指定软件厂商签名证书加入系统不受信任列表（可撤销）', keywords: ['证书', '拦截', '流氓', '签名', '不信任'] },
   { id: 'sub:crash', route: 'audit', tab: 'crash', label: '蓝屏 (BSOD) 与崩溃日志解读', desc: '扫描 Minidump 与事件日志，自动翻译停机码与异常重启原因', keywords: ['蓝屏', 'bsod', '崩溃', 'minidump', '黑屏', '重启', '4101', 'whea'] },
 ];

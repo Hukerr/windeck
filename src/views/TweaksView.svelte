@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import {
     AlertTriangle,
     ArrowDown,
     ArrowUp,
     FolderOpen,
     HardDrive,
+    Keyboard,
     MousePointer2,
     Palette,
     Plus,
@@ -20,6 +21,7 @@
   } from 'lucide-svelte';
   import ModeToggle from '../components/ModeToggle.svelte';
   import ContextMenuPanel from '../components/panels/ContextMenuPanel.svelte';
+  import InputMethodPanel from '../components/panels/InputMethodPanel.svelte';
   import SystemRepairPanel from '../components/panels/SystemRepairPanel.svelte';
   import TweaksExtraPanels from '../components/panels/TweaksExtraPanels.svelte';
   import { api, formatApiError } from '../lib/api';
@@ -29,13 +31,13 @@
 
   let twData = $state<TweaksSnapshot | null>(null);
   let loading = $state(false);
-  let activeTab = $state<'appearance' | 'repair' | 'context' | 'storage' | 'wsl' | 'path'>('appearance');
+  let activeTab = $state<'appearance' | 'repair' | 'context' | 'ime' | 'storage' | 'wsl' | 'path'>('appearance');
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
 
   $effect(() => {
     void appStore.tabRequestNonce;
     const req = appStore.consumeTabFor('system');
-    if (req === 'context') activeTab = 'context';
+    if (req === 'context' || req === 'ime') activeTab = req;
     else if (req === 'repair') activeTab = 'repair';
     else if (req === 'env' || req === 'path') activeTab = 'path';
     else if (req === 'appearance' || req === 'storage' || req === 'wsl') activeTab = req;
@@ -367,14 +369,18 @@
       : 0,
   );
 
-  onMount(() => {
-    void refresh();
+  $effect(() => {
+    if (activeTab !== 'ime' && !twData) {
+      untrack(() => {
+        if (!loading) void refresh();
+      });
+    }
   });
 </script>
 
 <div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}">
   <!-- Header -->
-  {#if !appStore.isFocusedDetail || (activeTab !== 'repair' && activeTab !== 'context')}
+  {#if !appStore.isFocusedDetail || (activeTab !== 'repair' && activeTab !== 'context' && activeTab !== 'ime')}
     <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-panel px-5 py-3.5">
       <div class="space-y-0.5">
         {#if appStore.isFocusedDetail}
@@ -425,6 +431,7 @@
   <section class="flex flex-wrap gap-2">
     {#each [
       { id: 'appearance', label: isSimple ? 'Win11 顺手设置' : '外观与游戏微调', icon: 'pal' },
+      { id: 'ime', label: '输入法与键盘修复', icon: 'ime' },
       { id: 'repair', label: isSimple ? '系统一键修复' : '系统修复 (SFC/DISM)', icon: 'rep' },
       { id: 'context', label: isSimple ? '右键菜单管理' : '完整右键 / SendTo / WinX', icon: 'ctx' },
       { id: 'storage', label: `快速缓存 (${formatBytes(cleanableTotal)})`, icon: 'hd' },
@@ -439,6 +446,7 @@
           : 'border-border bg-panel text-ink-muted hover:text-ink'}"
       >
         {#if tab.icon === 'pal'}<Palette size={14} class={activeTab === tab.id ? 'text-accent' : ''} />
+        {:else if tab.icon === 'ime'}<Keyboard size={14} class={activeTab === tab.id ? 'text-accent' : ''} />
         {:else if tab.icon === 'rep'}<Wrench size={14} class={activeTab === tab.id ? 'text-accent' : ''} />
         {:else if tab.icon === 'ctx'}<MousePointer2 size={14} class={activeTab === tab.id ? 'text-accent' : ''} />
         {:else if tab.icon === 'hd'}<HardDrive size={14} class={activeTab === tab.id ? 'text-accent' : ''} />
@@ -454,6 +462,8 @@
     <SystemRepairPanel />
   {:else if activeTab === 'context'}
     <ContextMenuPanel />
+  {:else if activeTab === 'ime'}
+    <InputMethodPanel />
   {:else if !twData}
     <div class="rounded-xl border border-border bg-panel py-14 text-center text-[13px] text-ink-subtle">正在扫描系统偏好与存储空间…</div>
 
@@ -901,7 +911,7 @@
     <TweaksExtraPanels mode="env" />
   {/if}
 
-  {#if isSimple}
+  {#if isSimple && activeTab !== 'ime'}
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-surface/50 px-4 py-3 text-[12px] text-ink-subtle">
       <span>已自动隐藏应用/任务栏独立深浅色项、磁盘真实路径、WSL2 镜像网络/稀疏磁盘与 UAC 标记。</span>
       <button type="button" onclick={() => void appStore.setUiMode('expert')} class="shrink-0 font-medium text-accent hover:underline cursor-pointer">
