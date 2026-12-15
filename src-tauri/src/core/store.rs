@@ -164,6 +164,19 @@ impl Store {
             );
             CREATE INDEX IF NOT EXISTS idx_proxy_traffic_hour ON proxy_traffic_hourly(hour_key DESC);
 
+            CREATE TABLE IF NOT EXISTS codex_checks (
+                id INTEGER PRIMARY KEY,
+                checked_at INTEGER NOT NULL,
+                result TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_codex_checks_time ON codex_checks(checked_at);
+
+            CREATE TABLE IF NOT EXISTS codex_stream_events (
+                at INTEGER PRIMARY KEY,
+                retries INTEGER NOT NULL,
+                fallbacks INTEGER NOT NULL
+            );
+
             INSERT OR IGNORE INTO schema_meta(key, value) VALUES ('schema_version', '1');
             "#,
         )?;

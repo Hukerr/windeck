@@ -12,6 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 use crate::core::actions::ElevatedExecutor;
 use crate::core::bluetooth::BluetoothGuard;
+use crate::core::codex::{CodexMonitor, Report as CodexReport};
 use crate::core::cpu_guard::CpuGuard;
 use crate::core::cursor_guard::CursorGuard;
 use crate::core::engine::ActionEngine;
@@ -46,6 +47,7 @@ pub struct AppState {
     pub cursor_guard: Arc<CursorGuard>,
     pub bt_guard: Arc<BluetoothGuard>,
     pub ip_guard: Arc<IpGuard>,
+    pub codex_monitor: Arc<CodexMonitor>,
     pub proxy_traffic: Arc<ProxyTrafficGuard>,
     pub float_ball: Arc<FloatBallManager>,
     pub health_runner: Arc<crate::core::specs::HealthCheckRunner>,
@@ -1353,6 +1355,35 @@ fn clipboard_quick_action(mode: String) -> AppResult<ClipboardActionResult> {
 }
 
 #[tauri::command]
+async fn get_codex_report(state: State<'_, AppState>) -> AppResult<CodexReport> {
+    let monitor = state.codex_monitor.clone();
+    tauri::async_runtime::spawn_blocking(move || monitor.report())
+        .await
+        .map_err(|e| AppError::System(format!("读取 Codex 诊断记录失败: {e}")))?
+}
+
+#[tauri::command]
+fn check_codex_now(state: State<'_, AppState>, web: bool) {
+    state.codex_monitor.check_now(web);
+}
+
+#[tauri::command]
+async fn set_codex_monitor(state: State<'_, AppState>, enabled: bool) -> AppResult<()> {
+    let monitor = state.codex_monitor.clone();
+    tauri::async_runtime::spawn_blocking(move || monitor.set_enabled(enabled))
+        .await
+        .map_err(|e| AppError::System(format!("更新 Codex 监测设置失败: {e}")))?
+}
+
+#[tauri::command]
+async fn clear_codex_history(state: State<'_, AppState>) -> AppResult<()> {
+    let monitor = state.codex_monitor.clone();
+    tauri::async_runtime::spawn_blocking(move || monitor.clear())
+        .await
+        .map_err(|e| AppError::System(format!("清除 Codex 采样失败: {e}")))?
+}
+
+#[tauri::command]
 async fn get_proxy_traffic_status(
     state: State<'_, AppState>,
 ) -> AppResult<ProxyTrafficStatus> {
@@ -1628,6 +1659,7 @@ pub fn run() {
     let cursor_guard = CursorGuard::new(store.clone());
     let bt_guard = BluetoothGuard::new(store.clone());
     let ip_guard = IpGuard::new(store.clone());
+    let codex_monitor = CodexMonitor::new(store.clone());
     let proxy_traffic = ProxyTrafficGuard::new(store.clone());
     let float_ball = FloatBallManager::new(store, initial_theme, ip_guard.snapshot_only());
     let health_runner = Arc::new(crate::core::specs::HealthCheckRunner::new());
@@ -1640,6 +1672,7 @@ pub fn run() {
         cursor_guard,
         bt_guard,
         ip_guard,
+        codex_monitor,
         proxy_traffic,
         float_ball,
         health_runner,
@@ -1665,6 +1698,12 @@ pub fn run() {
         .setup(move |app| {
             let handles = tray::setup_tray(app.handle())?;
             *app.state::<AppState>().tray.lock() = Some(handles);
+            let h_codex = app.handle().clone();
+            app.state::<AppState>().codex_monitor.start(move || {
+                if h_codex.get_webview_window(tray::MAIN_WINDOW_LABEL).is_some() {
+                    let _ = h_codex.emit("windeck://codex-check", ());
+                }
+            })?;
             let h_tick = app.handle().clone();
             app.state::<AppState>()
                 .mem_guard
@@ -1913,6 +1952,10 @@ pub fn run() {
             sample_cursor_color,
             list_system_fonts,
             clipboard_quick_action,
+            get_codex_report,
+            check_codex_now,
+            set_codex_monitor,
+            clear_codex_history,
             get_proxy_traffic_status,
             save_proxy_traffic_config,
             get_proxy_traffic_report,

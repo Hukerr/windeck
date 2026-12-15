@@ -18,6 +18,7 @@ import type {
   BluetoothGuardStatus,
   CargoJobsStatus,
   ClipboardActionResult,
+  CodexReport,
   ColorSampleResult,
   ContextMenuItem,
   CpuGuardConfig,
@@ -485,6 +486,10 @@ export const api = {
     ),
   clipboardQuickAction: (mode: 'plain' | 'clear') =>
     invoke<ClipboardActionResult>('clipboard_quick_action', { mode }),
+  getCodexReport: () => invoke<CodexReport>('get_codex_report'),
+  checkCodexNow: (web: boolean) => invoke<void>('check_codex_now', { web }),
+  setCodexMonitor: (enabled: boolean) => invoke<void>('set_codex_monitor', { enabled }),
+  clearCodexHistory: () => invoke<void>('clear_codex_history'),
   getProxyTrafficStatus: () => invoke<ProxyTrafficStatus>('get_proxy_traffic_status'),
   saveProxyTrafficConfig: (config: ProxyTrafficConfig) =>
     invoke<ProxyTrafficStatus>('save_proxy_traffic_config', { config }),

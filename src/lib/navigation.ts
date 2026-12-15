@@ -231,6 +231,16 @@ export const PRIMARY_HUBS: HubDefinition[] = [
             inlineToggle: 'ip_guard',
             keywords: ['ip', '公网ip', 'ip变更', '分流', '代理ip', '双通道'],
           },
+          {
+            id: 'feat:codex',
+            route: 'network',
+            tab: 'codex',
+            title: 'Codex 断联诊断',
+            desc: '统计响应流重试，对照网页断联时间、代理链路和 OpenAI 服务状态',
+            icon: 'terminal',
+            iconBg: 'linear-gradient(180deg, #64748b 0%, #1e293b 100%)',
+            keywords: ['codex', 'openai', 'chatgpt', 'connect failed', 'connect field', 'websocket', '重试', '断联', '梯子', '代理', '掉线', '重连', 'tun'],
+          },
         ],
       },
       {

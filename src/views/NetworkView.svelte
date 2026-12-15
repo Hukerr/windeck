@@ -21,6 +21,7 @@
     Wifi,
   } from 'lucide-svelte';
   import ModeToggle from '../components/ModeToggle.svelte';
+  import CodexPanel from '../components/panels/CodexPanel.svelte';
   import IpMonitorPanel from '../components/panels/IpMonitorPanel.svelte';
   import NetworkExtraPanels from '../components/panels/NetworkExtraPanels.svelte';
   import PingMonitorPanel from '../components/panels/PingMonitorPanel.svelte';
@@ -31,7 +32,7 @@
 
   let netData = $state<NetworkSnapshot | null>(null);
   let loading = $state(false);
-  let activeTab = $state<'basic' | 'ip' | 'wifi' | 'diag' | 'ping' | 'traffic' | 'remote' | 'hosts' | 'ports'>('basic');
+  let activeTab = $state<'basic' | 'ip' | 'wifi' | 'diag' | 'ping' | 'traffic' | 'codex' | 'remote' | 'hosts' | 'ports'>('basic');
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
 
   $effect(() => {
@@ -46,6 +47,7 @@
       req === 'diag' ||
       req === 'ping' ||
       req === 'traffic' ||
+      req === 'codex' ||
       req === 'remote' ||
       req === 'hosts' ||
       req === 'ports'
@@ -486,6 +488,7 @@
       { id: 'basic', label: isSimple ? '网卡、DNS 与代理' : '网卡 / DNS / 代理', icon: 'wifi' },
       { id: 'ip', label: isSimple ? 'IP 变更监控' : 'IP 实时监控与历史', icon: 'globe' },
       { id: 'traffic', label: isSimple ? '梯子流量统计' : '梯子流量与软件排行', icon: 'act' },
+      { id: 'codex', label: 'Codex 断联诊断', icon: 'act' },
       { id: 'wifi', label: 'Wi-Fi 密码', icon: 'key' },
       { id: 'diag', label: isSimple ? '宽带 / DNS 测速与修复' : '宽带测速 / DNS / IP / 修复', icon: 'gauge' },
       { id: 'ping', label: isSimple ? 'Ping / 路由抖动' : '连续 Ping / Traceroute', icon: 'route' },
@@ -539,6 +542,8 @@
     <PingMonitorPanel {isSimple} adapters={netData?.adapters ?? []} />
   {:else if activeTab === 'traffic'}
     <ProxyTrafficPanel {isSimple} />
+  {:else if activeTab === 'codex'}
+    <CodexPanel />
   {:else if !netData}
     <div class="rounded-xl border border-border bg-panel py-14 text-center text-[13px] text-ink-subtle">正在读取本机网络信息…</div>
 
@@ -969,7 +974,7 @@
     </section>
   {/if}
 
-  {#if isSimple}
+  {#if isSimple && activeTab !== 'codex'}
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-surface/50 px-4 py-3 text-[12px] text-ink-subtle">
       <span>已自动隐藏闲置虚拟网卡、MAC/ifIndex、ProxyOverride、Hosts 纯文本源码、系统底层监听端口与网卡 WOL 寄存器开关。</span>
       <button type="button" onclick={() => void appStore.setUiMode('expert')} class="shrink-0 font-medium text-accent hover:underline cursor-pointer">

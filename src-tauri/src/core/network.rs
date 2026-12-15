@@ -429,7 +429,7 @@ pub fn render_hosts_groups(groups: &[HostsGroup]) -> String {
     })
 }
 
-fn read_system_proxy() -> SystemProxyInfo {
+pub(crate) fn read_system_proxy() -> SystemProxyInfo {
     #[cfg(windows)]
     {
         use crate::core::win_util::reg;

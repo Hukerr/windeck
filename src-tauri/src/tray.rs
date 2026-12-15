@@ -975,6 +975,7 @@ fn run_shutdown_cleanup(app: &AppHandle) {
     system_info::stop_keep_awake_worker();
     state.cpu_guard.stop();
     state.mem_guard.stop();
+    state.codex_monitor.stop();
     state.proxy_traffic.stop();
     state.ip_guard.stop();
     state.bt_guard.stop();

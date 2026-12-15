@@ -2200,6 +2200,58 @@ export interface BluetoothGuardTick {
   newEvents: BluetoothAlertEvent[];
 }
 
+export interface CodexProbe {
+  http: number | null;
+  error: number | null;
+  ms: number;
+}
+
+export type CodexFinding =
+  | 'reachable' | 'proxy' | 'network' | 'overseas' | 'dns' | 'tls'
+  | 'official' | 'gateway' | 'access' | 'webSocket' | 'route' | 'limited';
+
+export interface CodexSample {
+  at: number;
+  trigger: 'manual' | 'web' | 'periodic' | 'retry';
+  finding: CodexFinding;
+  evidence: {
+    tun: boolean;
+    systemProxy: boolean;
+    localProxyOk: boolean | null;
+    domestic: CodexProbe;
+    overseas: CodexProbe;
+    web: CodexProbe;
+    withoutProxy: CodexProbe | null;
+    websocket: CodexProbe | null;
+    status: CodexProbe;
+    official: {
+      desktop: boolean | null;
+      web: boolean | null;
+      api: boolean | null;
+    };
+  };
+}
+
+export interface CodexEvent {
+  start: number;
+  end: number;
+  retries: number;
+  fallbacks: number;
+  web: boolean;
+  sample: CodexSample | null;
+}
+
+export interface CodexReport {
+  enabled: boolean;
+  checking: boolean;
+  error: string | null;
+  logsAvailable: boolean;
+  events: CodexEvent[];
+  total: number;
+  failed: number;
+  recent: CodexSample[];
+}
+
 // ==================== Continuous ICMP Ping & Traceroute ====================
 
 export interface PingProbeResult {
