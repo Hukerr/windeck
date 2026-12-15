@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-197%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="197 Unit Tests Passed" />
+  <img src="https://img.shields.io/badge/TESTS-205%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="205 Unit Tests Passed" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-3b82f6?style=flat-square&labelColor=0f1624" alt="MIT License" /></a>
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
@@ -241,7 +241,7 @@
 | | **电源与休眠唤醒** | 电源方案与卓越性能解锁、AC 超时 / 休眠 / 快速启动、单设备唤醒防误触、临时防休眠（咖啡因）、Win11 **EcoQoS** |
 | | **定时开关机与唤醒** | 倒计时电源动作、一键直进 UEFI BIOS、周期托管任务（进程白名单顺延）、S3/S4 定时唤醒、**NTP 校时与延迟探测** |
 | **系统管理** | **服务与计划任务** | 原生 SCM 服务枚举、微软核心服务硬锁隔离、启动类型切换快照回滚、第三方驻留更新任务集中管理 |
-| | **网络与远程连接** | **梯子/代理分软件实时流量统计与 SQLite 排行**、**双通道 IP 监控**、**4 路并发宽带测速**、**ICMP 连续 Ping / Traceroute**、DNS 测速、Hosts 分组、Wi-Fi 密码、端口查杀、RDP & WOL |
+| | **网络与远程连接** | **Codex 断联诊断**、**梯子/代理分软件实时流量统计与 SQLite 排行**、**双通道 IP 监控**、**4 路并发宽带测速**、**ICMP 连续 Ping / Traceroute**、DNS 测速、Hosts 分组、Wi-Fi 密码、端口查杀、RDP & WOL |
 | | **显示、声音与自检** | 2D 多屏分布图、屏幕编号浮层、**CCD 布局存档（15s 防黑屏）**、DDC/CI 硬件亮度、WASAPI **单应用混音与输出路由**、**蓝牙/2.4G 外设电量**、坏点/键盘测试 |
 | | **软件、驱动与组件** | WinGet 批量升级 / 搜索安装 / JSON 装机迁移、**Win11 预装 UWP 分级精简**、DriverStore 旧驱动清理与一键备份、运行库检测 |
 | **进阶调优** | **硬件、磁盘与清理** | **CPU 防卡顿守护 & 卡顿真凶诊断**、**Cargo 并发核数**、**连续内存守护 & 桌面悬浮球**、免管理员 NVMe SMART IOCTL & TRIM、大文件分析、缓存清理 |
@@ -284,12 +284,12 @@
 
 ## 下载与快速上手
 
-前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.21`**，需 **Windows 11 x64**，复用系统内置 WebView2）：
+前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.22`**，需 **Windows 11 x64**，复用系统内置 WebView2）：
 
-| 分发包 | 说明 | 体积 (`v0.1.21`) | 推荐人群 |
+| 分发包 | 说明 | 体积 (`v0.1.22`) | 推荐人群 |
 | --- | --- | ---: | --- |
-| **`WinDeck-0.1.21-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.48 MB` | 首次安装 / 常规桌面用户 |
-| **`WinDeck-0.1.21-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `10.22 MB` | 便携绿软 / 固定任务栏用户 |
+| **`WinDeck-0.1.22-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.51 MiB` | 首次安装 / 常规桌面用户 |
+| **`WinDeck-0.1.22-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `10.33 MiB` | 便携绿软 / 固定任务栏用户 |
 | **`SHA256SUMS.txt`** | 上述构建产物的 SHA-256 校验清单 | `193 B` | 完整性校验 |
 
 ### 命令行快捷启动与深链
@@ -300,6 +300,7 @@ windeck.exe --minimized
 
 # 深链直达任意模块或子标签（支持在「实用工具箱」一键生成桌面快捷方式）
 windeck.exe --open network:traffic   # 直达梯子 / 代理分软件流量统计与排行
+windeck.exe --open network:codex     # 直达 Codex 断联诊断与近 24 小时重试记录
 windeck.exe --open hardware:cpu      # 直达 CPU 防卡顿与卡顿诊断
 windeck.exe --open hardware:memory   # 直达连续内存守护与桌面悬浮球
 windeck.exe --open display:bluetooth # 直达蓝牙 / 2.4G 外设电量与低电量提醒
@@ -325,7 +326,7 @@ pnpm install
 # 2. 启动热重载桌面开发模式
 pnpm tauri dev
 
-# 3. 质量门禁（类型检查 + 前端构建 + 197 项 Rust 单元测试）
+# 3. 质量门禁（类型检查 + 前端构建 + 205 项 Rust 单元测试）
 pnpm check
 pnpm build
 cargo test --manifest-path src-tauri/Cargo.toml

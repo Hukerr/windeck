@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-197%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="197 Unit Tests Passed" />
+  <img src="https://img.shields.io/badge/TESTS-205%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="205 Unit Tests Passed" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-3b82f6?style=flat-square&labelColor=0f1624" alt="MIT License" /></a>
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
@@ -241,7 +241,7 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 | | **Power & Sleep** | Power plans & Ultimate Performance unlock, AC timeouts / Hibernate / Fast Startup, per-device wake control, Keep Awake, Win11 **EcoQoS** |
 | | **Schedules & Wake** | Countdown power actions, reboot straight to UEFI BIOS, managed recurring tasks (process-whitelist deferral), S3/S4 timed wake, **NTP sync & probe** |
 | **System Management** | **Services & Tasks** | Native SCM enumeration, hard-locked Microsoft core protection, start-mode snapshots & rollback, 3rd-party background task manager |
-| | **Network & Remote** | **Per-app Proxy/VPN traffic monitor & SQLite history**, **dual-channel IP monitor**, **4-stream speed test**, **ICMP Ping / Traceroute**, DNS bench, Hosts groups, Wi-Fi passwords, port inspector, RDP & WOL |
+| | **Network & Remote** | **Codex connection diagnostics**, **per-app Proxy/VPN traffic monitor & SQLite history**, **dual-channel IP monitor**, **4-stream speed test**, **ICMP Ping / Traceroute**, DNS bench, Hosts groups, Wi-Fi passwords, port inspector, RDP & WOL |
 | | **Display & Audio** | 2D multi-monitor map, native screen ID badges, **CCD presets (15s auto-revert)**, DDC/CI brightness, WASAPI **per-app mixer & output routing**, **BT/2.4G wireless battery**, pixel/keyboard tests |
 | | **Software & Drivers** | WinGet batch upgrade / search / JSON migration, **tiered Win11 UWP debloat**, DriverStore cleanup & backup, runtime checker |
 | **Advanced Tuning** | **Hardware & Cleanup** | **CPU Anti-Stutter Guard & stutter diagnosis**, **Cargo build jobs**, **Memory Guard & Floating Ball**, unprivileged NVMe SMART IOCTL & TRIM, space analyzer, cache cleanup |
@@ -284,12 +284,12 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 
 ## Download and Quick Start
 
-Grab the latest release (**`v0.1.21`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest):
+Grab the latest release (**`v0.1.22`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest):
 
-| Artifact | Description | Size (`v0.1.21`) | Best For |
+| Artifact | Description | Size (`v0.1.22`) | Best For |
 | --- | --- | ---: | --- |
-| **`WinDeck-0.1.21-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.48 MB` | Standard desktop installation |
-| **`WinDeck-0.1.21-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `10.22 MB` | Portable / pinned taskbar users |
+| **`WinDeck-0.1.22-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.51 MiB` | Standard desktop installation |
+| **`WinDeck-0.1.22-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `10.33 MiB` | Portable / pinned taskbar users |
 | **`SHA256SUMS.txt`** | SHA-256 verification manifest for all release artifacts | `193 B` | Integrity verification |
 
 ### CLI Launch & Deep Links
@@ -300,6 +300,7 @@ windeck.exe --minimized
 
 # Jump directly to any module or tab (desktop shortcuts can also be generated in Toolbox)
 windeck.exe --open network:traffic   # Per-app proxy / VPN traffic monitor
+windeck.exe --open network:codex     # Codex connection diagnostics and 24-hour retry history
 windeck.exe --open hardware:cpu      # CPU Anti-Stutter Guard & stutter diagnosis
 windeck.exe --open hardware:memory   # Continuous Memory Guard & Floating Ball
 windeck.exe --open display:bluetooth # Bluetooth & 2.4G wireless peripheral battery
@@ -325,7 +326,7 @@ pnpm install
 # 2. Run hot-reload desktop dev mode
 pnpm tauri dev
 
-# 3. Quality gates (typecheck + frontend build + 197 Rust unit tests)
+# 3. Quality gates (typecheck + frontend build + 205 Rust unit tests)
 pnpm check
 pnpm build
 cargo test --manifest-path src-tauri/Cargo.toml
