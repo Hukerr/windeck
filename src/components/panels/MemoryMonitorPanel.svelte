@@ -15,6 +15,7 @@
     Trash2,
     X,
   } from 'lucide-svelte';
+  import CommitGuardPanel from './CommitGuardPanel.svelte';
   import FloatBallCard from './FloatBallCard.svelte';
   import { api, formatApiError } from '../../lib/api';
   import { formatBytes, formatCountdown } from '../../lib/format';
@@ -80,7 +81,7 @@
   let totalBytes = $derived(liveCur?.totalBytes ?? memSnap?.totalBytes ?? 0);
   let cacheBytes = $derived(liveCur?.cacheBytes ?? 0);
   let commitBytes = $derived(liveCur?.commitBytes ?? memSnap?.commitTotalBytes ?? 0);
-  let commitLimit = $derived(liveCur?.commitLimitBytes ?? memSnap?.commitLimitBytes ?? 0);
+  // The physical RAM ratio here is only for the paging warning when trimming.
   let commitRatio = $derived(totalBytes > 0 ? commitBytes / totalBytes : 0);
   let lowThresholdRisk = $derived.by(() => {
     if (!cfg?.autoReleaseEnabled) return false;
@@ -406,6 +407,8 @@
 </script>
 
 <div class="space-y-4">
+  <CommitGuardPanel />
+
   <!-- 1. Continuous Monitor Hero + Live SVG Chart -->
   <section class="rounded-xl border border-border bg-panel p-4 space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -425,8 +428,8 @@
         </div>
         <p class="text-[12px] text-ink-subtle">
           {isSimple
-            ? '开启持续监控后，即使关掉主窗口收到右下角托盘（仅占约 2.5 MB 内存），也会在后台持续盯住内存占用。'
-            : '由纯 Rust 后台线程调用微秒级 GlobalMemoryStatusEx / GetPerformanceInfo 采样（120 点环形缓冲 ≈ 3 KB）；关闭时线程零唤醒。'}
+            ? '物理内存监控可在托盘运行。整理工作集无法可靠缓解提交内存耗尽。'
+            : '物理内存曲线保留最近 120 次采样。自动释放只参考物理内存使用率。'}
         </p>
       </div>
 
@@ -462,7 +465,7 @@
                 cfg?.monitorEnabled
                   ? { monitorEnabled: false, autoReleaseEnabled: false }
                   : { monitorEnabled: true },
-                cfg?.monitorEnabled ? '已关闭后台持续监控（零后台唤醒）' : '已开启后台持续内存监控',
+                cfg?.monitorEnabled ? '已关闭物理内存监控' : '已开启物理内存监控',
               )}
             class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 {cfg?.monitorEnabled
               ? 'bg-accent'
@@ -537,13 +540,13 @@
       {#if !isSimple || commitRatio >= 1.35}
         <div class="rounded-lg border {commitRatio >= 1.45 ? 'border-warn/45 bg-warn/8' : 'border-border bg-surface/65'} p-3">
           <div class="flex items-center justify-between text-[11.5px] text-ink-subtle">
-            <span>已提交 / 提交上限</span>
+            <span>已提交 / 物理容量（换页参考）</span>
             {#if commitRatio >= 1.35}
               <span class="font-mono text-[10.5px] text-warn">{commitRatio.toFixed(2)}× 物理</span>
             {/if}
           </div>
           <div class="mt-1 font-mono text-[13.5px] font-semibold tabular-nums {commitRatio >= 1.45 ? 'text-warn' : 'text-ink'}">
-            {formatBytes(commitBytes)} / {formatBytes(commitLimit)}
+            {formatBytes(commitBytes)} / {formatBytes(totalBytes)}
           </div>
           {#if !isSimple && memSnap}
             <div class="mt-1.5 font-mono text-[10.5px] text-ink-subtle tabular-nums">

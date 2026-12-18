@@ -2,6 +2,7 @@ pub mod actions;
 pub mod bluetooth;
 pub mod cn_ip;
 pub mod codex;
+pub mod commit_guard;
 pub mod context_menu;
 pub mod cpu_guard;
 pub mod cursor_guard;

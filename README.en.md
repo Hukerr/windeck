@@ -253,6 +253,16 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 
 ---
 
+## Investigating commit exhaustion
+
+Open **Performance & Cleanup → Memory Monitor, Leak Diagnosis & Cleanup** or run `windeck.exe --open hardware:memory`. The top panel shows system commit, the current Windows limit, remaining headroom and the peak since boot. Windows can reach the commit limit even when physical RAM usage is moderate.
+
+- **Background recording is off by default.** Use **Inspect now** for a single, unsaved sample. Once enabled, recording continues in the tray until WinDeck exits. The switch leaves startup, automatic RAM cleanup and page file settings alone. The guard never terminates processes.
+- **Alerts & thresholds** sets Watch, Warning, Danger and Urgent at 75%, 85%, 95% and 98% by default. Windows commit is checked every second. Process snapshots are saved every 15 seconds, every 3 seconds at Warning and every second at Danger or above. Escalation triggers an immediate capture and optional Windows notifications starting at Warning. Low headroom or rapid growth can trigger earlier alerts.
+- **Process trends** lists the top 12 processes and 6 image totals by private commit. Expand live groups to see PIDs and start times. If Windows runs WinDeck at low integrity, it can hide processes. These samples are flagged in the rankings and CSV. Changes appear after 5 or 30 minutes of continuous recording. A rise of at least 512 MiB over 5 minutes or 2 GiB over 30 minutes across multiple intervals warrants investigation. Opening tabs or starting new processes can also increase totals.
+- **History & CSV** supports local time lookup and export. Snapshots in `%LOCALAPPDATA%\WinDeck\memory-history.db` are kept for up to 7 days, with up to 200 events kept for 30 days. The 192 MiB database drops older ordinary samples first. Only image names, PIDs, start times and memory counters are recorded. Web pages, window titles and command lines are excluded. Clearing history leaves exported files in place.
+- **Health checks and crash logs** can read Windows events even with recording off. Events 1003 and 2004 confirm exhaustion. Event 1008 indicates a failed diagnosis. Related events are grouped. Use **Review earlier snapshots** to check process trends around an incident. Missing historical rankings cannot be reconstructed.
+
 ## Security Architecture
 
 <div align="center">
@@ -266,7 +276,7 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 <br />
 
 - **Zero Listening Ports & Explicit Network Boundaries**: No embedded background HTTP server; background guards (`ip_guard`, `proxy_traffic`, `cpu_guard`, etc.) default to `off` with `Condvar` zero-polling; update checks are strictly cooldown-gated against official GitHub Releases HTTPS-443 allowlists, and Clash/sing-box controller queries are locked to loopback (`127.0.0.1` / `localhost` / `::1`).
-- **Zero Arbitrary Shell Passthrough**: All mutations route through `143` strongly typed IPC commands, `94` allowlisted `ActionHandler`s, and `41` `ElevatedCommand`s persisted to SQLite WAL.
+- **Zero Arbitrary Shell Passthrough**: All mutations route through `160` strongly typed IPC commands, `94` allowlisted `ActionHandler`s, and `41` `ElevatedCommand`s persisted to SQLite WAL.
 - **On-Demand Short-Lived UAC Elevation**: Headless `--elevated-worker` communicates over a local named pipe hardened with SDDL ACLs, parent PID verification, one-time burn tokens, and constant-time comparison (`subtle`). Background guards **never trigger surprise UAC prompts**.
 - **Multi-Layer Read-Only & Hard-Lock Guards**: Protects critical kernel processes, core Microsoft services, active drivers, core UWP packages, WeChat/QQ chat logs, Ollama/LM Studio weights, WSL `.vhdx` disks, and drive-root Defender exclusions.
 
@@ -365,7 +375,7 @@ src/                              # Svelte 5 frontend (route-level dynamic impor
 └── views/                        # 14 lazily-loaded main views
 src-tauri/src/
 ├── main.rs                       # Intercepts --elevated-worker before WebView2 initialization
-├── lib.rs                        # Tauri entry, single-instance deep links, 143 IPCs & 20 events
+├── lib.rs                        # Tauri entry, single-instance deep links, 160 IPCs & 20 events
 ├── tray.rs                       # Pure-Rust bilingual tray menu, WebView2 disposal & cleanup
 ├── elevation/                    # On-demand UAC pipe (SDDL + parent PID + burn token + subtle)
 └── core/                         # Pure-Rust core layer (zero tauri::* dependencies)
@@ -378,6 +388,7 @@ src-tauri/src/
     ├── wireless_hid.rs / _vendors.rs # 14 read-only 2.4G/USB wireless battery protocol engines
     ├── ping_trace.rs             # iphlpapi native ICMP continuous Ping & Traceroute
     ├── quick_tools.rs            # PMv2 pixel color picker, GDI font preview & clipboard rescue
+    ├── commit_guard/               # Commit alerts, process growth and history
     ├── mem_guard.rs / float_ball.rs # Continuous memory guard + pure-Rust layered Floating Ball
     ├── ip_guard.rs               # Isolated dual-channel public IP monitor (zero cross-fallback)
     ├── display_ccd.rs            # CCD multi-monitor topology engine & 15s auto-revert

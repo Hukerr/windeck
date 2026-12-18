@@ -233,7 +233,7 @@
         });
         appStore.pushToast(
           'info',
-          res.config.monitorEnabled ? '连续内存守护已开启' : '连续内存守护已暂停',
+          res.config.monitorEnabled ? '已开启物理内存监控' : '已关闭物理内存监控',
         );
       } else if (kind === 'cursor_guard') {
         const st = await api.getCursorGuardStatus();
@@ -367,7 +367,7 @@
       <button
         type="button"
         onmouseenter={() => prefetchView('hardware')}
-        onclick={() => appStore.navigate('hardware', 'memory', '内存占用排行与自动释放', 'perf')}
+        onclick={() => appStore.navigate('hardware', 'memory', '内存监控、泄漏诊断与释放', 'perf')}
         class="wd-glass-card group flex items-center justify-between rounded-2xl px-4 py-3 text-left transition-colors hover:border-border-strong cursor-pointer"
       >
         <div>
@@ -536,12 +536,13 @@
               <div class="flex shrink-0 items-center gap-2.5">
                 {#if hasToggle && item.inlineToggle}
                   {@const kind = item.inlineToggle}
+                  {#if kind === 'mem_guard'}<span class="text-[11px] text-ink-subtle">物理内存监控</span>{/if}
                   <button
                     type="button"
                     role="switch"
                     aria-checked={toggleOn}
-                    aria-label={`快捷开关${item.title}`}
-                    title={toggleOn ? '点击暂停守护' : '点击立即开启'}
+                    aria-label={kind === 'mem_guard' ? '物理内存监控' : `快捷开关${item.title}`}
+                    title={kind === 'mem_guard' ? '物理内存监控' : toggleOn ? '点击暂停守护' : '点击立即开启'}
                     disabled={!appStore.inTauri || toggleBusy !== null}
                     onclick={(e) => void handleInlineToggle(kind, e)}
                     class="relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full p-[2px] transition-colors cursor-pointer disabled:opacity-45 {toggleOn

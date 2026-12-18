@@ -108,6 +108,8 @@ class AppStore {
   updateStatus = $state<UpdateOverviewStatus | null>(null);
   updateAutoApply = $state(false);
   updateApplyBusy = $state(false);
+  /** One-shot history cursor when following a Windows event into the memory panel. */
+  commitIncidentAt: number | null = null;
   memTick = $state<MemoryGuardTick | null>(null);
   cpuTick = $state<CpuGuardTick | null>(null);
   cpuCfg = $state<CpuGuardConfig | null>(null);

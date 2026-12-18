@@ -2106,10 +2106,30 @@ pub struct MinidumpFileInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ExhaustionProcess {
+    pub name: String,
+    pub pid: u32,
+    pub bytes: u64,
+    pub started: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExhaustionDetails {
+    pub ids: Vec<u32>,
+    pub ts_ms: Option<i64>,
+    pub commit: Option<u64>,
+    pub limit: Option<u64>,
+    pub error_code: Option<u64>,
+    pub processes: Vec<ExhaustionProcess>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CrashEventEntry {
     pub id: String,
     pub timestamp: String,
-    /// "bsod" | "power" | "gpu_tdr" | "hardware" | "app"
+    /// "bsod" | "power" | "gpu_tdr" | "hardware" | "app" | "memory"
     pub category: String,
     pub category_label: String,
     pub event_id: u32,
@@ -2120,6 +2140,7 @@ pub struct CrashEventEntry {
     pub suspected_module: Option<String>,
     pub friendly_advice: String,
     pub raw_message: String,
+    pub memory: Option<ExhaustionDetails>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2134,6 +2155,8 @@ pub struct CrashLogSnapshot {
     pub gpu_reset_count: usize,
     pub hardware_err_count: usize,
     pub app_crash_count: usize,
+    pub memory_exhaustion_count: usize,
+    pub memory_diagnostic_count: usize,
     pub summary_text: String,
     pub note: Option<String>,
 }
@@ -2569,6 +2592,9 @@ pub struct MemorySamplePoint {
     pub total_bytes: u64,
     pub commit_bytes: u64,
     pub commit_limit_bytes: u64,
+    pub commit_peak_bytes: u64,
+    pub paged_pool_bytes: u64,
+    pub non_paged_pool_bytes: u64,
     pub cache_bytes: u64,
     #[serde(default)]
     pub released: bool,

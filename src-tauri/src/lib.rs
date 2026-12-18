@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use crate::core::actions::ElevatedExecutor;
 use crate::core::bluetooth::BluetoothGuard;
 use crate::core::codex::{CodexMonitor, Report as CodexReport};
+use crate::core::commit_guard::{self, CommitGuard};
 use crate::core::cpu_guard::CpuGuard;
 use crate::core::cursor_guard::CursorGuard;
 use crate::core::engine::ActionEngine;
@@ -45,6 +46,7 @@ pub struct AppState {
     pub engine: Arc<ActionEngine>,
     pub elevation: Arc<ElevationManager>,
     pub mem_guard: Arc<MemoryGuard>,
+    pub commit_guard: Arc<CommitGuard>,
     pub cpu_guard: Arc<CpuGuard>,
     pub cursor_guard: Arc<CursorGuard>,
     pub bt_guard: Arc<BluetoothGuard>,
@@ -792,8 +794,9 @@ fn export_config_bundle(state: State<'_, AppState>) -> AppResult<String> {
 async fn read_crash_logs(
     state: State<'_, AppState>,
     days: u32,
+    force: Option<bool>,
 ) -> AppResult<crate::core::types::CrashLogSnapshot> {
-    if days == 30 {
+    if days == 30 && force != Some(true) {
         if let Some(warm) = state.health_runner.take_warm_crash_logs_30() {
             return Ok(warm);
         }
@@ -1081,6 +1084,60 @@ async fn apply_downloaded_update(
         tray::request_full_exit(&app_handle);
     });
     Ok(msg)
+}
+
+#[tauri::command]
+async fn get_commit_guard_status(state: State<'_, AppState>) -> AppResult<commit_guard::Status> {
+    Ok(state.commit_guard.status())
+}
+
+#[tauri::command]
+async fn save_commit_guard_config(
+    state: State<'_, AppState>,
+    config: commit_guard::Config,
+) -> AppResult<commit_guard::Status> {
+    state.commit_guard.configure(config)
+}
+
+#[tauri::command]
+async fn inspect_commit_now(
+    state: State<'_, AppState>,
+) -> AppResult<(commit_guard::Snapshot, Vec<commit_guard::Usage>)> {
+    let guard = state.commit_guard.clone();
+    tauri::async_runtime::spawn_blocking(move || guard.inspect())
+        .await.map_err(|e| AppError::System(e.to_string()))
+}
+
+#[tauri::command]
+async fn get_commit_members(state: State<'_, AppState>, name: String) -> AppResult<Vec<commit_guard::Usage>> {
+    Ok(state.commit_guard.members(&name))
+}
+
+#[tauri::command]
+async fn get_commit_history(
+    state: State<'_, AppState>,
+    before: Option<i64>,
+    events_only: bool,
+) -> AppResult<Vec<commit_guard::Snapshot>> {
+    let guard = state.commit_guard.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        guard.history.expire()?;
+        guard.history.page(before, events_only)
+    }).await.map_err(|e| AppError::System(e.to_string()))?
+}
+
+#[tauri::command]
+async fn export_commit_history(state: State<'_, AppState>, events_only: bool) -> AppResult<String> {
+    let guard = state.commit_guard.clone();
+    tauri::async_runtime::spawn_blocking(move || guard.history.export(events_only))
+        .await.map_err(|e| AppError::System(e.to_string()))?
+}
+
+#[tauri::command]
+async fn clear_commit_history(state: State<'_, AppState>) -> AppResult<()> {
+    let guard = state.commit_guard.clone();
+    tauri::async_runtime::spawn_blocking(move || guard.clear())
+        .await.map_err(|e| AppError::System(e.to_string()))?
 }
 
 #[tauri::command]
@@ -1751,6 +1808,7 @@ pub fn run() {
         .map(|s| s.theme)
         .unwrap_or_else(|_| "system".into());
     let mem_guard = MemoryGuard::new(store.clone(), can_silent_fn, purge_standby_fn);
+    let commit_guard = CommitGuard::new(store.clone());
     let cpu_guard = CpuGuard::new(store.clone());
     let cursor_guard = CursorGuard::new(store.clone());
     let bt_guard = BluetoothGuard::new(store.clone());
@@ -1764,6 +1822,7 @@ pub fn run() {
         engine,
         elevation,
         mem_guard,
+        commit_guard,
         cpu_guard,
         cursor_guard,
         bt_guard,
@@ -1800,6 +1859,7 @@ pub fn run() {
                     let _ = h_codex.emit("windeck://codex-check", ());
                 }
             })?;
+            app.state::<AppState>().commit_guard.start();
             let h_tick = app.handle().clone();
             app.state::<AppState>()
                 .mem_guard
@@ -2024,6 +2084,13 @@ pub fn run() {
             get_update_download_status,
             cancel_update_download,
             apply_downloaded_update,
+            get_commit_guard_status,
+            save_commit_guard_config,
+            inspect_commit_now,
+            get_commit_members,
+            get_commit_history,
+            export_commit_history,
+            clear_commit_history,
             get_memory_guard_status,
             save_memory_guard_config,
             clear_memory_guard_events,

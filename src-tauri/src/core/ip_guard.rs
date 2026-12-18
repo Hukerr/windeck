@@ -961,7 +961,7 @@ pub(crate) fn send_windows_balloon(title: &str, body: &str, warning: bool, play_
     let title_s = title.to_string();
     let body_s = body.to_string();
     let _ = std::thread::Builder::new()
-        .name("windeck-ip-notify".into())
+        .name("windeck-notify".into())
         .spawn(move || unsafe {
             use std::mem::{size_of, zeroed};
             use windows::core::PCWSTR;
@@ -1018,7 +1018,7 @@ pub(crate) fn send_windows_balloon(title: &str, body: &str, warning: bool, play_
                 if warning { IDI_WARNING } else { IDI_INFORMATION },
             )
             .unwrap_or_default();
-            copy_utf16(&mut nid.szTip, "WinDeck IP 监控");
+            copy_utf16(&mut nid.szTip, &title_s);
             copy_utf16(&mut nid.szInfoTitle, &title_s);
             copy_utf16(&mut nid.szInfo, &body_s);
             nid.dwInfoFlags = if warning { NIIF_WARNING } else { NIIF_INFO };

@@ -6,6 +6,21 @@ export function formatBytes(bytes: number): string {
   return `${val >= 100 || i === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[i]}`;
 }
 
+/** Preserve sub-GiB differences near the system commit limit. */
+export function formatCommit(bytes: number): string {
+  const value = Math.abs(bytes);
+  if (value === 0) return '0 B';
+  if (value < 1024 ** 2) return formatBytes(value);
+  return value >= 1024 ** 3
+    ? `${(value / 1024 ** 3).toFixed(2)} GiB`
+    : `${(value / 1024 ** 2).toFixed(1)} MiB`;
+}
+
+export function formatDelta(bytes?: number | null): string {
+  if (bytes == null) return '—';
+  return (bytes > 0 ? '+' : bytes < 0 ? '−' : '') + formatCommit(bytes);
+}
+
 export function formatUptime(secs: number): string {
   if (!Number.isFinite(secs) || secs <= 0) return '0 分钟';
   const days = Math.floor(secs / 86400);

@@ -179,7 +179,7 @@ impl TrayHandles {
         let _ = self.open_cursor.set_text(tr(is_en, "打开鼠标锁定抓凶与解锁", "Open Cursor Lock Guard"));
         let _ = self.open_ip.set_text(tr(is_en, "打开 IP 变更监控", "Open IP Change Monitor"));
         let _ = self.open_proxy_traffic.set_text(tr(is_en, "打开梯子流量统计", "Open Proxy Traffic Monitor"));
-        let _ = self.mem_monitor.set_text(tr(is_en, "后台持续监控内存", "Background Memory Guard"));
+        let _ = self.mem_monitor.set_text(tr(is_en, "后台监控物理内存", "Background Physical RAM Monitor"));
         let _ = self.mem_trim_now.set_text(tr(is_en, "立即整理内存（温和）", "Trim Memory Now (Gentle)"));
         let _ = self.cpu_guard.set_text(tr(is_en, "后台 CPU 防卡顿守护", "Background CPU Anti-Stutter Guard"));
         let _ = self.cursor_guard.set_text(tr(is_en, "后台监控鼠标锁定 (ClipCursor)", "Background Cursor Lock Guard"));
@@ -363,7 +363,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
     let mem_monitor = CheckMenuItem::with_id(
         app,
         "mem_monitor_toggle",
-        tr(is_en, "后台持续监控内存", "Background Memory Guard"),
+        tr(is_en, "后台监控物理内存", "Background Physical RAM Monitor"),
         true,
         mem_monitor_enabled,
         None::<&str>,
@@ -1006,6 +1006,7 @@ fn run_shutdown_cleanup(app: &AppHandle) {
     crate::core::display::revert_pending_display_change_if_any();
     system_info::stop_keep_awake_worker();
     state.cpu_guard.stop();
+    state.commit_guard.stop();
     state.mem_guard.stop();
     state.codex_monitor.stop();
     state.proxy_traffic.stop();

@@ -1353,10 +1353,20 @@ export interface MinidumpFileInfo {
   kind: string;
 }
 
+export interface ExhaustionDetails {
+  ids: number[];
+  tsMs: number | null;
+  commit: number | null;
+  limit: number | null;
+  errorCode: number | null;
+  processes: { name: string; pid: number; bytes: number; started: string | null }[];
+}
+
 export interface CrashEventEntry {
+  memory: ExhaustionDetails | null;
   id: string;
   timestamp: string;
-  category: 'bsod' | 'power' | 'gpu_tdr' | 'hardware' | 'app' | string;
+  category: 'bsod' | 'power' | 'gpu_tdr' | 'hardware' | 'app' | 'memory' | string;
   categoryLabel: string;
   eventId: number;
   source: string;
@@ -1378,6 +1388,8 @@ export interface CrashLogSnapshot {
   gpuResetCount: number;
   hardwareErrCount: number;
   appCrashCount: number;
+  memoryExhaustionCount: number;
+  memoryDiagnosticCount: number;
   summaryText: string;
   note: string | null;
 }
@@ -1651,6 +1663,56 @@ export interface UpdateOverviewStatus {
 
 export type MemoryReleaseMode = 'both' | 'working_set' | 'standby';
 
+export interface CommitConfig {
+  enabled: boolean;
+  notify: boolean;
+  thresholds: number[];
+}
+
+export interface CommitReading {
+  tsMs: number;
+  commit: number;
+  limit: number;
+  peak: number;
+  available: number;
+  paged: number;
+  nonPaged: number;
+  level: number;
+  reason: 'percent' | 'remaining' | 'rapid' | 'unavailable';
+}
+
+export interface CommitUsage {
+  name: string;
+  pid: number | null;
+  started: string | null;
+  count: number;
+  bytes: number;
+  delta5: number | null;
+  delta30: number | null;
+  growing: boolean;
+}
+
+export interface CommitSnapshot {
+  reading: CommitReading;
+  delta5: number | null;
+  delta30: number | null;
+  total: number;
+  measured: number;
+  lowIntegrity: boolean;
+  visible: number;
+  processes: CommitUsage[];
+  apps: CommitUsage[];
+  suspects: CommitUsage[];
+  event: boolean;
+}
+
+export interface CommitStatus {
+  config: CommitConfig;
+  current: CommitReading;
+  latest: CommitSnapshot | null;
+  error: string | null;
+}
+
 export interface MemoryGuardConfig {
   monitorEnabled: boolean;
   sampleIntervalSecs: number;
@@ -1673,6 +1735,9 @@ export interface MemorySamplePoint {
   totalBytes: number;
   commitBytes: number;
   commitLimitBytes: number;
+  commitPeakBytes: number;
+  pagedPoolBytes: number;
+  nonPagedPoolBytes: number;
   cacheBytes: number;
   released: boolean;
 }

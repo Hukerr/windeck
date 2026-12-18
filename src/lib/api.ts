@@ -23,6 +23,10 @@ import type {
   ContextMenuItem,
   CpuGuardConfig,
   CpuGuardStatus,
+  CommitConfig,
+  CommitSnapshot,
+  CommitStatus,
+  CommitUsage,
   CrashLogSnapshot,
   CursorBinarySuspect,
   CursorGuardConfig,
@@ -350,7 +354,7 @@ export const api = {
     cachedInvoke(
       `crash:${days}`,
       TTL_LONG,
-      () => invoke<CrashLogSnapshot>('read_crash_logs', { days }),
+      () => invoke<CrashLogSnapshot>('read_crash_logs', { days, force }),
       force,
     ),
   getHardwareSpecs: (force = false) =>
@@ -419,6 +423,16 @@ export const api = {
   cancelUpdateDownload: () =>
     invoke<UpdateDownloadStatus>('cancel_update_download'),
   applyDownloadedUpdate: () => invoke<string>('apply_downloaded_update'),
+  getCommitGuardStatus: () => invoke<CommitStatus>('get_commit_guard_status'),
+  saveCommitGuardConfig: (config: CommitConfig) =>
+    invoke<CommitStatus>('save_commit_guard_config', { config }),
+  inspectCommitNow: () => invoke<[CommitSnapshot, CommitUsage[]]>('inspect_commit_now'),
+  getCommitMembers: (name: string) => invoke<CommitUsage[]>('get_commit_members', { name }),
+  getCommitHistory: (before: number | null, eventsOnly: boolean) =>
+    invoke<CommitSnapshot[]>('get_commit_history', { before, eventsOnly }),
+  exportCommitHistory: (eventsOnly: boolean) => invoke<string>('export_commit_history', { eventsOnly }),
+  clearCommitHistory: () => invoke<void>('clear_commit_history'),
+
   getMemoryGuardStatus: () => invoke<MemoryGuardStatus>('get_memory_guard_status'),
   saveMemoryGuardConfig: (config: MemoryGuardConfig) =>
     invoke<MemoryGuardStatus>('save_memory_guard_config', { config }),

@@ -253,6 +253,16 @@
 
 ---
 
+## 排查提交内存耗尽
+
+打开 **性能与清理 → 内存监控、泄漏诊断与释放**，或运行 `windeck.exe --open hardware:memory`。页面顶部显示已提交量、Windows 当前提交上限、剩余额度和开机峰值。物理内存占用率较低时，系统也可能接近提交上限。
+
+- **提交内存守护默认关闭**。可先点「即时查看进程」，单次查询不保存。开启后，WinDeck 在托盘运行时也会记录，完全退出后停止。该开关不启用自启动或物理内存自动释放，不结束进程，不调整分页文件。
+- **预警设置**可调整关注、警告、危险、紧急四级阈值，默认为 75%、85%、95%、98%。每秒检查系统提交量，平时每 15 秒保存进程快照，警告时每 3 秒，危险及以上每秒一次。升级时立即采样，警告及以上可发 Windows 通知。剩余额度很少或增长很快时会提前预警。
+- **进程排行与增长**按私有提交量列出前 12 个进程和前 6 个同名程序合计。实时展开可查看 PID 和启动时间。WinDeck 以低完整性级别运行时，Windows 会限制可见进程范围，排名和 CSV 会标明这一限制。连续采样满 5 或 30 分钟后显示增量，5 分钟增长至少 512 MiB 或 30 分钟至少 2 GiB 且多个时段持续上升时标记线索。新开标签页、启动子进程也可能导致增长。请结合实际操作判断。
+- **历史快照与导出**按本地时间回看并导出 CSV。数据保存在 `%LOCALAPPDATA%\WinDeck\memory-history.db`，普通快照最多保留 7 天，异常快照最多 30 天、200 条。数据库上限 192 MiB，空间不足时优先淘汰旧的普通快照。仅记录进程名、PID、启动时间和内存指标，不保存网页、窗口标题或命令行。清空历史不会删除已导出的文件。
+- **综合体检和崩溃日志**即使未开启守护也能读取 Windows 资源耗尽事件。1003 和 2004 可确认耗尽，1008 表示诊断失败。关联记录合并展示。可点击「查看故障前快照」核对时间和进程增长。缺失的历史排名无法事后补录。
+
 ## 安全架构与边界
 
 <div align="center">
@@ -266,7 +276,7 @@
 <br />
 
 - **零监听端口 & 透明可控外联**：无内嵌后台 HTTP 服务；`ip_guard` / `proxy_traffic` / `cpu_guard` 等守护均默认关闭且 `Condvar` 零轮询挂起；低频更新仅在打开主窗口时按冷却查询官方 GitHub Releases（可一键设为仅检查或关闭）；全部外网请求严格锁定 HTTPS-443 域名白名单，Clash/sing-box 控制器仅允许回环地址（`127.0.0.1` / `localhost` / `::1`）。
-- **零任意 Shell 透传**：全部变更经由 `143` 个强类型 IPC、`94` 个 `ActionHandler`、`41` 个 `ElevatedCommand` 白名单分发，完整落盘 SQLite WAL。
+- **零任意 Shell 透传**：全部变更经由 `160` 个强类型 IPC、`94` 个 `ActionHandler`、`41` 个 `ElevatedCommand` 白名单分发，完整落盘 SQLite WAL。
 - **按需 UAC 短时提权通道**：无头 `--elevated-worker` + 受 SDDL / 父 PID 校验 / 一次性焚毁令牌 / 常量时间比较（`subtle`）保护的本地命名管道，后台守护**绝不静默弹 UAC**。
 - **多层只读与硬锁保护**：关键内核进程、微软核心服务、活动驱动、系统核心 UWP、微信/QQ 聊天记录、Ollama / LM Studio 模型权重、WSL `.vhdx` 虚拟磁盘、整盘根目录 Defender 排除均设防误删硬锁。
 
@@ -365,7 +375,7 @@ src/                              # Svelte 5 前端（按路由动态 import() �
 └── views/                        # 14 个按需拆分主视图
 src-tauri/src/
 ├── main.rs                       # 最先拦截 --elevated-worker，无头模式零 WebView2 初始化
-├── lib.rs                        # Tauri 入口、单实例深链转发、143 个 IPC 命令与 20 路事件桥接
+├── lib.rs                        # Tauri 入口、单实例深链转发、160 个 IPC 命令与 20 路事件桥接
 ├── tray.rs                       # 纯 Rust 托盘菜单、精简 WebView2 参数、关窗销毁与退出还原
 ├── elevation/                    # 按需 UAC 提权通道（SDDL + 父 PID + 焚毁令牌 + 常量时间校验）
 └── core/                         # 零 tauri::* 依赖的纯 Rust 核心层
@@ -378,6 +388,7 @@ src-tauri/src/
     ├── wireless_hid.rs / _vendors.rs # 14 种只读 2.4G/USB 无线外设电量协议引擎
     ├── ping_trace.rs             # iphlpapi 原生 ICMP 连续 Ping 与逐跳 Traceroute
     ├── quick_tools.rs            # PMv2 屏幕取色器、GDI 系统字体预览与剪贴板急救
+    ├── commit_guard/               # 提交内存预警、进程增长与历史快照
     ├── mem_guard.rs / float_ball.rs # 连续内存守护 + 纯 Rust 分层毛玻璃桌面悬浮球
     ├── ip_guard.rs               # 双通道隔离公网 IP 监控（零跨区回退 + GBK 解码）
     ├── display_ccd.rs            # CCD 多屏拓扑引擎与 15s 防黑屏自动还原

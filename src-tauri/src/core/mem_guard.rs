@@ -122,11 +122,17 @@ pub fn sample_memory_point() -> MemorySamplePoint {
         let mut commit_bytes = 0u64;
         let mut commit_limit_bytes = 0u64;
         let mut cache_bytes = 0u64;
+        let mut commit_peak_bytes = 0u64;
+        let mut paged_pool_bytes = 0u64;
+        let mut non_paged_pool_bytes = 0u64;
         if unsafe { GetPerformanceInfo(&mut pi, pi.cb) }.is_ok() {
             let page = pi.PageSize as u64;
             commit_bytes = (pi.CommitTotal as u64).saturating_mul(page);
             commit_limit_bytes = (pi.CommitLimit as u64).saturating_mul(page);
             cache_bytes = (pi.SystemCache as u64).saturating_mul(page);
+            commit_peak_bytes = (pi.CommitPeak as u64).saturating_mul(page);
+            paged_pool_bytes = (pi.KernelPaged as u64).saturating_mul(page);
+            non_paged_pool_bytes = (pi.KernelNonpaged as u64).saturating_mul(page);
         }
 
         MemorySamplePoint {
@@ -137,6 +143,9 @@ pub fn sample_memory_point() -> MemorySamplePoint {
             total_bytes: total,
             commit_bytes,
             commit_limit_bytes,
+            commit_peak_bytes,
+            paged_pool_bytes,
+            non_paged_pool_bytes,
             cache_bytes,
             released: false,
         }
@@ -151,6 +160,9 @@ pub fn sample_memory_point() -> MemorySamplePoint {
             total_bytes: 0,
             commit_bytes: 0,
             commit_limit_bytes: 0,
+            commit_peak_bytes: 0,
+            paged_pool_bytes: 0,
+            non_paged_pool_bytes: 0,
             cache_bytes: 0,
             released: false,
         }

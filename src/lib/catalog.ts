@@ -362,7 +362,7 @@ export const SUB_TOOL_SHORTCUTS: SubToolShortcut[] = [
   { id: 'sub:smart', route: 'hardware', tab: 'smart', label: '硬盘 SMART 健康与 TRIM', desc: '查看 NVMe 温度、剩余寿命、通电小时并执行 SSD TRIM', keywords: ['smart', '硬盘', '温度', '寿命', 'nvme', 'ssd', 'trim'] },
   { id: 'sub:space', route: 'hardware', tab: 'space', label: '空间占用与大文件分析', desc: '快速扫描任意盘符或目录的文件夹体积与 Top 40 大文件', keywords: ['空间', '大文件', '占满', 'c盘', '体积', '分析'] },
   { id: 'sub:caches', route: 'hardware', tab: 'caches', label: '应用、国产软件与 AI 缓存', desc: '清理浏览器/IDE/Steam/NVIDIA 缓存，只读查看微信/QQ/Ollama/WSL 体积', keywords: ['缓存', '清理', '垃圾', '微信', 'qq', 'ollama', 'cursor', 'claude', 'steam', 'nvidia', 'chrome', 'vscode'] },
-  { id: 'sub:memory', route: 'hardware', tab: 'memory', label: '内存占用排行与按需释放', desc: '查看内存大户，手动整理工作集或清空备用内存列表', keywords: ['内存', 'ram', '释放', 'standby', '备用列表', '卡顿', '悬浮球'] },
+  { id: 'sub:memory', route: 'hardware', tab: 'memory', label: '内存异常守护与泄漏诊断', desc: '提交内存预警、进程增长排行、历史快照与物理内存释放', keywords: ['内存', 'ram', 'commit', 'oom', '内存耗尽', '泄漏', '泄露', '提交', '内存不足', '快照', '释放', 'standby', '备用列表', '卡顿', '悬浮球'] },
   { id: 'sub:cpuguard', route: 'hardware', tab: 'cpu', label: 'CPU 防卡顿守护与真凶诊断', desc: '高负载自动降权留核（ProBalance）、按进程名分组排行、压缩内存透视与 Cargo 并发核数', keywords: ['cpu', '防卡顿', '卡顿', '鼠标卡顿', '卡顿诊断', 'probalance', '亲和性', '留核', 'cargo', '编译', '压缩内存', 'msmpeng'] },
   { id: 'sub:defender', route: 'security', tab: 'defender', label: 'Defender 编译目录白名单', desc: '一键添加 .cargo / .rustup / pnpm 等开发目录排除项，减轻杀毒扫盘卡顿', keywords: ['defender', '杀毒', '白名单', '排除目录', 'msmpeng', '编译', 'cargo'] },
   { id: 'sub:filelock', route: 'toolbox', tab: 'filelock', label: '文件占用解除 (File Locksmith)', desc: '删文件提示“正在使用”时，秒查占用进程并一键解锁', keywords: ['占用', '解锁', '删不掉', 'locksmith', '文件锁'] },
@@ -375,7 +375,7 @@ export const SUB_TOOL_SHORTCUTS: SubToolShortcut[] = [
   { id: 'sub:ctxmenu', route: 'system', tab: 'context', label: '完整右键菜单管理', desc: '软禁用/恢复右键文件、文件夹、发送到与 Win+X 菜单项', keywords: ['右键', '菜单', 'sendto', 'winx', '清理右键'] },
   { id: 'sub:ime', route: 'system', tab: 'ime', label: '输入法与键盘修复', desc: '检查中英文切换、大小写锁定和输入服务，调整默认输入法与按键习惯', keywords: ['输入法', '切换', '大小写', '键盘', '微信输入法', 'shift', 'capslock', 'ime', 'ctfmon'] },
   { id: 'sub:certs', route: 'security', tab: 'certs', label: '流氓软件证书拦截', desc: '将指定软件厂商签名证书加入系统不受信任列表（可撤销）', keywords: ['证书', '拦截', '流氓', '签名', '不信任'] },
-  { id: 'sub:crash', route: 'audit', tab: 'crash', label: '蓝屏 (BSOD) 与崩溃日志解读', desc: '扫描 Minidump 与事件日志，自动翻译停机码与异常重启原因', keywords: ['蓝屏', 'bsod', '崩溃', 'minidump', '黑屏', '重启', '4101', 'whea'] },
+  { id: 'sub:crash', route: 'audit', tab: 'crash', label: '蓝屏 (BSOD) 与崩溃日志解读', desc: '扫描 Minidump 与事件日志，自动翻译停机码与异常重启原因', keywords: ['蓝屏', 'bsod', '崩溃', 'minidump', '黑屏', '重启', '4101', 'whea', '内存耗尽', '2004', '1003', '1008', 'oom'] },
 ];
 
 export const PALETTE_ITEMS: PaletteItem[] = [

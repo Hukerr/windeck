@@ -1554,6 +1554,8 @@ fn scan_dump_files(sysroot: &str) -> (String, Vec<MinidumpFileInfo>) {
     (minidump_dir.to_string_lossy().into_owned(), dumps)
 }
 
+mod exhaustion;
+
 struct RawCrashRow {
     cat: &'static str,
     ts: String,
@@ -1657,7 +1659,7 @@ fn extract_event_data_fallback(xml: &str) -> String {
 /// Queries Windows Event Logs natively via `wevtapi.dll` (`EvtQuery` / `EvtNext` / `EvtRender` /
 /// `EvtFormatMessage`) in ~15–50 ms with zero `powershell.exe` subprocess overhead.
 #[cfg(windows)]
-fn read_crash_rows_native(days: u32) -> Result<Vec<RawCrashRow>, String> {
+fn read_crash_rows_native(days: u32, warnings: &mut Vec<String>) -> Result<Vec<RawCrashRow>, String> {
     use std::collections::HashMap;
     use std::ffi::c_void;
     use windows::core::PCWSTR;
@@ -1798,6 +1800,9 @@ fn read_crash_rows_native(days: u32) -> Result<Vec<RawCrashRow>, String> {
         "*[System[Provider[@Name='Application Error'] and EventID=1000 and TimeCreated[timediff(@SystemTime) <= {window_ms}]]]"
     );
 
+    let detector = exhaustion::PROVIDER;
+    let commit_xpath = format!("*[System[Provider[@Name='{detector}'] and EventID=2004 and TimeCreated[timediff(@SystemTime) <= {window_ms}]]]");
+    let diagnostic_xpath = format!("*[System[Provider[@Name='{detector}'] and (EventID=1003 or EventID=1008) and TimeCreated[timediff(@SystemTime) <= {window_ms}]]]");
     let mut rows = Vec::new();
     let mut pub_cache: HashMap<String, Option<EvtGuard>> = HashMap::new();
     let mut xml_buf = Vec::<u16>::with_capacity(4096);
@@ -1813,9 +1818,11 @@ fn read_crash_rows_native(days: u32) -> Result<Vec<RawCrashRow>, String> {
     let mut cnt_app = 0usize;
 
     let flags = EvtQueryChannelPath.0 | EvtQueryReverseDirection.0;
-    for (channel, xpath, max_total) in [
-        ("System", sys_xpath.as_str(), 120usize),
-        ("Application", app_xpath.as_str(), 20usize),
+    for (channel, xpath, max_total, memory) in [
+        ("System", sys_xpath.as_str(), 120usize, false),
+        ("Application", app_xpath.as_str(), 20usize, false),
+        ("System", commit_xpath.as_str(), 100usize, true),
+        (exhaustion::OPERATIONAL, diagnostic_xpath.as_str(), 200usize, true),
     ] {
         let ch_w = win_util::to_wide(channel);
         let xp_w = win_util::to_wide(xpath);
@@ -1825,6 +1832,7 @@ fn read_crash_rows_native(days: u32) -> Result<Vec<RawCrashRow>, String> {
             Ok(h) => EvtGuard(h),
             Err(e) => {
                 last_err = format!("{channel}: {e}");
+                warnings.push(last_err.clone());
                 continue;
             }
         };
@@ -1837,7 +1845,12 @@ fn read_crash_rows_native(days: u32) -> Result<Vec<RawCrashRow>, String> {
             let res = unsafe { EvtNext(q_handle.0, &mut batch, 2_000, 0, &mut returned) };
             let n = returned as usize;
             if n == 0 {
-                let _ = res;
+                if let Err(e) = res {
+                    // ERROR_NO_MORE_ITEMS is normal completion.
+                    if e.code() != windows::core::HRESULT::from_win32(259) {
+                        warnings.push(format!("{channel}: {e}"));
+                    }
+                }
                 break;
             }
             for &raw_h in &batch[..n] {
@@ -1853,7 +1866,9 @@ fn read_crash_rows_native(days: u32) -> Result<Vec<RawCrashRow>, String> {
                 let ev_id = extract_xml_tag_text(&xml, "EventID")
                     .and_then(|s| s.parse::<u32>().ok())
                     .unwrap_or(0);
-                let cat: &'static str = if channel == "Application" {
+                let cat: &'static str = if memory {
+                    "memory"
+                } else if channel == "Application" {
                     if cnt_app >= 20 {
                         continue;
                     }
@@ -1890,8 +1905,12 @@ fn read_crash_rows_native(days: u32) -> Result<Vec<RawCrashRow>, String> {
                 let ts = extract_xml_attr(&xml, "TimeCreated", "SystemTime")
                     .map(|iso| format_event_time_local(&iso))
                     .unwrap_or_default();
-                let msg = format_msg(&mut pub_cache, &src, ev_guard.0, &mut msg_buf)
-                    .unwrap_or_else(|| extract_event_data_fallback(&xml));
+                let msg = if memory {
+                    xml
+                } else {
+                    format_msg(&mut pub_cache, &src, ev_guard.0, &mut msg_buf)
+                        .unwrap_or_else(|| extract_event_data_fallback(&xml))
+                };
 
                 rows.push(RawCrashRow {
                     cat,
@@ -1921,8 +1940,12 @@ $rows = [System.Collections.Generic.List[object]]::new()
 
 function Add-Ev($cat, $ev) {{
   $msg = ''
-  try {{ $msg = [string]$ev.Message }} catch {{}}
-  if ($msg.Length -gt 700) {{ $msg = $msg.Substring(0, 700) }}
+  if ($cat -eq 'memory') {{
+    $msg = $ev.ToXml()
+  }} else {{
+    try {{ $msg = [string]$ev.Message }} catch {{}}
+    if ($msg.Length -gt 700) {{ $msg = $msg.Substring(0, 700) }}
+  }}
   $rows.Add([pscustomobject]@{{
     cat = $cat
     ts  = $ev.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
@@ -1957,6 +1980,14 @@ try {{
     ForEach-Object {{ Add-Ev 'app' $_ }}
 }} catch {{}}
 
+$provider = 'Microsoft-Windows-Resource-Exhaustion-Detector'
+foreach ($log in @('System', "$provider/Operational")) {{
+  $ids = if ($log -eq 'System') {{ 2004 }} else {{ 1003, 1008 }}
+  try {{
+    Get-WinEvent -FilterHashtable @{{ LogName=$log; ProviderName=$provider; Id=$ids; StartTime=$since }} -MaxEvents 200 -ErrorAction Stop |
+      ForEach-Object {{ Add-Ev 'memory' $_ }}
+  }} catch {{}}
+}}
 @($rows) | ConvertTo-Json -Compress -Depth 3
 "#
     );
@@ -1980,6 +2011,7 @@ try {{
             "power" => "power",
             "gpu_tdr" => "gpu_tdr",
             "hardware" => "hardware",
+            "memory" => "memory",
             _ => "app",
         };
         rows.push(RawCrashRow {
@@ -1998,16 +2030,18 @@ pub fn read_crash_logs(days: u32) -> AppResult<CrashLogSnapshot> {
     let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let (minidump_dir, dump_files) = scan_dump_files(&sysroot);
 
+    let mut warnings: Vec<String> = Vec::new();
     #[cfg(windows)]
-    let raw_res = read_crash_rows_native(clamped_days)
+    let raw_res = read_crash_rows_native(clamped_days, &mut warnings)
         .or_else(|_| read_crash_rows_ps_fallback(clamped_days));
     #[cfg(not(windows))]
     let raw_res = read_crash_rows_ps_fallback(clamped_days);
 
     let mut events = Vec::new();
-    let mut note = None;
     match raw_res {
         Ok(rows) => {
+            let (memory, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.cat == "memory");
+            events.extend(exhaustion::incidents(memory));
             let mut seen_dedup = std::collections::HashSet::new();
             for (idx, row) in rows.into_iter().enumerate() {
                 // Deduplicate BugCheck vs WER-SystemErrorReporting fired at the same second.
@@ -2029,28 +2063,37 @@ pub fn read_crash_logs(days: u32) -> AppResult<CrashLogSnapshot> {
                     suspected_module: suspected,
                     friendly_advice: advice,
                     raw_message: row.msg,
+                    memory: None,
                 });
             }
         }
         Err(e) => {
-            note = Some(format!("读取 Windows 事件日志受限：{e}"));
+            warnings.push(e);
         }
     }
 
+    warnings.sort();
+    warnings.dedup();
+    let note = (!warnings.is_empty()).then(|| format!("部分 Windows 事件日志读取受限。{}", warnings.join(" · ")));
     events.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    let memory_exhaustion_count = events.iter().filter(|e| e.memory.is_some() && e.event_id != 1008).count();
+    let memory_diagnostic_count = events.iter().filter(|e| e.memory.as_ref().is_some_and(|m| m.ids.contains(&1008))).count();
     let bsod_count = events.iter().filter(|e| e.category == "bsod").count();
     let power_loss_count = events.iter().filter(|e| e.category == "power").count();
     let gpu_reset_count = events.iter().filter(|e| e.category == "gpu_tdr").count();
     let hardware_err_count = events.iter().filter(|e| e.category == "hardware").count();
     let app_crash_count = events.iter().filter(|e| e.category == "app").count();
 
-    let summary_text = if bsod_count == 0
+    let summary_text = if memory_exhaustion_count == 0
+        && memory_diagnostic_count == 0
+        && note.is_none()
+        && bsod_count == 0
         && power_loss_count == 0
         && gpu_reset_count == 0
         && hardware_err_count == 0
     {
         format!(
-            "近 {clamped_days} 天系统运行非常稳定：未发现蓝屏、异常断电、显卡驱动重置或硬件告警记录{}。",
+            "近 {clamped_days} 天未发现内存耗尽、蓝屏、异常断电、显卡驱动重置或硬件告警记录{}。",
             if app_crash_count > 0 {
                 format!("（有 {app_crash_count} 条普通软件闪退记录）")
             } else {
@@ -2059,7 +2102,7 @@ pub fn read_crash_logs(days: u32) -> AppResult<CrashLogSnapshot> {
         )
     } else {
         format!(
-            "近 {clamped_days} 天共发现：{bsod_count} 次蓝屏、{power_loss_count} 次异常断电/强关、{gpu_reset_count} 次显卡驱动重置、{hardware_err_count} 次硬件告警、{app_crash_count} 次软件闪退。"
+            "近 {clamped_days} 天记录到 {memory_exhaustion_count} 次提交内存耗尽、{memory_diagnostic_count} 次内存诊断失败、{bsod_count} 次蓝屏、{power_loss_count} 次异常断电/强关、{gpu_reset_count} 次显卡驱动重置、{hardware_err_count} 次硬件告警、{app_crash_count} 次软件闪退。"
         )
     };
 
@@ -2073,6 +2116,8 @@ pub fn read_crash_logs(days: u32) -> AppResult<CrashLogSnapshot> {
         gpu_reset_count,
         hardware_err_count,
         app_crash_count,
+        memory_exhaustion_count,
+        memory_diagnostic_count,
         summary_text,
         note,
     })

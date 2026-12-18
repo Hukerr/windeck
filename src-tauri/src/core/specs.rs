@@ -991,9 +991,9 @@ fn build_disk_items(dk: &DiskHealthSnapshot) -> Vec<HealthCheckItem> {
 }
 
 fn build_crash_item(cr: &CrashLogSnapshot) -> HealthCheckItem {
-    let status = if cr.bsod_count > 0 || cr.hardware_err_count > 0 {
+    let status = if cr.bsod_count > 0 || cr.hardware_err_count > 0 || cr.memory_exhaustion_count > 0 {
         "danger"
-    } else if cr.power_loss_count > 0 || cr.gpu_reset_count > 0 {
+    } else if cr.power_loss_count > 0 || cr.gpu_reset_count > 0 || cr.memory_diagnostic_count > 0 || cr.note.is_some() {
         "warn"
     } else {
         "ok"
@@ -1003,8 +1003,16 @@ fn build_crash_item(cr: &CrashLogSnapshot) -> HealthCheckItem {
         category: "系统稳定".into(),
         title: "近 30 天蓝屏与异常崩溃".into(),
         status: status.into(),
-        status_label: if cr.bsod_count > 0 {
+        status_label: if cr.memory_exhaustion_count > 0 {
+            format!("{} 次内存耗尽", cr.memory_exhaustion_count)
+        } else if cr.bsod_count > 0 {
             format!("{} 次蓝屏", cr.bsod_count)
+        } else if cr.hardware_err_count > 0 {
+            format!("{} 次硬件告警", cr.hardware_err_count)
+        } else if cr.memory_diagnostic_count > 0 {
+            "内存诊断失败".into()
+        } else if cr.note.is_some() {
+            "日志不完整".into()
         } else if cr.gpu_reset_count > 0 {
             format!("{} 次显卡重置", cr.gpu_reset_count)
         } else if cr.power_loss_count > 0 {
@@ -1013,7 +1021,11 @@ fn build_crash_item(cr: &CrashLogSnapshot) -> HealthCheckItem {
             "稳定".into()
         },
         summary: cr.summary_text.clone(),
-        detail: format!("Minidump 目录现存 {} 个转储文件。", cr.dump_files.len()),
+        detail: if cr.memory_exhaustion_count > 0 {
+            "可在崩溃日志查看当时的提交量和 Windows 留下的进程排名。".into()
+        } else {
+            cr.note.clone().unwrap_or_else(|| format!("Minidump 目录现存 {} 个转储文件。", cr.dump_files.len()))
+        },
         action_label: Some("查看崩溃解读".into()),
         target_route: Some("audit".into()),
         target_tab: Some("crash".into()),
@@ -1737,6 +1749,34 @@ impl HealthCheckRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commit_exhaustion_changes_health_even_without_a_bsod() {
+        let mut log = CrashLogSnapshot {
+            days: 30, minidump_dir: String::new(), dump_files: vec![], events: vec![],
+            bsod_count: 0, power_loss_count: 0, gpu_reset_count: 0, hardware_err_count: 0,
+            app_crash_count: 0, memory_exhaustion_count: 0, memory_diagnostic_count: 0,
+            summary_text: String::new(), note: None,
+        };
+        assert_eq!(build_crash_item(&log).status, "ok");
+        log.memory_diagnostic_count = 1;
+        assert_eq!(build_crash_item(&log).status, "warn");
+        log.memory_exhaustion_count = 2;
+        let item = build_crash_item(&log);
+        assert_eq!(item.status, "danger");
+        assert_eq!(item.status_label, "2 次内存耗尽");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Read-only smoke test for the local Windows Event Log"]
+    fn inspect_local_commit_events() {
+        let cr = sys_repair::read_crash_logs(30).unwrap();
+        println!("{} · {} · {:?}", build_crash_item(&cr).status, cr.summary_text, cr.note);
+        for event in cr.events.iter().filter(|ev| ev.memory.is_some()).take(5) {
+            println!("{} {}", event.timestamp, serde_json::to_string(&event.memory).unwrap());
+        }
+    }
 
     #[test]
     fn spec_formatter_generates_plain_and_markdown() {
