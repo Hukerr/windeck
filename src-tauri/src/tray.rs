@@ -873,6 +873,32 @@ pub fn sync_main_window_backdrop(app: &AppHandle, theme: &str, backdrop: &str) -
     active
 }
 
+// Tauri sets ICON_SMALL. Tao handles the taskbar icon separately as ICON_BIG.
+// Use the shared icon from this executable so it survives WebView recreation.
+#[cfg(windows)]
+fn set_taskbar_icon(hwnd: windows::Win32::Foundation::HWND) {
+    use tauri::utils::platform::WINDOWS_APP_ICON_RESOURCE_ID;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{HINSTANCE, LPARAM, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{LoadIconW, SendMessageW, ICON_BIG, WM_SETICON};
+
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else {
+            return;
+        };
+        let resource = PCWSTR(WINDOWS_APP_ICON_RESOURCE_ID as usize as *const u16);
+        if let Ok(icon) = LoadIconW(HINSTANCE(module.0), resource) {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                WPARAM(ICON_BIG as usize),
+                LPARAM(icon.0 as isize),
+            );
+        }
+    }
+}
+
 /// Shows the existing main window or creates a brand-new WebView2 instance on demand.
 pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
@@ -903,9 +929,14 @@ pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<()> {
     .additional_browser_args(LEAN_WEBVIEW2_ARGS)
     .center()
     .resizable(true)
-    .visible(true)
+    .visible(false)
     .build()?;
 
+    // Set the icon before Explorer creates the taskbar button for this HWND.
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        set_taskbar_icon(windows::Win32::Foundation::HWND(hwnd.0.cast()));
+    }
     let native_ok = apply_native_backdrop(&win, &settings.theme, &settings.window_backdrop);
     app.state::<AppState>()
         .native_backdrop_active
@@ -953,6 +984,7 @@ pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<()> {
         _ => {}
     });
 
+    win.show()?;
     let _ = win.set_focus();
     Ok(())
 }
@@ -1019,5 +1051,43 @@ pub fn request_full_exit(app: &AppHandle) {
         run_shutdown_cleanup(app);
         state.exit_ready.store(true, Ordering::SeqCst);
         app.exit(0);
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn taskbar_icon_is_set_on_each_new_window() {
+    use windows::core::w;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SendMessageW, ICON_BIG, WM_GETICON, WS_POPUP,
+    };
+
+    // Exercise the native icon path without starting Tauri, WebView2 or the tray.
+    for _ in 0..2 {
+        unsafe {
+            let hwnd = CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let read_icon = || SendMessageW(hwnd, WM_GETICON, WPARAM(ICON_BIG as usize), LPARAM(0));
+            let before = read_icon();
+            set_taskbar_icon(hwnd);
+            let after = read_icon();
+            DestroyWindow(hwnd).unwrap();
+            assert_eq!(before.0, 0);
+            assert_ne!(after.0, 0);
+        }
     }
 }
