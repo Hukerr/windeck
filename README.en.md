@@ -336,6 +336,17 @@ pnpm tauri build --no-bundle
 pnpm tauri build --bundles nsis
 ```
 
+#### Read-only database errors in local builds
+
+If the executable inherits a [low integrity label](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control) from its build directory, Windows prevents it from writing to the database in a regular user directory. From the project root, use PowerShell to build into a regular user directory. Keep the existing database and its journal files intact.
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'WinDeck-Build\target'
+pnpm tauri build --no-bundle
+```
+
+The executable lands in `%LOCALAPPDATA%\WinDeck-Build\target\release\windeck.exe`. This setting applies only to the current PowerShell session and its child processes.
+
 > 💡 **Multi-Core Build Tip**: Set `[build] jobs = <cores - 4>` in `%USERPROFILE%\.cargo\config.toml` (or configure it in one click inside WinDeck's `CPU Anti-Stutter` tab) to reserve fast cores for smooth desktop responsiveness while compiling.
 
 <details>

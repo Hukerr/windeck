@@ -1675,6 +1675,38 @@ fn quit_app(app: AppHandle) {
     tray::request_full_exit(&app);
 }
 
+// The WebView and tray do not exist yet if the storage layer cannot start.
+fn should_retry_database_open(path: &std::path::Path, error: &AppError) -> bool {
+    let message = format!("WinDeck 无法初始化本地数据库。\n\n{}\n\n{error}", path.display());
+    eprintln!("{message}");
+    #[cfg(windows)]
+    {
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            MessageBoxW, IDRETRY, MB_ICONERROR, MB_OK, MB_RETRYCANCEL,
+        };
+        let (buttons, hint) = if system_info::is_low_integrity() {
+            (
+                MB_OK,
+                "Windows 正以低完整性运行 WinDeck，无法写入普通用户目录。请使用安装版，或将程序重新构建到普通用户目录后再启动。",
+            )
+        } else {
+            (MB_RETRYCANCEL, "解决问题后可重试。请勿删除数据库或其日志文件。")
+        };
+        let text = win_util::to_wide(&format!("{message}\n\n{hint}"));
+        unsafe {
+            MessageBoxW(
+                None,
+                PCWSTR(text.as_ptr()),
+                w!("WinDeck 启动失败"),
+                MB_ICONERROR | buttons,
+            ) == IDRETRY
+        }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 pub fn run() {
     let raw_args: Vec<String> = std::env::args().collect();
     wait_for_previous_pid_if_requested(&raw_args);
@@ -1685,7 +1717,13 @@ pub fn run() {
     let db_path = data_dir.join("windeck.db");
     let run_dir = data_dir.join("run");
 
-    let store = Arc::new(Store::open(&db_path).expect("failed to initialize SQLite store"));
+    let store = loop {
+        match Store::open(&db_path) {
+            Ok(store) => break Arc::new(store),
+            Err(err) if should_retry_database_open(&db_path, &err) => continue,
+            Err(_) => std::process::exit(1),
+        }
+    };
     let elevation = Arc::new(ElevationManager::new(store.clone(), run_dir));
     let engine = Arc::new(ActionEngine::new(store.clone(), elevation.clone()));
 

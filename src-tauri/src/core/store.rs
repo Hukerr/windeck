@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, Utc};
 use parking_lot::Mutex;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension};
 use uuid::Uuid;
 
 use crate::core::error::{AppError, AppResult};
@@ -48,33 +49,43 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> AppResult<Self> {
-        let path = path.as_ref().to_path_buf();
+        let path = path.as_ref();
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| AppError::Storage(format!("无法创建数据目录: {e}")))?;
         }
-        let conn = Connection::open(&path)?;
-        let store = Self {
-            conn: Mutex::new(conn),
-            path,
-        };
-        store.init_schema()?;
-        Ok(store)
+        Self::open_with_retry(path, std::thread::sleep)
+    }
+
+    fn open_with_retry(path: &Path, mut wait: impl FnMut(Duration)) -> AppResult<Self> {
+        // SQLite can fall back to a read-only handle when a file is temporarily
+        // unavailable for writing. Retrying SQL on that handle cannot restore access.
+        let mut delays = [200, 600].into_iter();
+        loop {
+            let result =
+                Connection::open(path).and_then(|conn| Self::initialize(conn, path.to_path_buf()));
+            match result {
+                Err(rusqlite::Error::SqliteFailure(err, _)) if err.code == ErrorCode::ReadOnly => {
+                    if let Some(ms) = delays.next() {
+                        wait(Duration::from_millis(ms));
+                        continue;
+                    }
+                    let code = err.extended_code;
+                    return Err(AppError::Storage(format!(
+                        "数据库或日志文件只读（SQLITE_READONLY，错误码 {code}）。请检查数据目录的写入权限和文件占用情况。"
+                    )));
+                }
+                other => return other.map_err(Into::into),
+            }
+        }
     }
 
     #[cfg(test)]
     pub fn open_in_memory() -> AppResult<Self> {
-        let conn = Connection::open_in_memory()?;
-        let store = Self {
-            conn: Mutex::new(conn),
-            path: PathBuf::from(":memory:"),
-        };
-        store.init_schema()?;
-        Ok(store)
+        Self::initialize(Connection::open_in_memory()?, ":memory:".into()).map_err(Into::into)
     }
 
-    fn init_schema(&self) -> AppResult<()> {
-        let conn = self.conn.lock();
+    fn initialize(conn: Connection, path: PathBuf) -> rusqlite::Result<Self> {
         conn.execute_batch(
             r#"
             PRAGMA busy_timeout = 5000;
@@ -180,7 +191,10 @@ impl Store {
             INSERT OR IGNORE INTO schema_meta(key, value) VALUES ('schema_version', '1');
             "#,
         )?;
-        Ok(())
+        Ok(Self {
+            conn: Mutex::new(conn),
+            path,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -1175,6 +1189,52 @@ fn row_to_audit(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditEntry> {
 mod tests {
     use super::*;
     use crate::core::types::ElevationMode;
+
+    #[cfg(windows)]
+    #[test]
+    fn readonly_startup_reopens_the_same_database_and_limits_retries() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+        let path = std::env::temp_dir().join(format!("windeck-{}.db", Uuid::new_v4()));
+        Store::open(&path)
+            .unwrap()
+            .set_sandbox_note("keep")
+            .unwrap();
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ.0)
+            .open(&path)
+            .unwrap();
+
+        let mut retries = 0;
+        let blocked = Store::open_with_retry(&path, |_| retries += 1);
+        assert!(matches!(blocked, Err(AppError::Storage(msg)) if msg.contains("SQLITE_READONLY")));
+        assert_eq!(retries, 2);
+
+        let mut lock = Some(reader);
+        let store = Store::open_with_retry(&path, |_| drop(lock.take())).unwrap();
+        assert!(lock.is_none());
+        assert_eq!(store.get_sandbox_note().unwrap(), "keep");
+        store.set_sandbox_note("recovered").unwrap();
+        drop(store);
+        assert_eq!(
+            Store::open(&path).unwrap().get_sandbox_note().unwrap(),
+            "recovered"
+        );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn invalid_database_is_not_retried_or_replaced() {
+        let path = std::env::temp_dir().join(format!("windeck-{}.db", Uuid::new_v4()));
+        let original = b"not a SQLite database";
+        fs::write(&path, original).unwrap();
+        let result = Store::open_with_retry(&path, |_| panic!("unexpected retry"));
+        assert!(matches!(result, Err(AppError::Storage(_))));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn settings_clamp_and_roundtrip() {

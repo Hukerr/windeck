@@ -184,6 +184,40 @@ mod win {
         }
     }
 
+    pub(crate) fn is_low_integrity() -> bool {
+        use windows::Win32::Security::{
+            IsWellKnownSid, TokenIntegrityLevel, WinLowLabelSid, WinUntrustedLabelSid,
+            SECURITY_MAX_SID_SIZE, TOKEN_MANDATORY_LABEL,
+        };
+
+        // GetTokenInformation writes both the label and its SID into this buffer.
+        #[repr(C)]
+        struct LabelBuffer {
+            label: TOKEN_MANDATORY_LABEL,
+            sid: [u8; SECURITY_MAX_SID_SIZE as usize],
+        }
+        unsafe {
+            let mut token = HANDLE::default();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+                return false;
+            }
+            let mut info: LabelBuffer = zeroed();
+            let mut returned = 0;
+            let result = GetTokenInformation(
+                token,
+                TokenIntegrityLevel,
+                Some((&mut info as *mut LabelBuffer).cast()),
+                size_of::<LabelBuffer>() as u32,
+                &mut returned,
+            );
+            let _ = CloseHandle(token);
+            let sid = info.label.Label.Sid;
+            result.is_ok()
+                && (IsWellKnownSid(sid, WinLowLabelSid).as_bool()
+                    || IsWellKnownSid(sid, WinUntrustedLabelSid).as_bool())
+        }
+    }
+
     pub fn uptime_secs() -> u64 {
         unsafe { GetTickCount64() / 1000 }
     }
@@ -492,6 +526,9 @@ mod win {
         Ok(())
     }
 }
+
+#[cfg(windows)]
+pub(crate) use win::is_low_integrity;
 
 pub fn is_current_process_elevated() -> bool {
     #[cfg(windows)]

@@ -336,6 +336,17 @@ pnpm tauri build --no-bundle
 pnpm tauri build --bundles nsis
 ```
 
+#### 本地构建提示数据库只读
+
+如果 EXE 从输出目录继承了 Windows 的[低完整性标记](https://learn.microsoft.com/zh-cn/windows/win32/secauthz/mandatory-integrity-control)，进程就无法写入普通用户目录中的数据库。可在项目根目录用 PowerShell 将构建输出放到普通用户目录，保留原数据库及其日志文件。
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'WinDeck-Build\target'
+pnpm tauri build --no-bundle
+```
+
+新版位于 `%LOCALAPPDATA%\WinDeck-Build\target\release\windeck.exe`。此设置仅对当前 PowerShell 会话及其子进程生效。
+
 > 💡 **多核开发小贴士**：可在 `%USERPROFILE%\.cargo\config.toml`（或在 WinDeck 的 `CPU 防卡顿` 页一键配置）设置 `[build] jobs = <核心数-4>`，编译期间预留核心给桌面与鼠标。
 
 <details>
