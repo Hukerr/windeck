@@ -294,12 +294,12 @@
 
 ## 下载与快速上手
 
-前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.22`**，需 **Windows 11 x64**，复用系统内置 WebView2）：
+前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.24`**，需 **Windows 11 x64**，复用系统内置 WebView2）：
 
-| 分发包 | 说明 | 体积 (`v0.1.22`) | 推荐人群 |
+| 分发包 | 说明 | 体积 (`v0.1.24`) | 推荐人群 |
 | --- | --- | ---: | --- |
-| **`WinDeck-0.1.22-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.51 MiB` | 首次安装 / 常规桌面用户 |
-| **`WinDeck-0.1.22-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `10.33 MiB` | 便携绿软 / 固定任务栏用户 |
+| **`WinDeck-0.1.24-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.60 MiB` | 首次安装 / 常规桌面用户 |
+| **`WinDeck-0.1.24-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `10.60 MiB` | 便携绿软 / 固定任务栏用户 |
 | **`SHA256SUMS.txt`** | 上述构建产物的 SHA-256 校验清单 | `193 B` | 完整性校验 |
 
 ### 命令行快捷启动与深链
