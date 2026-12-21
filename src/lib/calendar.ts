@@ -44,6 +44,7 @@ export interface CalendarSummary {
 export interface CalendarMonthDay {
   date: Date;
   day: number;
+  lunarLabel: string;
   isCurrentMonth: boolean;
   isToday: boolean;
   festivalLabel: string | null;
@@ -420,13 +421,13 @@ export function getCalendarSummary(date = new Date()): CalendarSummary {
   };
 }
 
-export function getMonthGrid(date = new Date()): CalendarMonthDay[] {
+export function getMonthGrid(date = new Date(), today = new Date()): CalendarMonthDay[] {
   const year = date.getFullYear();
   const month = date.getMonth();
   const first = new Date(year, month, 1);
   const mondayOffset = (first.getDay() + 6) % 7;
   const start = new Date(year, month, 1 - mondayOffset);
-  const todayKey = dateKey(date);
+  const todayKey = dateKey(today);
 
   return Array.from({ length: 42 }, (_, index) => {
     const cellDate = addDays(start, index);
@@ -436,6 +437,7 @@ export function getMonthGrid(date = new Date()): CalendarMonthDay[] {
     return {
       date: cellDate,
       day: cellDate.getDate(),
+      lunarLabel: lunar.available ? lunar.dayLabel : '',
       isCurrentMonth: cellDate.getMonth() === month,
       isToday: dateKey(cellDate) === todayKey,
       festivalLabel: festivals[0] ?? null,
