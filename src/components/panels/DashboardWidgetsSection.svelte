@@ -45,6 +45,7 @@
     X,
   } from 'lucide-svelte';
   import ModuleIcon from '../ModuleIcon.svelte';
+  import CalendarWidget from './CalendarWidget.svelte';
   import { api, formatApiError } from '../../lib/api';
   import { MODULES, SUB_TOOL_SHORTCUTS } from '../../lib/catalog';
   import { formatBytes, formatUptime } from '../../lib/format';
@@ -415,6 +416,8 @@
         return '硬件与系统摘要';
       case 'favorites_grid':
         return '我的收藏夹';
+      case 'calendar':
+        return '日历与节日';
       case 'note':
         return '备忘便签';
     }
@@ -1767,7 +1770,12 @@
                 {/if}
               </div>
 
-            <!-- ==================== 11. Pinned Favorites Grid ==================== -->
+            <!-- ==================== 11. Calendar & Festivals ==================== -->
+            {:else if w.kind === 'calendar'}
+              {@const pal = paletteFor(w, 'calendar')}
+              <CalendarWidget size={w.size} title={title} palette={pal} {editing} />
+
+            <!-- ==================== 12. Pinned Favorites Grid ==================== -->
             {:else if w.kind === 'favorites_grid'}
               <div class="flex flex-1 flex-col justify-between gap-2.5 p-3.5 sm:px-4">
                 <div class="flex items-center justify-between gap-2">
@@ -1822,7 +1830,7 @@
                 {/if}
               </div>
 
-            <!-- ==================== 12. Local SQLite Memo Note ==================== -->
+            <!-- ==================== 13. Local SQLite Memo Note ==================== -->
             {:else if w.kind === 'note'}
               {@const pal = paletteFor(w, 'note')}
               <div class="flex flex-1 flex-col gap-2 p-3.5 sm:px-4">

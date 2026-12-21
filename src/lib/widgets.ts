@@ -115,6 +115,14 @@ export const LIVE_WIDGET_CATALOG: LiveWidgetMeta[] = [
     defaultAccent: 'amber',
   },
   {
+    kind: 'calendar',
+    label: '日历与节日',
+    desc: '显示公历、农历、节日与法定节假日，支持离线查看当日状态和月历标记',
+    defaultSize: 'md',
+    badge: '离线可用',
+    defaultAccent: 'blue',
+  },
+  {
     kind: 'note',
     label: '本地备忘便签',
     desc: '轻量纯文本备忘卡，存放常用命令、端口或待办，点击即可编辑（存在本地 SQLite）',

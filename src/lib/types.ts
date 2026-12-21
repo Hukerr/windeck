@@ -1298,6 +1298,7 @@ export type DashboardWidgetKind =
   | 'power_actions'
   | 'system_brief'
   | 'favorites_grid'
+  | 'calendar'
   | 'note';
 
 export type DashboardWidgetSize = 'sm' | 'md' | 'lg';

@@ -4,6 +4,7 @@
     ArrowUp,
     BarChart3,
     BatteryFull,
+    CalendarDays,
     Box,
     Check,
     Cpu,
@@ -622,6 +623,8 @@
                       <Cpu size={15} />
                     {:else if item.kind === 'favorites_grid'}
                       <Star size={15} />
+                    {:else if item.kind === 'calendar'}
+                      <CalendarDays size={15} />
                     {:else}
                       <StickyNote size={15} />
                     {/if}

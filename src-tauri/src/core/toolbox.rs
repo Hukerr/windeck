@@ -1458,6 +1458,7 @@ const VALID_DASHBOARD_WIDGET_KINDS: &[&str] = &[
     "power_actions",
     "system_brief",
     "favorites_grid",
+    "calendar",
     "note",
 ];
 
