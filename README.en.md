@@ -294,15 +294,15 @@ Open **Performance & Cleanup → Memory Monitor, Leak Diagnosis & Cleanup** or r
 
 ## Download and Quick Start
 
-Grab the latest release (**`v0.1.25`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest):
+Grab the latest release (**`v0.1.26`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest):
 
-| Artifact | Description | Size (`v0.1.25`) | Best For |
+| Artifact | Description | Size (`v0.1.26`) | Best For |
 | --- | --- | ---: | --- |
-| **`WinDeck-0.1.25-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.55 MiB` | Standard desktop installation |
-| **`WinDeck-0.1.25-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `10.44 MiB` | Portable / pinned taskbar users |
+| **`WinDeck-0.1.26-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.55 MiB` | Standard desktop installation |
+| **`WinDeck-0.1.26-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `10.44 MiB` | Portable / pinned taskbar users |
 | **`SHA256SUMS.txt`** | SHA-256 verification manifest for all release artifacts | `193 B` | Integrity verification |
 
-> The v0.1.25 binaries are currently unsigned, so Windows may show a SmartScreen warning. Verify the downloaded files with `SHA256SUMS.txt`.
+> The v0.1.26 binaries are currently unsigned, so Windows may show a SmartScreen warning. Verify the downloaded files with `SHA256SUMS.txt`.
 
 ### CLI Launch & Deep Links
 
