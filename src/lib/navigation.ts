@@ -537,6 +537,16 @@ export const PRIMARY_HUBS: HubDefinition[] = [
             keywords: ['软件升级', 'winget', '装机清单', '卸载软件', '重装迁移'],
           },
           {
+            id: 'feat:default-browser',
+            route: 'software',
+            tab: 'browser',
+            title: '默认浏览器',
+            desc: '查看网页链接由哪个浏览器打开，选择浏览器并在 Windows 中确认更改',
+            icon: 'globe',
+            iconBg: 'linear-gradient(180deg, #39c4ed 0%, #1576e8 100%)',
+            keywords: ['默认应用', '网页链接', '浏览器切换', 'default browser', 'http', 'https', 'edge', 'chrome', 'firefox', 'brave', '夸克'],
+          },
+          {
             id: 'feat:uwp-debloat',
             route: 'software',
             tab: 'uwp',

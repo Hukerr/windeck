@@ -355,6 +355,7 @@ export const SUB_TOOL_SHORTCUTS: SubToolShortcut[] = [
   { id: 'sub:screen_test', route: 'display', tab: 'screentest', label: '屏幕坏点 / 漏光检测', desc: '全屏纯色、灰阶与网格图案快速检查显示器', keywords: ['坏点', '漏光', '屏幕', '检测', '色阶', '纯色'] },
   { id: 'sub:kbd_test', route: 'display', tab: 'keyboard', label: '键盘按键触发测试', desc: '区分左右 Shift/Ctrl/Alt/Win 与小键盘的交互式按键检测', keywords: ['键盘', '按键', '测试', '无冲', '外设'] },
   { id: 'sub:winget', route: 'software', tab: 'apps', label: 'WinGet 软件升级与装机迁移', desc: '一键批量升级、搜索安装、导出/导入 JSON 软件清单', keywords: ['winget', '软件', '升级', '导出', '迁移', '装机', '商店', '卸载'] },
+  { id: 'sub:default-browser', route: 'software', tab: 'browser', label: '默认浏览器', desc: '查看网页链接由哪个浏览器打开，选择浏览器并在 Windows 中确认更改', keywords: ['默认应用', '浏览器', '网页链接', 'http', 'https', 'default browser'] },
   { id: 'sub:uwp', route: 'software', tab: 'uwp', label: 'Win11 预装应用卸载 (UWP)', desc: '分级卸载微软预装冗余应用（Copilot/资讯/天气等），核心组件硬锁定', keywords: ['uwp', 'appx', '预装', '卸载', 'debloat', 'copilot', '臃肿'] },
   { id: 'sub:drivers', route: 'software', tab: 'drivers', label: '驱动备份与旧驱动清理', desc: '一键备份全部第三方驱动，清理 NVIDIA 等更新残留的旧驱动包', keywords: ['驱动', '备份', 'driver', 'driverstore', 'pnputil', 'nvidia', '清理', 'oem'] },
   { id: 'sub:features', route: 'software', tab: 'features', label: 'Windows 可选功能与运行库', desc: '开关 WSL/沙盒/Hyper-V 与检测 VC++/.NET/DirectX 缺失', keywords: ['可选功能', 'hyper-v', '沙盒', '运行库', 'vc++', 'dotnet', 'dx9'] },

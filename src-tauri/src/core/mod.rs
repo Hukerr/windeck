@@ -6,6 +6,8 @@ pub mod commit_guard;
 pub mod context_menu;
 pub mod cpu_guard;
 pub mod cursor_guard;
+#[cfg(windows)]
+pub mod default_browser;
 pub mod display;
 pub mod display_ccd;
 pub mod ecoqos;

@@ -243,7 +243,7 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 | **System Management** | **Services & Tasks** | Native SCM enumeration, hard-locked Microsoft core protection, start-mode snapshots & rollback, 3rd-party background task manager |
 | | **Network & Remote** | **Codex connection diagnostics**, **per-app Proxy/VPN traffic monitor & SQLite history**, **dual-channel IP monitor**, **4-stream speed test**, **ICMP Ping / Traceroute**, DNS bench, Hosts groups, Wi-Fi passwords, port inspector, RDP & WOL |
 | | **Display & Audio** | 2D multi-monitor map, native screen ID badges, **CCD presets (15s auto-revert)**, DDC/CI brightness, WASAPI **per-app mixer & output routing**, **BT/2.4G wireless battery**, pixel/keyboard tests |
-| | **Software & Drivers** | WinGet batch upgrade / search / JSON migration, **tiered Win11 UWP debloat**, DriverStore cleanup & backup, runtime checker |
+| | **Software & Drivers** | Default browser selection, WinGet batch upgrade / search / JSON migration, **tiered Win11 UWP debloat**, DriverStore cleanup & backup, runtime checker |
 | **Advanced Tuning** | **Hardware & Cleanup** | **CPU Anti-Stutter Guard & stutter diagnosis**, **Cargo build jobs**, **Memory Guard & Floating Ball**, unprivileged NVMe SMART IOCTL & TRIM, space analyzer, cache cleanup |
 | | **Toolbox** | File Locksmith, Window Manager (pin/opacity/borderless/click-through), **Cursor Lock Guard (`ClipCursor` + global hotkey)**, **color picker / font preview / clipboard rescue**, external portable tool launcher |
 | | **Tweaks & Repair** | **Classic Win10 context menu (Win11 21H2–26H2 dual-engine) & 26H2 modern tweaks**, pinned Windows Terminal menu, **DISM / SFC / WinSxS repair**, Env Vars & PATH dedupe, WSL2 `.wslconfig` |
@@ -252,6 +252,10 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 | | **Settings** | **Instant Chinese / English switch (default Chinese, synced to tray)**, Liquid Glass themes & DWM backdrop, WebView2 disposal policy, UAC timed window (60–1800s), quiet auto-updates & JSON backup |
 
 ---
+
+## Choose a default browser (source build)
+
+Open **Apps & Privacy → Default Browser** or run `windeck.exe --open software:browser`. Choose a browser, then click **Set default** in Windows Settings. When you return, WinDeck checks which browser opens HTTP and HTTPS links and shows them separately if they differ. If your browser is missing, select **All default apps** to look for it in Windows.
 
 ## Investigating commit exhaustion
 

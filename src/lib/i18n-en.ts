@@ -114,6 +114,9 @@ const EXACT: Record<string, string> = {
   '硬盘 SMART 健康与 TRIM': 'Disk SMART Health & TRIM',
   '本机完整硬件配置单': 'Full Hardware Specs',
   '软件升级与装机迁移 (WinGet)': 'WinGet Updates & Migration',
+  '默认浏览器': 'Default Browser',
+  '查看网页链接由哪个浏览器打开，选择浏览器并在 Windows 中确认更改':
+    'See which browser opens web links, choose another browser and confirm in Windows.',
   'Win11 预装应用精简 (UWP)': 'Win11 Preinstalled Debloat (UWP)',
   '驱动备份与旧驱动清理': 'Driver Backup & Old Driver Cleanup',
   'Windows 可选功能与运行库': 'Optional Features & Runtimes',

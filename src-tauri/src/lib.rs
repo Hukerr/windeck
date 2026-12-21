@@ -597,6 +597,24 @@ async fn inspect_file_cert(
         .map_err(|e| AppError::System(format!("读取文件签名异常: {e}")))?
 }
 
+#[cfg(windows)]
+#[tauri::command]
+async fn get_default_browser_snapshot() -> AppResult<crate::core::default_browser::Snapshot> {
+    tauri::async_runtime::spawn_blocking(crate::core::default_browser::snapshot)
+        .await
+        .map_err(|e| AppError::System(format!("读取默认浏览器异常: {e}")))
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn open_default_browser_settings(browser_id: Option<String>) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::default_browser::open_settings(browser_id.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::System(format!("打开默认应用设置异常: {e}")))?
+}
+
 #[tauri::command]
 async fn list_installed_apps(
     state: State<'_, AppState>,
@@ -2036,6 +2054,10 @@ pub fn run() {
             list_context_menu_items,
             list_disallowed_certs,
             inspect_file_cert,
+            #[cfg(windows)]
+            get_default_browser_snapshot,
+            #[cfg(windows)]
+            open_default_browser_settings,
             list_installed_apps,
             list_winget_upgrades,
             search_winget_packages,

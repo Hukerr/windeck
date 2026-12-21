@@ -162,23 +162,6 @@ pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-#[cfg(any(windows, test))]
-fn percent_encode_form(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() + 16);
-    for b in input.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            _ => {
-                use std::fmt::Write;
-                let _ = write!(&mut out, "%{b:02X}");
-            }
-        }
-    }
-    out
-}
-
 // ---------------------------------------------------------------------------
 // Local DPAPI Secret Storage (Never Exported in Config Bundles)
 // ---------------------------------------------------------------------------
@@ -2075,7 +2058,7 @@ fn query_virustotal_url_cloud(url: &str, api_key: &str, force_rescan: bool) -> V
     }
 
     // Step 2: Submit fresh URL analysis
-    let form_body = format!("url={}", percent_encode_form(url));
+    let form_body = format!("url={}", crate::core::win_util::encode_uri_component(url));
     let post_hdrs = format!(
         "x-apikey: {api_key}\r\nContent-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\n"
     );

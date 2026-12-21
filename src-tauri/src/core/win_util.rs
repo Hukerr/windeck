@@ -14,6 +14,24 @@ pub fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Escape a single URI component as UTF-8, including spaces and literal '+'.
+#[cfg(any(windows, test))]
+pub(crate) fn encode_uri_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 16);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => {
+                use std::fmt::Write;
+                let _ = write!(&mut out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
 /// Resolves a Windows indirect / PRI resource string (such as
 /// `@{PackageFullName?ms-resource://Pkg/Resources/AppDisplayName}`) via `SHLoadIndirectString`.
 pub fn load_indirect_string(source: &str) -> Option<String> {

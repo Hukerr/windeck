@@ -7,6 +7,7 @@
     Cpu,
     Download,
     FolderOpen,
+    Globe,
     HardDrive,
     Layers,
     Loader2,
@@ -20,6 +21,7 @@
     XCircle,
   } from 'lucide-svelte';
   import ModeToggle from '../components/ModeToggle.svelte';
+  import DefaultBrowserPanel from '../components/panels/DefaultBrowserPanel.svelte';
   import UwpDebloatPanel from '../components/panels/UwpDebloatPanel.svelte';
   import { api, formatApiError } from '../lib/api';
   import { formatBytes } from '../lib/format';
@@ -34,7 +36,7 @@
     WingetUpgradeItem,
   } from '../lib/types';
 
-  type TabId = 'apps' | 'uwp' | 'drivers' | 'features';
+  type TabId = 'apps' | 'browser' | 'uwp' | 'drivers' | 'features';
   let tab = $state<TabId>('apps');
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
 
@@ -102,7 +104,7 @@
 
   function syncRequestedTab() {
     const req = appStore.consumeTabFor('software');
-    if (req === 'apps' || req === 'uwp' || req === 'drivers' || req === 'features') {
+    if (req === 'apps' || req === 'browser' || req === 'uwp' || req === 'drivers' || req === 'features') {
       tab = req;
     }
   }
@@ -385,6 +387,12 @@
       desc: '用微软官方 WinGet 一键检查更新、安装正版软件，或导出/导入装机清单',
     },
     {
+      id: 'browser',
+      label: '默认浏览器',
+      simpleLabel: '默认浏览器',
+      desc: '查看网页链接由哪个浏览器打开，选择浏览器并在 Windows 中确认更改',
+    },
+    {
       id: 'uwp',
       label: '预装 UWP 应用卸载',
       simpleLabel: '卸载系统预装软件',
@@ -455,6 +463,8 @@
       >
         {#if item.id === 'apps'}
           <Package size={14} />
+        {:else if item.id === 'browser'}
+          <Globe size={14} />
         {:else if item.id === 'uwp'}
           <Trash2 size={14} />
         {:else if item.id === 'drivers'}
@@ -744,7 +754,10 @@
       {/if}
     </div>
 
-    <!-- TAB 1.5: Pre-installed UWP Debloat -->
+  {:else if tab === 'browser'}
+    <DefaultBrowserPanel />
+
+  <!-- Pre-installed UWP Debloat -->
   {:else if tab === 'uwp'}
     <UwpDebloatPanel />
 

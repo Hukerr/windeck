@@ -36,6 +36,7 @@ import type {
   CursorWindowMatch,
   DashboardExtra,
   DashboardLayoutConfig,
+  DefaultBrowserSnapshot,
   DefenderInfo,
   DisallowedCertInfo,
   DiskHealthSnapshot,
@@ -275,6 +276,9 @@ export const api = {
       force,
     ),
   inspectFileCert: (path: string) => invoke<FileCertPreview>('inspect_file_cert', { path }),
+  getDefaultBrowserSnapshot: () => invoke<DefaultBrowserSnapshot>('get_default_browser_snapshot'),
+  openDefaultBrowserSettings: (browserId: string | null) =>
+    invoke<void>('open_default_browser_settings', { browserId }),
   listInstalledApps: (force = false) =>
     cachedInvoke(
       'software:installed',

@@ -1019,6 +1019,17 @@ export interface FileCertPreview {
 
 // ==================== Module K: Software, DriverStore, Features & Runtimes ====================
 
+export interface BrowserHandler {
+  browserId: string | null;
+  name: string;
+}
+
+export interface DefaultBrowserSnapshot {
+  browsers: { id: string; name: string }[];
+  http: BrowserHandler | null;
+  https: BrowserHandler | null;
+}
+
 export interface InstalledAppItem {
   name: string;
   version: string;
