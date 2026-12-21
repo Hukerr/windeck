@@ -253,7 +253,7 @@
 
 ---
 
-## 选择默认浏览器（源码版）
+## 选择默认浏览器
 
 打开 **应用与隐私 → 默认浏览器**，也可以运行 `windeck.exe --open software:browser`。选择目标浏览器，在 Windows 设置中点击「设为默认值」。返回 WinDeck 后，页面会自动读取 HTTP 和 HTTPS 的实际关联。如果两个协议使用不同的浏览器，页面会分别显示。列表中找不到目标浏览器时，可点击「所有默认应用」在 Windows 中查找。
 
@@ -298,15 +298,15 @@
 
 ## 下载与快速上手
 
-前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.26`**，需 **Windows 11 x64**，复用系统内置 WebView2）：
+前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.27`**，需 **Windows 11 x64**，复用系统内置 WebView2）。
 
-| 分发包 | 说明 | 体积 (`v0.1.26`) | 推荐人群 |
+| 分发包 | 说明 | 体积 (`v0.1.27`) | 推荐人群 |
 | --- | --- | ---: | --- |
-| **`WinDeck-0.1.26-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.55 MiB` | 首次安装 / 常规桌面用户 |
-| **`WinDeck-0.1.26-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `10.44 MiB` | 便携绿软 / 固定任务栏用户 |
+| **`WinDeck-0.1.27-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.56 MiB` | 首次安装 / 常规桌面用户 |
+| **`WinDeck-0.1.27-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `10.47 MiB` | 便携绿软 / 固定任务栏用户 |
 | **`SHA256SUMS.txt`** | 上述构建产物的 SHA-256 校验清单 | `193 B` | 完整性校验 |
 
-> v0.1.26 当前为未签名构建，Windows 可能显示 SmartScreen 提示。下载后可使用 `SHA256SUMS.txt` 校验文件完整性。
+> v0.1.27 当前为未签名构建，Windows 可能显示 SmartScreen 提示。下载后可使用 `SHA256SUMS.txt` 校验文件完整性。
 
 ### 命令行快捷启动与深链
 

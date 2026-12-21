@@ -253,7 +253,7 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 
 ---
 
-## Choose a default browser (source build)
+## Choose a default browser
 
 Open **Apps & Privacy → Default Browser** or run `windeck.exe --open software:browser`. Choose a browser, then click **Set default** in Windows Settings. When you return, WinDeck checks which browser opens HTTP and HTTPS links and shows them separately if they differ. If your browser is missing, select **All default apps** to look for it in Windows.
 
@@ -298,15 +298,15 @@ Open **Performance & Cleanup → Memory Monitor, Leak Diagnosis & Cleanup** or r
 
 ## Download and Quick Start
 
-Grab the latest release (**`v0.1.26`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest):
+Grab the latest release (**`v0.1.27`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest).
 
-| Artifact | Description | Size (`v0.1.26`) | Best For |
+| Artifact | Description | Size (`v0.1.27`) | Best For |
 | --- | --- | ---: | --- |
-| **`WinDeck-0.1.26-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.55 MiB` | Standard desktop installation |
-| **`WinDeck-0.1.26-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `10.44 MiB` | Portable / pinned taskbar users |
+| **`WinDeck-0.1.27-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.56 MiB` | Standard desktop installation |
+| **`WinDeck-0.1.27-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `10.47 MiB` | Portable / pinned taskbar users |
 | **`SHA256SUMS.txt`** | SHA-256 verification manifest for all release artifacts | `193 B` | Integrity verification |
 
-> The v0.1.26 binaries are currently unsigned, so Windows may show a SmartScreen warning. Verify the downloaded files with `SHA256SUMS.txt`.
+> The v0.1.27 binaries are currently unsigned, so Windows may show a SmartScreen warning. Verify the downloaded files with `SHA256SUMS.txt`.
 
 ### CLI Launch & Deep Links
 
