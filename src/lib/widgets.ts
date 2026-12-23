@@ -115,6 +115,14 @@ export const LIVE_WIDGET_CATALOG: LiveWidgetMeta[] = [
     defaultAccent: 'amber',
   },
   {
+    kind: 'weather',
+    label: '像素天气',
+    desc: '沿时间轴查看全天气温和像素湖景，选择城市后联网获取逐小时预报',
+    defaultSize: 'md',
+    badge: '逐时预报',
+    defaultAccent: 'auto',
+  },
+  {
     kind: 'calendar',
     label: '日历与节日',
     desc: '显示公历、农历、节日与法定节假日，支持离线查看当日状态和月历标记',

@@ -607,6 +607,11 @@ const EXACT: Record<string, string> = {
   '待探测': 'Pending',
   'SMART · 空间分析': 'SMART · Storage Map',
   '我的组件': 'My Widgets',
+  '实时组件': 'Live Widgets',
+  '像素天气': 'Pixel Weather',
+  '逐时预报': 'Hourly',
+  '沿时间轴查看全天气温和像素湖景，选择城市后联网获取逐小时预报':
+    'Explore an animated pixel lake as you scrub through the day. Select a city for hourly forecasts.',
   '点击卡片直接启动或进入': 'Click cards to launch or inspect directly',
   '编辑布局': 'Edit Layout',
   '添加组件': 'Add Widget',

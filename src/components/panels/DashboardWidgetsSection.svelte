@@ -46,6 +46,7 @@
   } from 'lucide-svelte';
   import ModuleIcon from '../ModuleIcon.svelte';
   import CalendarWidget from './CalendarWidget.svelte';
+  import WeatherWidget from './WeatherWidget.svelte';
   import { api, formatApiError } from '../../lib/api';
   import { MODULES, SUB_TOOL_SHORTCUTS } from '../../lib/catalog';
   import { formatBytes, formatUptime } from '../../lib/format';
@@ -418,6 +419,8 @@
         return '我的收藏夹';
       case 'calendar':
         return '日历与节日';
+      case 'weather':
+        return '像素天气';
       case 'note':
         return '备忘便签';
     }
@@ -610,7 +613,7 @@
             ondragover={(e) => handleDragOver(e, idx)}
             ondrop={(e) => handleDrop(e, idx)}
             ondragend={handleDragEnd}
-            class="{widgetSizeColClass(w.size)} wd-glass-card group relative flex flex-col overflow-hidden rounded-2xl transition-all duration-150 {editing
+            class="{widgetSizeColClass(w.size)} {w.kind === 'weather' ? 'self-start' : ''} wd-glass-card group relative flex flex-col overflow-hidden rounded-2xl transition-all duration-150 {editing
               ? 'border-dashed border-accent/45'
               : w.kind === 'ext_tool' || w.kind === 'sub_tool' || w.kind === 'native_tool'
                 ? 'hover:-translate-y-[1.5px] hover:border-border-strong'
@@ -1769,6 +1772,9 @@
                   <div class="py-3 text-[11.5px] text-ink-subtle">等待本地引擎状态…</div>
                 {/if}
               </div>
+
+            {:else if w.kind === 'weather'}
+              <WeatherWidget widget={w} {editing} accent={paletteFor(w, 'weather').solid} />
 
             <!-- ==================== 11. Calendar & Festivals ==================== -->
             {:else if w.kind === 'calendar'}

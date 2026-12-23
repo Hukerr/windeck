@@ -5,6 +5,7 @@
     BarChart3,
     BatteryFull,
     CalendarDays,
+    CloudSun,
     Box,
     Check,
     Cpu,
@@ -148,7 +149,8 @@
   });
 
   function findWidget(kind: DashboardWidgetKind, target = '') {
-    return widgets.find((w) => w.kind === kind && w.target === target);
+    // The weather card stores the chosen city in its target and stays a singleton.
+    return widgets.find((w) => w.kind === kind && (kind === 'weather' || w.target === target));
   }
 
   async function toggleSingletonWidget(input: {
@@ -623,6 +625,8 @@
                       <Cpu size={15} />
                     {:else if item.kind === 'favorites_grid'}
                       <Star size={15} />
+                    {:else if item.kind === 'weather'}
+                      <CloudSun size={15} />
                     {:else if item.kind === 'calendar'}
                       <CalendarDays size={15} />
                     {:else}

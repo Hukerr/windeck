@@ -253,6 +253,16 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 
 ---
 
+## Pixel Weather (source build)
+
+![Offline demo showing mist, sunshine, a thunderstorm, sunset and a moonlit lake](./docs/assets/screenshots/pixel-weather.png)
+
+Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select **Done Editing**. Hover over the chart to preview an hour. Click or drag to keep that hour selected, use the arrow keys to step through the day, or press Esc to return.
+
+The widget starts with an offline demo. Select **Choose city** in the top left to search for a place and see today’s hourly forecast in its local time. Select the city name to change locations or **Clear city & use demo** to stop requests. WinDeck never requests device location.
+
+Weather data by [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The widget rounds temperatures to whole degrees Celsius and illustrates the forecast with pixel art. The free API is for non-commercial use under the [service terms](https://open-meteo.com/en/terms).
+
 ## Choose a default browser
 
 Open **Apps & Privacy → Default Browser** or run `windeck.exe --open software:browser`. Choose a browser, then click **Set default** in Windows Settings. When you return, WinDeck checks which browser opens HTTP and HTTPS links and shows them separately if they differ. If your browser is missing, select **All default apps** to look for it in Windows.

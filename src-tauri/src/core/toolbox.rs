@@ -1459,6 +1459,7 @@ const VALID_DASHBOARD_WIDGET_KINDS: &[&str] = &[
     "system_brief",
     "favorites_grid",
     "calendar",
+    "weather",
     "note",
 ];
 
@@ -1998,6 +1999,15 @@ mod tests {
                         note_text: Some("第一行\n第二行".into()),
                     },
                     DashboardWidgetItem {
+                        id: "forecast".into(),
+                        kind: "weather".into(),
+                        target: r#"["杭州",30.29365,120.16142,"浙江 · 中国"]"#.into(),
+                        size: "md".into(),
+                        accent: "auto".into(),
+                        custom_title: None,
+                        note_text: None,
+                    },
+                    DashboardWidgetItem {
                         id: "bad".into(),
                         kind: "unknown_kind".into(),
                         target: String::new(),
@@ -2013,7 +2023,13 @@ mod tests {
         assert_eq!(saved.section_order.len(), default_dashboard_section_order().len());
         assert_eq!(saved.section_order[0], "widgets");
         assert_eq!(saved.hidden_sections, vec!["keep_awake".to_string()]);
-        assert_eq!(saved.widgets.len(), 2);
+        assert_eq!(saved.widgets.len(), 3);
+        let restored = get_dashboard_layout(&store);
+        assert_eq!(restored.widgets[2].kind, "weather");
+        assert_eq!(
+            restored.widgets[2].target,
+            r#"["杭州",30.29365,120.16142,"浙江 · 中国"]"#
+        );
         assert_eq!(saved.widgets[0].size, "sm");
         assert_eq!(saved.widgets[0].accent, "auto");
         assert_eq!(saved.widgets[0].custom_title.as_deref(), Some("测试工具"));

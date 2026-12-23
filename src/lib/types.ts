@@ -1310,6 +1310,7 @@ export type DashboardWidgetKind =
   | 'system_brief'
   | 'favorites_grid'
   | 'calendar'
+  | 'weather'
   | 'note';
 
 export type DashboardWidgetSize = 'sm' | 'md' | 'lg';
