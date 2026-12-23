@@ -132,6 +132,7 @@ class AppStore {
   private autoUpdateCheckedOnce = false;
   private countdownTimer: ReturnType<typeof setInterval> | null = null;
   private unlistenNav: UnlistenFn | null = null;
+  private unlistenWeatherCity: UnlistenFn | null = null;
   private unlistenMemTick: UnlistenFn | null = null;
   private unlistenMemCfg: UnlistenFn | null = null;
   private unlistenCpuTick: UnlistenFn | null = null;
@@ -641,6 +642,11 @@ class AppStore {
       if (this.unlistenNav) {
         this.unlistenNav();
       }
+      this.unlistenWeatherCity?.();
+      this.unlistenWeatherCity = await listen<DashboardWidgetItem>('windeck://weather-city', ({ payload }) => {
+        const card = this.dashboardLayout.widgets.find(w => w.kind === 'weather' && w.id === payload.id);
+        if (card) card.target = payload.target;
+      });
       this.unlistenNav = await listen<string>('windeck://navigate', (event) => {
         if (event.payload) this.applyDeepLink(event.payload);
       });
@@ -1276,6 +1282,8 @@ class AppStore {
       clearInterval(this.countdownTimer);
       this.countdownTimer = null;
     }
+    this.unlistenWeatherCity?.();
+    this.unlistenWeatherCity = null;
     if (this.unlistenNav) {
       this.unlistenNav();
       this.unlistenNav = null;

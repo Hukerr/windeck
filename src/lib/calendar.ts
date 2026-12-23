@@ -203,7 +203,8 @@ const weekdayFormatter = new Intl.DateTimeFormat('zh-CN', { weekday: 'long' });
 
 function createLunarFormatter(): Intl.DateTimeFormat | null {
   try {
-    return new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { dateStyle: 'long' });
+    const formatter = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { dateStyle: 'long' });
+    return formatter.resolvedOptions().calendar === 'chinese' ? formatter : null;
   } catch {
     return null;
   }
@@ -393,6 +394,23 @@ function findNextEvent(date: Date): CalendarEvent | null {
     };
   }
   return null;
+}
+
+// A live clock needs just the current civil date, without scanning ahead for holidays.
+export function getClockCalendar(date: Date, english = false) {
+  const time = [date.getHours(), date.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
+  const day = dateKey(date);
+  const lunar = getLunarDate(date);
+  const weekday = english ? date.toLocaleDateString('en-US', { weekday: 'short' }) : weekdayFormatter.format(date);
+  const solar = english ? day : `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+  let moon = english ? 'Lunar date unavailable' : '农历暂不可用';
+  if (lunar.available) {
+    const year = lunar.yearName ? `${lunar.yearName}年 ` : '';
+    moon = english && lunar.monthNumber && lunar.dayNumber
+      ? `Lunar ${lunar.relatedYear} · ${lunar.isLeapMonth ? 'Leap ' : ''}${lunar.monthNumber}/${lunar.dayNumber}`
+      : `农历 ${year}${lunar.monthLabel}${lunar.dayLabel}`;
+  }
+  return { time, iso: `${day}T${time}`, solar, weekday, moon };
 }
 
 export function getCalendarSummary(date = new Date()): CalendarSummary {

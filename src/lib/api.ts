@@ -36,6 +36,7 @@ import type {
   CursorWindowMatch,
   DashboardExtra,
   DashboardLayoutConfig,
+  DashboardWidgetItem,
   DefaultBrowserSnapshot,
   DefenderInfo,
   DisallowedCertInfo,
@@ -334,6 +335,8 @@ export const api = {
   listFavorites: () => invoke<FavoriteItem[]>('list_favorites'),
   saveFavorites: (items: FavoriteItem[]) => invoke<FavoriteItem[]>('save_favorites', { items }),
   getDashboardLayout: () => invoke<DashboardLayoutConfig>('get_dashboard_layout'),
+  openWeatherWindow: (drag: boolean) => invoke<void>('open_weather_window', { drag }),
+  setWeatherCity: (id: string, target: string) => invoke<DashboardWidgetItem>('set_weather_city', { id, target }),
   saveDashboardLayout: (layout: DashboardLayoutConfig) =>
     invoke<DashboardLayoutConfig>('save_dashboard_layout', { layout }),
   listHistory: () => invoke<HistoryItem[]>('list_history'),

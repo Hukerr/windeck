@@ -8,9 +8,17 @@
     type LiveWeather, type WeatherCity,
   } from '../../lib/weather';
   import { sceneColors, weatherArt } from '../../lib/weather-art';
-  import WeatherTemperature from './WeatherTemperature.svelte';
+  import PixelDigits from './PixelDigits.svelte';
+  import WeatherClock from './WeatherClock.svelte';
+  import WeatherGrip from './WeatherGrip.svelte';
 
-  let { widget, editing, accent }: { widget: DashboardWidgetItem; editing: boolean; accent: string } = $props();
+  let { widget, editing, accent, floating = false, onCityChange }: {
+    widget: DashboardWidgetItem;
+    editing: boolean;
+    accent: string;
+    floating?: boolean;
+    onCityChange?: (target: string) => void;
+  } = $props();
   const en = $derived(appStore.settings.language === 'en-US');
   const t = (zh: string, english: string) => en ? english : zh;
   const target = $derived(widget.target);
@@ -93,15 +101,20 @@
   }
   function choose(place: WeatherCity | null) {
     dialog.close();
-    void appStore.updateDashboardWidget(widget.id, { target: place ? encodeCity(place) : '' });
+    const location = place ? encodeCity(place) : '';
+    if (onCityChange) onCityChange(location);
+    else void appStore.updateDashboardWidget(widget.id, { target: location });
   }
   onDestroy(() => search?.abort());
 </script>
 
 <div class="weather" data-no-i18n style:--bank={colors[0]} style:--paper={colors[6]} style:--past={colors[4]} style:--future={colors[2]}
   style:--tint={widget.accent === 'auto' ? colors[6] : accent}>
-  <div class="postcard">
+  <div class="postcard" class:floating>
     <canvas use:weatherArt={scene} aria-hidden="true"></canvas>
+    {#if !editing && (appStore.inTauri || floating)}
+      <WeatherGrip {floating} {en} />
+    {/if}
     <div class="caption">
       <button type="button" disabled={editing} onclick={openCity}
         title={city ? `${city.name} · ${city.region}` : t('选择城市', 'Choose city')}
@@ -117,9 +130,10 @@
         {/if}
       {/if}
     </div>
+    <WeatherClock {en} />
     {#if day && temperature !== null}
       <div class="temperature" title="{temperature} °C" role="img" aria-label="{temperature} °C">
-        <WeatherTemperature value={temperature} />
+        <PixelDigits value={temperature} />
       </div>
       <div class="timeline">
         {#if live?.failed}
@@ -132,7 +146,7 @@
           </button>
         {/if}
         <div class="chart" style:--position={`${(hour + 0.5) * 100 / 24}%`}>
-          <div class="time">{clock}</div>
+          <div class="time" class:english={en}>{t('预报', 'Forecast')} {clock}</div>
           <div class="bars" aria-hidden="true">
             {#each bars as v, i}
               <div class="column" class:past={i < hour} class:chosen={i === hour} class:adjacent={Math.abs(i - hour) === 1}>
@@ -231,13 +245,16 @@
   }
   button:not(:disabled) { cursor: pointer; }
   .postcard {
-    --footer: clamp(68px, 25cqw, 114px);
+    --graph: clamp(68px, 25cqw, 114px);
+    --clock: clamp(52px, 18cqw, 78px);
+    --footer: calc(var(--clock) + var(--graph));
     --gutter: min(6.3cqw, 32px);
     position: relative;
     isolation: isolate;
     flex: 1;
-    min-height: clamp(242px, 101cqw, 464px);
+    min-height: calc(clamp(242px, 101cqw, 464px) + var(--clock));
   }
+  .postcard.floating { min-height: 0; }
   canvas {
     position: absolute;
     width: 100%;
@@ -279,11 +296,12 @@
   .caption button:focus-visible { outline-color: currentColor; }
   .condition { margin-top: .32em; font-size: clamp(11px, 3.5cqw, 16px); font-weight: 500; }
   .credit { display: block; width: fit-content; margin-top: .3em; font-size: clamp(9px, 2.35cqw, 11px); font-weight: 500; }
-  .temperature { right: var(--gutter); }
+  .temperature { right: var(--gutter); pointer-events: none; }
+  .condition { pointer-events: none; }
   .timeline, .waiting {
     position: absolute;
     inset: auto 0 0;
-    height: var(--footer);
+    height: var(--graph);
     background: var(--bank);
   }
   .waiting {
@@ -297,7 +315,8 @@
   .waiting button, .restore { display: inline-flex; align-items: center; gap: 4px; }
   .restore {
     position: absolute;
-    bottom: 114%;
+    bottom: calc(100% + var(--clock) + 8px);
+    z-index: 2;
     right: var(--gutter);
     padding: 4px 8px;
     font-size: 11px;
@@ -325,10 +344,16 @@
   .time {
     position: absolute;
     top: 4%;
-    left: clamp(1.45em, var(--position), 100% - 1.45em);
+    white-space: nowrap;
+    left: clamp(3em, var(--position), 100% - 3em);
     transform: translateX(-50%);
     font-size: clamp(11px, 3.6cqw, 16px);
     line-height: 1.15;
+  }
+  .time.english { left: clamp(3.9em, var(--position), 100% - 3.9em); }
+  @container (max-width: 214px) {
+    .postcard { --clock: 80px; }
+    .restore { padding: 4px; font-size: 10px; }
   }
   .bars { position: absolute; inset: 24% 0 26%; display: flex; align-items: end; }
   .column { flex: 1; height: 100%; display: flex; align-items: end; justify-content: center; }

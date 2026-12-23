@@ -14,7 +14,7 @@ use crate::AppState;
 
 /// Lean Chromium/WebView2 runtime flags: strips background telemetry, component updates,
 /// extensions, translation, SmartScreen overhead, and media router when the UI window opens.
-const LEAN_WEBVIEW2_ARGS: &str = "\
+pub(crate) const LEAN_WEBVIEW2_ARGS: &str = "\
 --disable-background-networking \
 --disable-component-update \
 --disable-default-apps \
@@ -1025,6 +1025,7 @@ pub fn request_full_exit(app: &AppHandle) {
     if state.quitting.swap(true, Ordering::SeqCst) {
         return;
     }
+    crate::weather_window::remember(app, true);
     if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = win.hide();
     }

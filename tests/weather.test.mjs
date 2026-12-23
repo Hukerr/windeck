@@ -1,6 +1,7 @@
 // Run with Node 22.6+ using node --experimental-strip-types --test tests/weather.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { getClockCalendar } from '../src/lib/calendar.ts';
 import {
   cityClock, conditionAt, decodeCity, encodeCity, exampleDay, hourScene, parseForecast, skyFor,
 } from '../src/lib/weather.ts';
@@ -25,6 +26,27 @@ test('the city round-trips in a dashboard target, bad coordinates stay offline',
   for (const value of ['', '[]', 'bad', '["x",91,0,""]', '["x",0,-181,""]', '["x",null,0,""]']) {
     assert.equal(decodeCity(value), null);
   }
+});
+
+test('the PC clock rolls over independently of the preview hour and forecast timezone', () => {
+  const before = getClockCalendar(new Date(2026, 1, 16, 23, 59));
+  const after = getClockCalendar(new Date(2026, 1, 17, 0, 0));
+  assert.equal(before.iso, '2026-02-16T23:59');
+  assert.equal(before.weekday, '星期一');
+  assert.match(before.moon, /乙巳年 腊月廿九/);
+  assert.deepEqual(after, {
+    time: '00:00', iso: '2026-02-17T00:00', solar: '2026年2月17日',
+    weekday: '星期二', moon: '农历 丙午年 正月初一',
+  });
+});
+
+test('clock supports leap lunar months, short English weekdays and leading zeroes', () => {
+  const date = new Date(2025, 6, 25, 6, 9);
+  assert.equal(getClockCalendar(date).moon, '农历 乙巳年 闰六月初一');
+  assert.deepEqual(getClockCalendar(date, true), {
+    time: '06:09', iso: '2025-07-25T06:09', solar: '2025-07-25',
+    weekday: 'Fri', moon: 'Lunar 2025 · Leap 6/1',
+  });
 });
 
 test('the forecast follows the city across midnight, regardless of the PC timezone', () => {

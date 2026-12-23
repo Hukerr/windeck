@@ -1,5 +1,6 @@
 <script lang="ts">
-  let { value }: { value: number } = $props();
+  let { value }: { value: number | string } = $props();
+  const clock = $derived(typeof value === 'string');
 
   // Hand-drawn on a 16 × 30 grid. Each digit rolls independently.
   const glyphs: Record<string, string> = {
@@ -14,29 +15,34 @@
     '8': 'M4 0H12V1H14V2H15V4H16V12H15V14H14V16H15V18H16V26H15V28H14V29H12V30H4V29H2V28H1V26H0V18H1V16H2V14H1V12H0V4H1V2H2V1H4Z M5 4H11V5H12V12H11V13H5V12H4V5H5Z M5 17H11V18H12V25H11V26H5V25H4V18H5Z',
     '9': 'M4 0H12V1H14V2H15V4H16V26H15V28H14V29H12V30H4V29H2V28H1V26H0V23H1V22H3V23H4V25H5V26H11V25H12V18H4V17H2V16H1V14H0V4H1V2H2V1H4Z M5 4H11V5H12V14H5V13H4V5H5Z',
     '-': 'M1 13H9V14H10V16H9V17H1V16H0V14H1Z',
+    ':': 'M3 6H7V10H3Z M3 20H7V24H3Z',
   };
 </script>
 
-<div class="digits" class:negative={value <= -10} aria-hidden="true">
+<div class="digits" class:clock class:negative={typeof value === 'number' && value <= -10} aria-hidden="true">
   {#each [...String(value)] as digit}
-    <div class="slot" class:minus={digit === '-'}>
+    {@const narrow = digit === '-' || digit === ':'}
+    <div class="slot" class:narrow>
       {#key digit}
-        <svg viewBox="0 0 {digit === '-' ? 10 : 16} 30" fill="currentColor" shape-rendering="crispEdges">
+        <svg viewBox="0 0 {narrow ? 10 : 16} 30" fill="currentColor" shape-rendering="crispEdges">
           <path d={glyphs[digit]} fill-rule="evenodd" />
         </svg>
       {/key}
     </div>
   {/each}
-  <svg class="degree" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges">
-    <path fill-rule="evenodd" d="M3 0h6v1h2v2h1v6h-1v2H9v1H3v-1H1V9H0V3h1V1h2z M4 3v1H3v4h1v1h4V8h1V4H8V3z" />
-  </svg>
+  {#if !clock}
+    <svg class="degree" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges">
+      <path fill-rule="evenodd" d="M3 0h6v1h2v2h1v6h-1v2H9v1H3v-1H1V9H0V3h1V1h2z M4 3v1H3v4h1v1h4V8h1V4H8V3z" />
+    </svg>
+  {/if}
 </div>
 
 <style>
   .digits { display: flex; justify-content: flex-end; gap: .085em; font-size: min(21.6cqw, 102px); filter: drop-shadow(.035em .035em var(--bank)); }
   .digits.negative { font-size: min(19cqw, 98px); }
   .slot { width: .533em; height: 1em; overflow: hidden; }
-  .slot.minus { width: .333em; }
+  .slot.narrow { width: .333em; }
+  .clock { font-size: clamp(21px, 10.5cqw, 46px); filter: drop-shadow(2px 2px #0004); }
   .slot svg { width: 100%; height: 100%; }
   .degree { width: .345em; height: .345em; }
   @media (prefers-reduced-motion: no-preference) {

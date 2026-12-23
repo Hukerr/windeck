@@ -253,11 +253,15 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 
 ---
 
-## Pixel Weather (source build)
+## Pixel Weather and its floating window
 
 ![Offline demo showing mist, sunshine, a thunderstorm, sunset and a moonlit lake](./docs/assets/screenshots/pixel-weather.png)
 
-Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select **Done Editing**. Hover over the chart to preview an hour. Click or drag to keep that hour selected, use the arrow keys to step through the day, or press Esc to return.
+Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select **Done Editing**.
+
+- **Pin on top** by dragging the lake out of the dashboard or clicking the pin at the bottom left of the scene. Drag the landscape to move the floating window. It stays above other apps when WinDeck is in the system tray.
+- **Close the floating window** with the × at the bottom left. The dashboard card keeps your chosen city. If the window is open when you quit WinDeck, it reopens in its last position on the next launch.
+- **Read the clock and forecast** separately. The pixel clock, weekday, Gregorian date and Chinese lunar date use the PC’s local time. The chart uses the city’s time. Hover to preview, click or drag to hold an hour, use the arrow keys to step through the day, or press Esc to return.
 
 The widget starts with an offline demo. Select **Choose city** in the top left to search for a place and see today’s hourly forecast in its local time. Select the city name to change locations or **Clear city & use demo** to stop requests. WinDeck never requests device location.
 

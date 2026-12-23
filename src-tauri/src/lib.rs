@@ -1,6 +1,7 @@
 pub mod core;
 pub mod elevation;
 pub mod tray;
+mod weather_window;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -187,6 +188,9 @@ async fn execute_action(
         handles.sync_keep_awake(app.state::<AppState>().engine.keep_awake_mode());
     }
     let result = exec_res?;
+    if result.action_id == "settings.config.import" {
+        weather_window::sync(&app, None);
+    }
 
     if is_mem_opt {
         let st = app.state::<AppState>();
@@ -212,6 +216,9 @@ async fn rollback_audit(
         handles.sync_keep_awake(app.state::<AppState>().engine.keep_awake_mode());
     }
     let result = rb_res?;
+    if result.action_id == "settings.config.import" {
+        weather_window::sync(&app, None);
+    }
     Ok(result)
 }
 
@@ -242,6 +249,7 @@ fn save_settings(
     state.float_ball.sync_app_theme(&saved.theme);
     tray::sync_main_window_backdrop(&app, &saved.theme, &saved.window_backdrop);
     tray::sync_tray_language(&app, &saved.language);
+    weather_window::sync(&app, None);
     Ok(saved)
 }
 
@@ -782,10 +790,13 @@ fn get_dashboard_layout(state: State<'_, AppState>) -> crate::core::types::Dashb
 
 #[tauri::command]
 fn save_dashboard_layout(
+    app: AppHandle,
     state: State<'_, AppState>,
     layout: crate::core::types::DashboardLayoutConfig,
 ) -> AppResult<crate::core::types::DashboardLayoutConfig> {
-    state.engine.save_dashboard_layout(layout)
+    let saved = state.engine.save_dashboard_layout(layout)?;
+    weather_window::sync(&app, Some(&saved));
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -1987,6 +1998,7 @@ pub fn run() {
                     let _ = h_insp.emit("windeck://inspector-progress", ev);
                 }
             }));
+            weather_window::restore(app.handle());
             if !start_minimized {
                 tray::ensure_main_window(app.handle())?;
             } else {
@@ -2076,6 +2088,8 @@ pub fn run() {
             save_favorites,
             get_dashboard_layout,
             save_dashboard_layout,
+            weather_window::open_weather_window,
+            weather_window::set_weather_city,
             list_history,
             record_history,
             export_config_bundle,

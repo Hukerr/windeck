@@ -1,6 +1,6 @@
 import { mount } from 'svelte';
 import './app.css';
-import App from './App.svelte';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 
 // Apply cached or OS color scheme, glass tint & backdrop synchronously before first mount
 // (CSP-safe, zero inline script, prevents bright startup flash).
@@ -37,8 +37,14 @@ if (typeof window !== 'undefined') {
   el.setAttribute('data-backdrop-native', '0');
 }
 
-const app = mount(App, {
-  target: document.getElementById('app')!,
-});
+const target = document.getElementById('app')!;
+const floating = '__TAURI_INTERNALS__' in window
+  ? getCurrentWindow().label === 'weather'
+  : import.meta.env.DEV && new URLSearchParams(location.search).has('weather');
 
-export default app;
+// The weather window doesn't start the dashboard or its system monitors.
+if (floating) {
+  void import('./WeatherWindow.svelte').then(({ default: WeatherWindow }) => mount(WeatherWindow, { target }));
+} else {
+  void import('./App.svelte').then(({ default: App }) => mount(App, { target }));
+}
