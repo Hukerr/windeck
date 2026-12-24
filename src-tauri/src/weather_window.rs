@@ -18,6 +18,40 @@ const KEY: &str = "weather_window";
 const WIDTH: f64 = 336.0;
 const HEIGHT: f64 = 398.0;
 
+// WebView2's locale default can differ from the user's Windows short-time pattern.
+#[tauri::command]
+pub(crate) fn weather_clock_hour12() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SSHORTTIME};
+
+        let mut pattern = [0u16; 128];
+        // Null selects LOCALE_NAME_USER_DEFAULT, including user customizations.
+        let size =
+            unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTTIME, Some(&mut pattern)) };
+        if size <= 1 {
+            return None;
+        }
+        short_time_hour12(&String::from_utf16_lossy(&pattern[..size as usize - 1]))
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+#[cfg(any(windows, test))]
+fn short_time_hour12(pattern: &str) -> Option<bool> {
+    let mut quoted = false;
+    for ch in pattern.chars() {
+        match ch {
+            '\'' => quoted = !quoted,
+            'h' | 'H' if !quoted => return Some(ch == 'h'),
+            _ => {}
+        }
+    }
+    None
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Placement {
     open: bool,
@@ -217,6 +251,15 @@ pub(crate) fn set_weather_city(
 mod tests {
     use super::*;
 
+    #[test]
+    fn windows_short_time_uses_the_unquoted_hour_marker() {
+        assert_eq!(short_time_hour12("H:mm"), Some(false));
+        assert_eq!(short_time_hour12("tt hh:mm"), Some(true));
+        assert_eq!(short_time_hour12("'hour' HH:mm"), Some(false));
+        assert_eq!(short_time_hour12("HH'时'mm'分'"), Some(false));
+        assert_eq!(short_time_hour12("'H' mm"), None);
+    }
+
     // Exercise the production builder in isolation, without starting guards, a tray or a user database.
     #[cfg(windows)]
     #[test]
@@ -274,6 +317,7 @@ mod tests {
                 get_dashboard_layout,
                 locate_weather_city,
                 mock_city_selection,
+                weather_clock_hour12,
                 weather_probe
             ])
             .on_page_load(|webview, payload| {
@@ -298,6 +342,20 @@ mod tests {
                         const calendar = () => root?.querySelector('dialog.weather-calendar[open]');
                         await click('.almanac time');
                         const clockOnly = !calendar();
+                        const menu = '.almanac .formats button';
+                        const choices = [...root.querySelectorAll(menu)];
+                        const original = choices.findIndex(btn => btn.getAttribute('aria-pressed') === 'true');
+                        const system = await window.__TAURI_INTERNALS__.invoke('weather_clock_hour12');
+                        const clock = [root.querySelectorAll('.plate').length, choices.length,
+                          root.querySelector('.beat')?.getAnimations()[0]?.effect.getTiming().duration];
+                        await click(menu + ':nth-child(3)');
+                        clock.push(!!root.querySelector('.period'));
+                        await click('.almanac time');
+                        await click(menu + ':nth-child(2)');
+                        clock.push(!root.querySelector('.period'));
+                        await click('.almanac time');
+                        await click(menu + ':nth-child(' + (original + 1) + ')');
+                        clock.push(!root.querySelector('.formats'));
                         await click('.almanac .solar');
                         const solar = calendar()?.querySelectorAll('.day').length;
                         const fits = calendar()?.getBoundingClientRect().bottom <= window.innerHeight;
@@ -308,7 +366,7 @@ mod tests {
                         const year = calendar()?.querySelectorAll('.mini').length;
                         await click('.weather-calendar .dismiss');
                         const snapshot = {text:document.body.innerText, time:root?.querySelector('time')?.dateTime,
-                          calendar:[clockOnly, solar, fits, lunar, year, !calendar()],
+                          clock, system, calendar:[clockOnly, solar, fits, lunar, year, !calendar()],
                           motion:[initial, toggled, label()],
                           bars:root?.querySelectorAll('.column').length, drag:!!root?.querySelector('.handle'),
                           close:!!root?.querySelector('.close'), shell:!!document.querySelector('.wd-shell')};
@@ -362,6 +420,11 @@ mod tests {
         app.cleanup_before_exit();
         let result: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(result["bars"], 24);
+        assert_eq!(result["system"], serde_json::json!(weather_clock_hour12()));
+        assert_eq!(
+            result["clock"],
+            serde_json::json!([4, 3, 1000, true, true, true])
+        );
         assert_eq!(result["city"], "上海 · 中国");
         assert_eq!(result["pickerClosed"], true);
         assert_eq!(

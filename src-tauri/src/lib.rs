@@ -2112,6 +2112,7 @@ pub fn run() {
             take_weather_intro,
             get_dashboard_layout,
             save_dashboard_layout,
+            weather_window::weather_clock_hour12,
             weather_window::open_weather_window,
             weather_window::set_weather_city,
             crate::core::ip_guard::weather::locate_weather_city,

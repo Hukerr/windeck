@@ -260,7 +260,7 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 
 Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select **Done Editing**.
 
-**City lookup and local scenery (source preview)**
+**City lookup and local scenery (v0.1.34 and later)**
 
 - New profiles see a one-time invitation on Home. Choose **Add & locate**, **Add offline**, or dismiss the invitation. Upgrades keep existing cities. If the widget is already on your dashboard, select the city name and **Locate again**.
 - Each lookup asks IPIP to estimate your city from your public IP, then tries IP.SB if necessary. A VPN, proxy or ISP gateway can put you in another city. You can select a city manually. If lookup fails, an existing card keeps your current selection and a new card shows the offline demo.
@@ -272,8 +272,9 @@ Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select 
 
 - **Pin on top** by dragging the lake out of the dashboard or clicking the pin at the bottom left of the scene. Drag the landscape to move the floating window. It stays above other apps when WinDeck is in the system tray.
 - **Close the floating window** with the × at the bottom left. The dashboard card keeps your chosen city. If the window is open when you quit WinDeck, it reopens in its last position on the next launch.
+- **Mechanical flip clock (v0.1.34 and later)** — Only digits that change flip forward, and the colon pulses once per second. Click the time to choose **Auto** (Windows short time), **24-hour** or **12-hour**. The dashboard and floating window share the setting on this PC. With reduced motion enabled, the digits change instantly and the colon pulses more gently.
 - **Read the clock and forecast** separately. The pixel clock, weekday, Gregorian date and Chinese lunar date use the PC’s local time. The chart uses the city’s time. Hover to preview, click or drag to hold an hour, use the arrow keys to step through the day, or press Esc to return.
-- **Pixel calendar (v0.1.32 and later)** opens when you click the date, weekday or lunar date in the dashboard card or floating window. The clock digits only display the time. Select a day for festivals and Chinese public holidays, use **Year** to choose a month, or press Esc to close. The calendar follows the PC’s date even when you change cities or preview another hour.
+- **Pixel calendar (v0.1.32 and later)** opens when you click the date, weekday or lunar date in the dashboard card or floating window. Select a day for festivals and Chinese public holidays, use **Year** to choose a month, or press Esc to close. The calendar follows the PC’s date even when you change cities or preview another hour.
 
 **Sunrise, sunset and life on the lake** (v0.1.30 and later)
 

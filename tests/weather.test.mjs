@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getCalendarSummary, getClockCalendar, getMonthGrid, shiftCalendarMonth } from '../src/lib/calendar.ts';
+import { clockFace, parseClockFormat } from '../src/lib/weather-clock.ts';
 import { cityIndex } from '../src/lib/weather-cities.ts';
 import { localities, seatAliases } from '../src/lib/weather-localities.ts';
 import { cityScenery } from '../src/lib/weather-scenery.ts';
@@ -203,6 +204,28 @@ test('the PC clock rolls over independently of the preview hour and forecast tim
     time: '00:00', iso: '2026-02-17T00:00', solar: '2026年2月17日',
     weekday: '星期二', moon: '农历 丙午年 正月初一',
   });
+});
+
+test('flip clock follows the Windows hour cycle unless overridden and never displays seconds', () => {
+  const date = new Date(2026, 11, 24, 21, 4, 59);
+  assert.deepEqual(clockFace(date, 'auto', false, false), { digits: '21:04', period: '', label: '21:04' });
+  assert.deepEqual(clockFace(date, 'auto', true, false), { digits: '09:04', period: '下午', label: '下午09:04' });
+  assert.equal(clockFace(date, '12', false, true).label, '09:04 PM');
+  assert.equal(clockFace(date, '24', true, true).label, '21:04');
+  date.setSeconds(0);
+  assert.equal(clockFace(date, '24', true, true).digits, '21:04');
+  assert.deepEqual([null, '', 'other', '12', '24'].map(parseClockFormat), ['auto', 'auto', 'auto', '12', '24']);
+});
+
+test('flip clock distinguishes noon from midnight and keeps four digits at rollovers', () => {
+  for (const [hour, minute, expected] of [
+    [0, 0, '上午12:00'], [1, 7, '上午01:07'], [11, 59, '上午11:59'],
+    [12, 0, '下午12:00'], [13, 0, '下午01:00'], [23, 59, '下午11:59'],
+  ]) {
+    const date = new Date(2026, 11, 24, hour, minute);
+    assert.equal(clockFace(date, '12', false, false).label, expected);
+    assert.equal(clockFace(date, '24', true, false).digits, getClockCalendar(date).time);
+  }
 });
 
 test('clock supports leap lunar months, short English weekdays and leading zeroes', () => {

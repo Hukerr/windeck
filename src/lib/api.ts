@@ -340,6 +340,7 @@ export const api = {
   getDashboardLayout: () => invoke<DashboardLayoutConfig>('get_dashboard_layout'),
   locateWeatherCity: (source: 'ipip' | 'ipsb') =>
     invoke<import('./weather-location').CityHint | null>('locate_weather_city', { source }),
+  weatherClockHour12: () => invoke<boolean | null>('weather_clock_hour12'),
   openWeatherWindow: (drag: boolean) => invoke<void>('open_weather_window', { drag }),
   setWeatherCity: (id: string, target: string) => invoke<DashboardWidgetItem>('set_weather_city', { id, target }),
   saveDashboardLayout: (layout: DashboardLayoutConfig) =>

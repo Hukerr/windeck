@@ -1,9 +1,6 @@
-<script lang="ts">
-  let { value }: { value: number | string } = $props();
-  const clock = $derived(typeof value === 'string');
-
-  // Hand-drawn on a 16 × 30 grid. Each digit rolls independently.
-  const glyphs: Record<string, string> = {
+<script module lang="ts">
+  // Shared 16 × 30 pixel forms for the temperature, calendar and mechanical clock.
+  export const glyphs: Record<string, string> = {
     '0': 'M4 0H12V1H14V3H15V4H16V26H15V27H14V29H12V30H4V29H2V27H1V26H0V4H1V3H2V1H4Z M5 4H11V5H12V25H11V26H5V25H4V5H5Z',
     '1': 'M7 0H9V1H10V26H15V27H16V29H15V30H1V29H0V27H1V26H6V7H4V6H3V4H4V3H5V2H6V1H7Z',
     '2': 'M4 0H12V1H14V2H15V4H16V12H15V14H14V15H12V16H10V17H7V18H5V19H4V26H15V27H16V29H15V30H1V29H0V18H1V16H2V15H4V14H6V13H9V12H11V11H12V5H11V4H5V5H4V8H3V9H1V8H0V4H1V2H2V1H4Z',
@@ -17,6 +14,11 @@
     '-': 'M1 13H9V14H10V16H9V17H1V16H0V14H1Z',
     ':': 'M3 6H7V10H3Z M3 20H7V24H3Z',
   };
+</script>
+
+<script lang="ts">
+  let { value }: { value: number | string } = $props();
+  const clock = $derived(typeof value === 'string');
 </script>
 
 <div class="digits" class:clock class:negative={typeof value === 'number' && value <= -10} aria-hidden="true">
