@@ -194,7 +194,7 @@ Mouse freezing during all-core Rust / C++ builds or video encodes? The pure-Rust
     <td width="33.3%" valign="top">
       <h4>🔄 Quiet Self-Updater</h4>
       <p>WinDeck checks official GitHub Releases every 24 hours to 7 days. Optional background downloads use a WinHTTP allowlist, SHA-256 and PE header checks. Downloading alone never starts installation.</p>
-      <p>In builds from source, choose Update &amp; Restart Now to update an installed copy in place and reopen WinDeck automatically. Manually opening the installer shows a Simplified Chinese wizard. Installed versions up to v0.1.32 may still open that wizard once when upgrading.</p>
+      <p>Starting with v0.1.33, choose Update &amp; Restart Now to update an installed copy in place and reopen WinDeck automatically. Manually opening the installer shows a Simplified Chinese wizard. Installed versions up to v0.1.32 may still open that wizard once when upgrading.</p>
     </td>
   </tr>
 </table>
@@ -398,7 +398,7 @@ pnpm tauri build --bundles nsis
 
 Quit WinDeck from the tray and launch the executable directly from its installation or portable folder. If only the desktop shortcut shows a blank page, check its target. A low integrity label inherited from the desktop folder can also prevent Windows from loading the shortcut icon. Try launching from the Start menu before changing any folder permissions.
 
-The source build uses the executable's embedded icon for the main window and keeps the weather window off the taskbar. If multiple applications have missing icons or thumbnails, open **System Health Repair** and select **Rebuild Icon & Thumbnail Cache**. Finish any file transfers before confirming. The repair restarts the current session's desktop shell and checks that both the desktop and taskbar return.
+Starting with v0.1.33, WinDeck uses the executable's embedded icon for the main window and keeps the weather window off the taskbar. If multiple applications have missing icons or thumbnails, open **System Health Repair** and select **Rebuild Icon & Thumbnail Cache**. Finish any file transfers before confirming. The repair restarts the current session's desktop shell and checks that both the desktop and taskbar return.
 
 #### Read-only database errors in local builds
 
