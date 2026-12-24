@@ -263,7 +263,7 @@ Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select 
 - **Close the floating window** with the × at the bottom left. The dashboard card keeps your chosen city. If the window is open when you quit WinDeck, it reopens in its last position on the next launch.
 - **Read the clock and forecast** separately. The pixel clock, weekday, Gregorian date and Chinese lunar date use the PC’s local time. The chart uses the city’s time. Hover to preview, click or drag to hold an hour, use the arrow keys to step through the day, or press Esc to return.
 
-**City switching and current conditions in the source build** (unavailable in v0.1.28)
+**City switching and current conditions** (v0.1.29 and later)
 
 - Select **Choose city** at the top left. Type `泰安`, `山东省泰安市` or `taian` to find **Tai'an in Shandong, China**. Typing searches locally. Select **Search** to look up more places online. Check the region when names match.
 - Select **Add city** or the city name to save up to eight locations. The arrows at the bottom right of the lake switch between cities. Select the counter or the city name to pick or remove a city or refresh the weather. The dashboard and floating window share the list and selection.
