@@ -1437,6 +1437,8 @@ fn push_top_file(
 
 // ==================== App Cache Scanner & Cleaner ====================
 
+pub mod desktop_cache;
+
 struct CacheRule {
     id: &'static str,
     category: &'static str,
@@ -2220,15 +2222,20 @@ fn clear_dir_contents_bounded(dir: &Path, canon_root: &Path, depth: usize) -> (u
     let mut freed = 0u64;
     let mut skipped = 0u64;
     let Ok(rd) = std::fs::read_dir(dir) else {
-        return (0, 0);
+        return (0, 1);
     };
-    for ent in rd.flatten() {
+    for entry in rd {
+        let Ok(ent) = entry else {
+            skipped = skipped.saturating_add(1);
+            continue;
+        };
         let p = ent.path();
         if win_util::is_reparse_point_or_symlink(&p) {
             skipped = skipped.saturating_add(1);
             continue;
         }
         let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            skipped = skipped.saturating_add(1);
             continue;
         };
         if meta.is_dir() {

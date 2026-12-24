@@ -114,6 +114,11 @@ const EXACT: Record<string, string> = {
   '硬盘 SMART 健康与 TRIM': 'Disk SMART Health & TRIM',
   '本机完整硬件配置单': 'Full Hardware Specs',
   '软件升级与装机迁移 (WinGet)': 'WinGet Updates & Migration',
+  '应用清理与卸载': 'App Cleanup & Uninstall',
+  '按应用查看缓存占用，确认清理目录，或搜索和卸载已安装的桌面软件': 'Review cache usage and folders by app, or find and uninstall desktop apps',
+  '应用清理与卸载、WinGet 升级与迁移、预装应用、驱动和可选功能': 'Cleanup, uninstall, WinGet, preinstalled apps, drivers and optional features',
+  '应用缓存清理': 'App cache cleanup',
+  '卸载桌面应用': 'Uninstall desktop app',
   '默认浏览器': 'Default Browser',
   '查看网页链接由哪个浏览器打开，选择浏览器并在 Windows 中确认更改':
     'See which browser opens web links, choose another browser and confirm in Windows.',
@@ -610,8 +615,8 @@ const EXACT: Record<string, string> = {
   '实时组件': 'Live Widgets',
   '像素天气': 'Pixel Weather',
   '逐时预报': 'Hourly',
-  '拖出湖景即可置顶，查看本地时钟、公历和农历，切换常用城市看当前天气和逐时预报':
-    'Drag the lake out to pin the clock and calendars. Switch cities for current conditions and hourly forecasts.',
+  '拖出湖景即可置顶，点公历或农历打开像素日历，切换城市查看实况和逐时预报':
+    'Drag the lake out to pin it. Click either date for the pixel calendar or switch cities for current and hourly weather.',
   '点击卡片直接启动或进入': 'Click cards to launch or inspect directly',
   '编辑布局': 'Edit Layout',
   '添加组件': 'Add Widget',

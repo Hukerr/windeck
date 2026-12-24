@@ -42,11 +42,11 @@
   .digits.negative { font-size: min(19cqw, 98px); }
   .slot { width: .533em; height: 1em; overflow: hidden; }
   .slot.narrow { width: .333em; }
-  .clock { font-size: clamp(21px, 10.5cqw, 46px); filter: drop-shadow(2px 2px #0004); }
+  .clock { font-size: var(--digit-size, clamp(21px, 10.5cqw, 46px)); filter: drop-shadow(2px 2px #0004); }
   .slot svg { width: 100%; height: 100%; }
   .degree { width: .345em; height: .345em; }
   @media (prefers-reduced-motion: no-preference) {
-    .slot svg { animation: roll .18s steps(8, end) both; }
+    .slot svg { animation: roll var(--roll-duration, .18s) steps(8, end) both; }
     @keyframes roll { from { transform: translateY(-100%); } to { transform: translateY(0); } }
   }
 </style>

@@ -12,6 +12,8 @@ use crate::core::types::{
 };
 use crate::core::win_util::{self, reg};
 
+pub mod desktop;
+
 // ==================== WinGet & Installed Software ====================
 
 pub fn check_winget_available() -> bool {
@@ -70,10 +72,20 @@ pub fn list_installed_apps() -> AppResult<Vec<InstalledAppItem>> {
         ),
     ];
 
-    let mut seen = HashSet::new();
+    let mut codes = HashSet::new();
+    let mut ambiguous = HashSet::new();
     let mut out = Vec::new();
     for (hive, base, wow32, scope) in roots {
+        let origin = match (hive, wow32) {
+            (RegHive::Hkcu, _) => "user",
+            (_, true) => "machine32",
+            _ => "machine64",
+        };
         for sub in reg::enum_subkeys(hive, base, wow32) {
+            let code = sub.to_lowercase();
+            if !codes.insert(code.clone()) {
+                ambiguous.insert(code);
+            }
             let full = format!("{base}\\{sub}");
             if reg::read_dword(hive, &full, "SystemComponent", wow32) == Some(1) {
                 continue;
@@ -88,10 +100,16 @@ pub fn list_installed_apps() -> AppResult<Vec<InstalledAppItem>> {
             let version = reg::read_string(hive, &full, "DisplayVersion", wow32)
                 .map(|(v, _)| v.trim().to_string())
                 .unwrap_or_default();
-            let dedup_key = format!("{}|{}", name.to_ascii_lowercase(), version.to_ascii_lowercase());
-            if !seen.insert(dedup_key) {
-                continue;
-            }
+            let estimated_bytes = reg::read_dword(hive, &full, "EstimatedSize", wow32)
+                .filter(|n| *n > 0 && *n != u32::MAX)
+                .map(|kb| u64::from(kb) * 1024);
+            let uninstall = desktop::uninstall_method(
+                &name,
+                &sub,
+                reg::read_dword(hive, &full, "NoRemove", wow32) == Some(1),
+                reg::read_string(hive, &full, "UninstallString", wow32)
+                    .is_some_and(|(s, _)| !s.trim().is_empty()),
+            );
             let publisher = reg::read_string(hive, &full, "Publisher", wow32)
                 .map(|(v, _)| v.trim().to_string())
                 .unwrap_or_default();
@@ -102,6 +120,9 @@ pub fn list_installed_apps() -> AppResult<Vec<InstalledAppItem>> {
                 .map(|(v, _)| v.trim().to_string())
                 .unwrap_or_default();
             out.push(InstalledAppItem {
+                registration_id: format!("{origin}/{sub}"),
+                estimated_bytes,
+                uninstall,
                 name,
                 version,
                 publisher,
@@ -113,6 +134,8 @@ pub fn list_installed_apps() -> AppResult<Vec<InstalledAppItem>> {
             });
         }
     }
+    desktop::restrict_ambiguous(&mut out, &ambiguous);
+    desktop::restrict_unavailable(&mut out);
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(out)
 }

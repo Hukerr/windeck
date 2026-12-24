@@ -104,6 +104,9 @@ const OFFICIAL_HOLIDAY_SCHEDULES: Record<number, OfficialHolidaySchedule> = {
   },
 };
 
+// April dates from the Hong Kong Observatory's Gregorian–lunar conversion tables.
+const QINGMING_DAYS: Record<number, number> = { 2025: 4, 2026: 5, 2027: 5 };
+
 const SOLAR_FESTIVALS: Record<string, string[]> = {
   '01-01': ['元旦'],
   '02-14': ['情人节'],
@@ -246,6 +249,26 @@ function lunarDayNumber(label: string): number | null {
 }
 
 export function getLunarDate(date: Date): LunarDateInfo {
+  // Some ICU versions start this lunar month a day late. Only the first month
+  // is affected. Use civil dates so the result is independent of DST and time.
+  // https://www.hko.gov.hk/tc/gts/time/calendar/text/files/T2027c.txt
+  if (date.getFullYear() === 2027) {
+    const civilDay = Date.UTC(2027, date.getMonth(), date.getDate());
+    if (civilDay >= Date.UTC(2027, 1, 6) && civilDay < Date.UTC(2027, 2, 8)) {
+      const dayNumber = (civilDay - Date.UTC(2027, 1, 6)) / 86_400_000 + 1;
+      return {
+        available: true,
+        relatedYear: 2027,
+        yearName: '丁未',
+        zodiac: '羊',
+        monthNumber: 1,
+        monthLabel: '正月',
+        dayNumber,
+        dayLabel: LUNAR_DAY_LABELS[dayNumber],
+        isLeapMonth: false,
+      };
+    }
+  }
   if (!lunarFormatter) {
     return {
       available: false,
@@ -303,6 +326,8 @@ function getSolarFestivalLabels(date: Date): string[] {
   const day = date.getDate();
   const weekday = date.getDay();
 
+  // Qingming's solar term can fall in the middle of the official break.
+  if (month === 3 && QINGMING_DAYS[date.getFullYear()] === day) labels.push('清明节');
   if (month === 4 && weekday === 0 && day >= 8 && day <= 14) labels.push('母亲节');
   if (month === 5 && weekday === 0 && day >= 15 && day <= 21) labels.push('父亲节');
   if (month === 10 && weekday === 4 && day >= 22 && day <= 28) labels.push('感恩节');
@@ -312,9 +337,12 @@ function getSolarFestivalLabels(date: Date): string[] {
 
 function getLunarFestivalLabels(date: Date, lunar: LunarDateInfo): string[] {
   if (!lunar.available || lunar.monthNumber === null || lunar.dayNumber === null) return [];
-  const labels = [...(LUNAR_FESTIVALS[`${lunar.monthNumber}-${lunar.dayNumber}`] ?? [])];
-  const next = getLunarDate(addDays(date, 1));
-  if (next.monthNumber === 1 && next.dayNumber === 1) labels.push('除夕');
+  // A leap month does not repeat the traditional festivals of the regular month.
+  const labels = lunar.isLeapMonth ? [] : [...(LUNAR_FESTIVALS[`${lunar.monthNumber}-${lunar.dayNumber}`] ?? [])];
+  if (lunar.monthNumber === 12 && lunar.dayNumber >= 29) {
+    const next = getLunarDate(addDays(date, 1));
+    if (next.monthNumber === 1 && next.dayNumber === 1 && !next.isLeapMonth) labels.push('除夕');
+  }
   return uniqueLabels(labels);
 }
 
@@ -439,7 +467,14 @@ export function getCalendarSummary(date = new Date()): CalendarSummary {
   };
 }
 
-export function getMonthGrid(date = new Date(), today = new Date()): CalendarMonthDay[] {
+// Clamp to the last valid day instead of rolling 31 January into March.
+export function shiftCalendarMonth(date: Date, delta: number): Date {
+  const year = date.getFullYear();
+  const month = date.getMonth() + delta;
+  return new Date(year, month, Math.min(date.getDate(), new Date(year, month + 1, 0).getDate()));
+}
+
+export function getMonthGrid(date = new Date(), today = new Date(), english = false): CalendarMonthDay[] {
   const year = date.getFullYear();
   const month = date.getMonth();
   const first = new Date(year, month, 1);
@@ -455,7 +490,9 @@ export function getMonthGrid(date = new Date(), today = new Date()): CalendarMon
     return {
       date: cellDate,
       day: cellDate.getDate(),
-      lunarLabel: lunar.available ? lunar.dayLabel : '',
+      lunarLabel: english && lunar.monthNumber && lunar.dayNumber
+        ? `${lunar.isLeapMonth ? 'L' : ''}${lunar.monthNumber}/${lunar.dayNumber}`
+        : lunar.dayLabel,
       isCurrentMonth: cellDate.getMonth() === month,
       isToday: dateKey(cellDate) === todayKey,
       festivalLabel: festivals[0] ?? null,

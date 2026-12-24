@@ -67,6 +67,7 @@ import type {
   InspectorKeyTestResult,
   InputMethodLiveState,
   InputMethodSnapshot,
+  DesktopCacheGroup,
   InstalledAppItem,
   IpGuardConfig,
   IpGuardStatus,
@@ -280,6 +281,7 @@ export const api = {
   getDefaultBrowserSnapshot: () => invoke<DefaultBrowserSnapshot>('get_default_browser_snapshot'),
   openDefaultBrowserSettings: (browserId: string | null) =>
     invoke<void>('open_default_browser_settings', { browserId }),
+  scanDesktopCaches: () => invoke<DesktopCacheGroup[]>('scan_desktop_caches'),
   listInstalledApps: (force = false) =>
     cachedInvoke(
       'software:installed',

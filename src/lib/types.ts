@@ -167,6 +167,7 @@ export type NativeToolId =
   | 'display_settings'
   | 'windows_update'
   | 'bluetooth_settings'
+  | 'installed_apps'
   | 'input_languages'
   | 'advanced_keyboard'
   | 'keyboard_accessibility'
@@ -1030,7 +1031,17 @@ export interface DefaultBrowserSnapshot {
   https: BrowserHandler | null;
 }
 
+export interface DesktopCacheGroup {
+  id: string;
+  paths: string[];
+  sizeBytes: number;
+  fileCount: number;
+}
+
 export interface InstalledAppItem {
+  registrationId: string;
+  estimatedBytes: number | null;
+  uninstall: 'winget' | 'windows' | 'protected';
   name: string;
   version: string;
   publisher: string;

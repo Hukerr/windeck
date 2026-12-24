@@ -262,6 +262,7 @@ Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select 
 - **Pin on top** by dragging the lake out of the dashboard or clicking the pin at the bottom left of the scene. Drag the landscape to move the floating window. It stays above other apps when WinDeck is in the system tray.
 - **Close the floating window** with the × at the bottom left. The dashboard card keeps your chosen city. If the window is open when you quit WinDeck, it reopens in its last position on the next launch.
 - **Read the clock and forecast** separately. The pixel clock, weekday, Gregorian date and Chinese lunar date use the PC’s local time. The chart uses the city’s time. Hover to preview, click or drag to hold an hour, use the arrow keys to step through the day, or press Esc to return.
+- **Pixel calendar (source build)** opens when you click the date, weekday or lunar date in the dashboard card or floating window. The clock digits only display the time. Select a day for festivals and Chinese public holidays, use **Year** to choose a month, or press Esc to close. The calendar follows the PC’s date even when you change cities or preview another hour.
 
 **Sunrise, sunset and life on the lake** (v0.1.30 and later)
 
@@ -283,6 +284,15 @@ Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select 
 The local city index uses names and coordinates from [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) (CC0). Coordinates for Huai'an come from [GeoNames](https://www.geonames.org/1797873/) via [Open-Meteo](https://open-meteo.com/en/licence).
 
 Weather data by [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The widget rounds temperatures to whole degrees Celsius and illustrates the forecast with pixel art. The free API is for non-commercial use under the [service terms](https://open-meteo.com/en/terms).
+
+## App cleanup and uninstall (source build)
+
+Open **Apps & Privacy → App Cleanup & Uninstall** or run `windeck.exe --open software:cleanup`.
+
+- **App cleanup** lets you expand an app to see its recognized cache or log folders. Close the affected apps, select the items, choose **Review cleanup** and check the paths before confirming. Sizes are estimates. The result shows the amount removed and how many entries were skipped. WeChat cleanup covers only logs.
+- **Uninstall** lets you search desktop apps by name, publisher or version and sort by size, install date or name. After confirmation, WinGet runs the selected app’s uninstaller. Protected components are locked. If WinGet is unavailable or the registration is ambiguous, use Windows **Installed apps**. There is a separate link for preinstalled apps.
+
+Each action requires its own confirmation and creates a local audit entry. WinDeck cannot undo either action. Back up app data before uninstalling.
 
 ## Choose a default browser
 

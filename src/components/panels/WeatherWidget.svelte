@@ -60,6 +60,7 @@
   const saved = $derived(decodeCities(target));
   const city = $derived(saved.cities[saved.active]);
   let picker: WeatherCityPicker;
+  let lake = $state<HTMLCanvasElement>();
   let live = $state.raw<LiveWeather | null>(null);
   let pinned = $state<number | null>(null);
   let hover = $state<number | null>(null);
@@ -132,7 +133,7 @@
 <div class="weather" data-no-i18n style:--bank={colors[0]} style:--paper={colors[6]} style:--past={colors[4]} style:--future={colors[2]}
   style:--tint={widget.accent === 'auto' ? colors[6] : accent}>
   <div class="postcard" class:floating>
-    <canvas use:weatherArt={{ ...scene, motion }} aria-hidden="true"></canvas>
+    <canvas bind:this={lake} use:weatherArt={{ ...scene, motion }} aria-hidden="true"></canvas>
     {#if !editing && (appStore.inTauri || floating)}
       <WeatherGrip {floating} {en} />
     {/if}
@@ -185,7 +186,7 @@
         {/if}
       </div>
     {/if}
-    <WeatherClock {en} />
+    <WeatherClock {en} {lake} {editing} />
     {#if day && temperature !== null}
       <div class="temperature" title={details} role="img" aria-label={details}>
         <PixelDigits value={temperature} />

@@ -1,7 +1,7 @@
 // Run with Node 22.6+ using node --experimental-strip-types --test tests/weather.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getClockCalendar } from '../src/lib/calendar.ts';
+import { getCalendarSummary, getClockCalendar, getMonthGrid, shiftCalendarMonth } from '../src/lib/calendar.ts';
 import { cityIndex } from '../src/lib/weather-cities.ts';
 import { weatherArt } from '../src/lib/weather-art.ts';
 import { animateLife, drawJetty, lakeLife } from '../src/lib/weather-life.ts';
@@ -126,6 +126,66 @@ test('clock supports leap lunar months, short English weekdays and leading zeroe
     time: '06:09', iso: '2025-07-25T06:09', solar: '2025-07-25',
     weekday: 'Fri', moon: 'Lunar 2025 · Leap 6/1',
   });
+});
+
+test('weather calendar follows the date under the clock, including rest and make-up days', () => {
+  const today = new Date(2026, 1, 17, 23, 59);
+  const days = getMonthGrid(today, today);
+  assert.equal(days.length, 42);
+  assert.equal(days[0].date.getDay(), 1);
+  assert.equal(days.filter(c => c.isToday).length, 1);
+  const festival = days.find(c => c.isToday);
+  assert.equal(festival.day, 17);
+  assert.equal(festival.festivalLabel, '春节');
+  assert.equal(festival.holidayKind, 'rest');
+  assert.equal(festival.lunarLabel, '初一');
+  assert.equal(getMonthGrid(today, today, true).find(day => day.date.getTime() === festival.date.getTime()).lunarLabel, '1/1');
+  assert.equal(days.find(c => c.isCurrentMonth && c.day === 16).festivalLabel, '除夕');
+  assert.equal(days.find(c => c.isCurrentMonth && c.day === 28).holidayKind, 'makeup');
+  assert.equal(getClockCalendar(festival.date).solar, getCalendarSummary(festival.date).gregorianLabel);
+  const december = getMonthGrid(new Date(2026, 11, 1), today);
+  assert.ok(!december.some(c => c.isToday));
+  assert.equal(december.find(c => c.day === 25).festivalLabel, '圣诞节');
+});
+
+test('the first lunar month of 2027 follows the Observatory calendar across ICU versions', () => {
+  const eve = getCalendarSummary(new Date(2027, 1, 5, 23, 59));
+  assert.equal(eve.lunarLabel, '农历腊月廿九');
+  assert.deepEqual(eve.festivals, ['除夕']);
+  const spring = new Date(2027, 1, 6);
+  assert.equal(getClockCalendar(spring).moon, '农历 丁未年 正月初一');
+  assert.deepEqual(getCalendarSummary(spring).festivals, ['春节']);
+  for (let i = 0; i < 30; ++i) {
+    const date = new Date(2027, 1, 6 + i, 23, 59);
+    assert.equal(getClockCalendar(date, true).moon, `Lunar 2027 · 1/${i + 1}`);
+  }
+  assert.deepEqual(getCalendarSummary(new Date(2027, 1, 20)).festivals, ['元宵节']);
+  assert.equal(getClockCalendar(new Date(2027, 2, 7)).moon, '农历 丁未年 正月三十');
+  assert.equal(getClockCalendar(new Date(2027, 2, 8)).moon, '农历 丁未年 二月初一');
+});
+
+test('the Qingming festival label is distinct from the multi-day break', () => {
+  for (const [year, date] of [[2025, 4], [2026, 5], [2027, 5]]) {
+    const days = getMonthGrid(new Date(year, 3, 1));
+    assert.deepEqual(days.filter(d => d.festivalLabel === '清明节').map(d => d.day), [date]);
+    assert.equal(days.filter(d => d.holidayKind === 'rest' && d.isCurrentMonth).length, 3);
+  }
+});
+
+test('calendar paging clamps short months and rolls across years in local time', () => {
+  const shift = (d, n) => getClockCalendar(shiftCalendarMonth(d, n)).iso.slice(0, 10);
+  assert.equal(shift(new Date(2026, 0, 31), 1), '2026-02-28');
+  assert.equal(shift(new Date(2024, 2, 31), -1), '2024-02-29');
+  assert.equal(shift(new Date(2024, 1, 29), 12), '2025-02-28');
+  assert.equal(shift(new Date(2026, 11, 25), 1), '2027-01-25');
+  assert.equal(shift(new Date(2026, 0, 1), -1), '2025-12-01');
+});
+
+test('a lunar leap month does not repeat Dragon Boat Festival', () => {
+  assert.deepEqual(getCalendarSummary(new Date(2009, 4, 28)).festivals, ['端午节']);
+  const leap = getCalendarSummary(new Date(2009, 5, 27));
+  assert.equal(leap.lunarLabel, '农历闰五月初五');
+  assert.deepEqual(leap.festivals, []);
 });
 
 test('the forecast follows the city across midnight, regardless of the PC timezone', () => {

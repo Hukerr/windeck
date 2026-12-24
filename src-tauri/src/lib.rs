@@ -634,6 +634,13 @@ async fn list_installed_apps(
 }
 
 #[tauri::command]
+async fn scan_desktop_caches() -> AppResult<Vec<crate::core::hardware::desktop_cache::CacheGroup>> {
+    tauri::async_runtime::spawn_blocking(crate::core::hardware::desktop_cache::scan)
+        .await
+        .map_err(|e| AppError::System(format!("扫描应用缓存异常: {e}")))
+}
+
+#[tauri::command]
 async fn list_winget_upgrades(
     state: State<'_, AppState>,
 ) -> AppResult<Vec<crate::core::types::WingetUpgradeItem>> {
@@ -2071,6 +2078,7 @@ pub fn run() {
             #[cfg(windows)]
             open_default_browser_settings,
             list_installed_apps,
+            scan_desktop_caches,
             list_winget_upgrades,
             search_winget_packages,
             list_driver_store,

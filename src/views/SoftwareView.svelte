@@ -3,6 +3,7 @@
   import {
     AlertTriangle,
     ArrowUpCircle,
+    BrushCleaning,
     CheckCircle2,
     Cpu,
     Download,
@@ -21,6 +22,7 @@
     XCircle,
   } from 'lucide-svelte';
   import ModeToggle from '../components/ModeToggle.svelte';
+  import AppCleanupPanel from '../components/panels/AppCleanupPanel.svelte';
   import DefaultBrowserPanel from '../components/panels/DefaultBrowserPanel.svelte';
   import UwpDebloatPanel from '../components/panels/UwpDebloatPanel.svelte';
   import { api, formatApiError } from '../lib/api';
@@ -36,7 +38,7 @@
     WingetUpgradeItem,
   } from '../lib/types';
 
-  type TabId = 'apps' | 'browser' | 'uwp' | 'drivers' | 'features';
+  type TabId = 'apps' | 'cleanup' | 'browser' | 'uwp' | 'drivers' | 'features';
   let tab = $state<TabId>('apps');
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
 
@@ -104,7 +106,7 @@
 
   function syncRequestedTab() {
     const req = appStore.consumeTabFor('software');
-    if (req === 'apps' || req === 'browser' || req === 'uwp' || req === 'drivers' || req === 'features') {
+    if (req === 'apps' || req === 'cleanup' || req === 'browser' || req === 'uwp' || req === 'drivers' || req === 'features') {
       tab = req;
     }
   }
@@ -387,6 +389,12 @@
       desc: '用微软官方 WinGet 一键检查更新、安装正版软件，或导出/导入装机清单',
     },
     {
+      id: 'cleanup',
+      label: '应用清理与卸载',
+      simpleLabel: '应用清理与卸载',
+      desc: '按应用查看缓存占用，确认清理目录，或搜索和卸载已安装的桌面软件',
+    },
+    {
       id: 'browser',
       label: '默认浏览器',
       simpleLabel: '默认浏览器',
@@ -463,6 +471,8 @@
       >
         {#if item.id === 'apps'}
           <Package size={14} />
+        {:else if item.id === 'cleanup'}
+          <BrushCleaning size={14} />
         {:else if item.id === 'browser'}
           <Globe size={14} />
         {:else if item.id === 'uwp'}
@@ -620,6 +630,8 @@
           <p class="text-[12px] text-ink-subtle">快速扫描注册表软件清单，可一键定位安装目录。</p>
         </div>
         <div class="flex items-center gap-2">
+          <button type="button" class="cursor-pointer text-[12px] font-medium text-accent hover:underline"
+            onclick={() => appStore.navigate('software', 'cleanup')}>应用清理与卸载</button>
           <input
             bind:value={appQuery}
             type="text"
@@ -642,7 +654,7 @@
         <div class="py-10 text-center text-[13px] text-ink-subtle">正在读取已安装软件列表…</div>
       {:else}
         <div class="max-h-96 overflow-y-auto divide-y divide-border rounded-lg border border-border">
-          {#each filteredApps.slice(0, 150) as a (`${a.name}-${a.version}-${a.scope}`)}
+          {#each filteredApps.slice(0, 150) as a (a.registrationId)}
             <div class="flex items-center justify-between gap-3 px-3.5 py-2 hover:bg-surface/60">
               <div class="min-w-0 flex-1">
                 <div class="truncate text-[13px] font-medium text-ink">{a.name}</div>
@@ -754,6 +766,8 @@
       {/if}
     </div>
 
+  {:else if tab === 'cleanup'}
+    <AppCleanupPanel onApps={(items) => { apps = items; }} />
   {:else if tab === 'browser'}
     <DefaultBrowserPanel />
 

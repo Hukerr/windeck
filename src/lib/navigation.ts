@@ -527,6 +527,16 @@ export const PRIMARY_HUBS: HubDefinition[] = [
         title: '软件、预装与驱动管理',
         items: [
           {
+            id: 'feat:app-cleanup',
+            route: 'software',
+            tab: 'cleanup',
+            title: '应用清理与卸载',
+            desc: '按应用查看缓存占用，确认清理目录，或搜索和卸载已安装的桌面软件',
+            icon: 'trash',
+            iconBg: 'linear-gradient(180deg, #33c6bd 0%, #078888 100%)',
+            keywords: ['应用清理', '清理应用', '应用卸载', '软件卸载', '卸载软件', '卸载应用', '已安装的应用', '缓存', '垃圾', '释放空间', 'app cleanup', 'uninstall'],
+          },
+          {
             id: 'feat:winget-apps',
             route: 'software',
             tab: 'apps',
@@ -534,7 +544,7 @@ export const PRIMARY_HUBS: HubDefinition[] = [
             desc: '一键批量更新常用软件、搜索安装新软件，或导出/导入重装系统用的软件清单',
             icon: 'package',
             iconBg: 'linear-gradient(180deg, #a78bfa 0%, #6d5dfc 100%)',
-            keywords: ['软件升级', 'winget', '装机清单', '卸载软件', '重装迁移'],
+            keywords: ['软件升级', 'winget', '装机清单', '重装迁移'],
           },
           {
             id: 'feat:default-browser',

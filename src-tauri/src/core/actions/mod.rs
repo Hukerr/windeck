@@ -180,11 +180,13 @@ pub fn build_registry() -> Vec<Arc<dyn ActionHandler>> {
         Arc::new(security_extra::CertUnblockAction),
         // Module K: Software (WinGet), DriverStore & Windows Optional Features
         Arc::new(software::WingetManageAction),
+        Arc::new(software::desktop::UninstallAction),
         Arc::new(software::DriverDeleteAction),
         Arc::new(software::WindowsFeatureToggleAction),
         // Module L: Disk TRIM, App Cache Clean & On-Demand Memory Optimize
         Arc::new(hardware::DiskTrimAction),
         Arc::new(hardware::AppCacheCleanAction),
+        Arc::new(hardware::desktop_cache::CleanAction),
         Arc::new(hardware::MemoryOptimizeAction),
         // Module M: File Locksmith, Window Manager, External Green Tools & Config Backup
         Arc::new(toolbox::FileLockKillAction),

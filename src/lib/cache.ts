@@ -96,6 +96,10 @@ export function invalidateForAction(actionId: string) {
     return;
   }
   const prefixes = new Set<string>(['overview', 'dashboard']);
+  if (id === 'software.desktop.clean' || id === 'software.desktop.uninstall') {
+    prefixes.add('caches:');
+    prefixes.add('disk:');
+  }
   if (id.startsWith('startup.')) prefixes.add('startup:');
   else if (id.startsWith('power.ecoqos.') || id.startsWith('ecoqos.')) {
     prefixes.add('ecoqos:');

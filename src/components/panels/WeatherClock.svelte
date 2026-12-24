@@ -2,8 +2,11 @@
   import { onMount } from 'svelte';
   import { getClockCalendar } from '../../lib/calendar';
   import PixelDigits from './PixelDigits.svelte';
+  import WeatherCalendar from './WeatherCalendar.svelte';
 
-  let { en }: { en: boolean } = $props();
+  let { en, lake, editing }: { en: boolean; lake: HTMLCanvasElement | undefined; editing: boolean } = $props();
+  let open = $state(false);
+  const hint = $derived(en ? 'Open calendar' : '打开日历');
   // Windows local time stays independent of both the forecast city and the selected hour.
   let now = $state.raw(new Date());
   const calendar = $derived(getClockCalendar(now, en));
@@ -33,16 +36,21 @@
     <PixelDigits value={calendar.time} />
   </time>
   <div class="divider" aria-hidden="true"></div>
-  <div class="dates">
-    <div class="solar">{calendar.solar} <span>{calendar.weekday}</span></div>
-    <div class="lunar" title={en ? 'Chinese lunisolar calendar' : '农历（俗称阴历）'}>
+  <button type="button" class="dates" title={hint} aria-haspopup="dialog" disabled={editing}
+    aria-label="{hint} · {calendar.solar} {calendar.weekday} · {calendar.moon}" onclick={() => open = true}>
+    <span class="solar">{calendar.solar} <span>{calendar.weekday}</span></span>
+    <span class="lunar">
       <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
         <path d="M4 0h2v1H5v2H4v3h1v2h2v1h3V8h2v1h-1v1h-1v1H8v1H4v-1H2v-1H1V8H0V4h1V2h1V1h2z M9 1h1v1h1v1h-1v1H9V3H8V2h1z" />
       </svg>
       {calendar.moon}
-    </div>
-  </div>
+    </span>
+  </button>
 </div>
+
+{#if open && !editing && lake}
+  <WeatherCalendar {en} {now} {lake} onClose={() => open = false} />
+{/if}
 
 <style>
   .almanac {
@@ -66,7 +74,14 @@
     background: repeating-linear-gradient(var(--past) 0 2px, transparent 2px 5px);
     opacity: .58;
   }
-  .dates { display: grid; gap: clamp(2px, 1cqw, 5px); }
+  .dates { display: grid; gap: clamp(2px, 1cqw, 5px); text-align: inherit; color: inherit; }
+  .dates:enabled { cursor: pointer; }
+  .dates:enabled:is(:hover, :focus-visible) {
+    background: #ffffff13;
+    box-shadow: 0 0 0 4px #ffffff13;
+    outline: 1px dashed var(--past);
+    outline-offset: 3px;
+  }
   .solar { font-size: clamp(11px, 4cqw, 18px); }
   .solar span { margin-left: .25em; }
   .lunar {

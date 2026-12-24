@@ -340,6 +340,7 @@ pub enum NativeToolId {
     DisplaySettings,
     WindowsUpdate,
     BluetoothSettings,
+    InstalledApps,
     InputLanguages,
     AdvancedKeyboard,
     KeyboardAccessibility,
@@ -1699,9 +1700,20 @@ pub struct FileCertPreview {
 
 // ==================== Module K: Software (WinGet), DriverStore, Features & Runtimes ====================
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UninstallMethod {
+    Winget,
+    Windows,
+    Protected,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledAppItem {
+    pub registration_id: String,
+    pub estimated_bytes: Option<u64>,
+    pub uninstall: UninstallMethod,
     pub name: String,
     pub version: String,
     pub publisher: String,

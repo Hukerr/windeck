@@ -491,6 +491,7 @@ mod win {
             NativeToolId::DisplaySettings => ("ms-settings:display".into(), "".into()),
             NativeToolId::WindowsUpdate => ("ms-settings:windowsupdate".into(), "".into()),
             NativeToolId::BluetoothSettings => ("ms-settings:bluetooth".into(), "".into()),
+            NativeToolId::InstalledApps => ("ms-settings:appsfeatures".into(), "".into()),
             NativeToolId::InputLanguages => ("ms-settings:regionlanguage".into(), "".into()),
             NativeToolId::AdvancedKeyboard => ("ms-settings:keyboard-advanced".into(), "".into()),
             NativeToolId::KeyboardAccessibility => ("ms-settings:easeofaccess-keyboard".into(), "".into()),

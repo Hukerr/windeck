@@ -263,7 +263,24 @@ mod tests {
                         const toggled = label();
                         motion?.click();
                         await Promise.resolve();
+                        const click = async selector => {
+                          root?.querySelector(selector)?.click();
+                          await new Promise(resolve => setTimeout(resolve, 32));
+                        };
+                        const calendar = () => root?.querySelector('dialog.weather-calendar[open]');
+                        await click('.almanac time');
+                        const clockOnly = !calendar();
+                        await click('.almanac .solar');
+                        const solar = calendar()?.querySelectorAll('.day').length;
+                        const fits = calendar()?.getBoundingClientRect().bottom <= window.innerHeight;
+                        await click('.weather-calendar .dismiss');
+                        await click('.almanac .lunar');
+                        const lunar = calendar()?.querySelectorAll('.day.today.selected').length;
+                        await click('.weather-calendar .tools button:last-child');
+                        const year = calendar()?.querySelectorAll('.mini').length;
+                        await click('.weather-calendar .dismiss');
                         const result = JSON.stringify({text:document.body.innerText, time:root?.querySelector('time')?.dateTime,
+                          calendar:[clockOnly, solar, fits, lunar, year, !calendar()],
                           motion:[initial, toggled, label()],
                           bars:root?.querySelectorAll('.column').length, drag:!!root?.querySelector('.handle'),
                           close:!!root?.querySelector('.close'), shell:!!document.querySelector('.wd-shell')});
@@ -297,6 +314,10 @@ mod tests {
         app.cleanup_before_exit();
         let result: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(result["bars"], 24);
+        assert_eq!(
+            result["calendar"],
+            serde_json::json!([true, 42, true, 1, 12, true])
+        );
         let motion = &result["motion"];
         assert_eq!(motion[0], motion[2]);
         assert_ne!(motion[0], motion[1]);
