@@ -260,6 +260,16 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 
 Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select **Done Editing**.
 
+**City lookup and local scenery (source preview)**
+
+- New profiles see a one-time invitation on Home. Choose **Add & locate**, **Add offline**, or dismiss the invitation. Upgrades keep existing cities. If the widget is already on your dashboard, select the city name and **Locate again**.
+- Each lookup asks IPIP to estimate your city from your public IP, then tries IP.SB if necessary. A VPN, proxy or ISP gateway can put you in another city. You can select a city manually. If lookup fails, an existing card keeps your current selection and a new card shows the offline demo.
+- The local index covers 725 places. Fifty-five cities have dedicated landmarks, including Shanghai’s Oriental Pearl Tower, Mount Tai’s South Gate to Heaven and Chongqing’s Hongya Cave. Other scenes combine 13 regional styles with location-specific terrain and buildings. Lighting and weather change with the selected hour.
+
+![Simulated weather in Shanghai, Tai’an, Chongqing, Beijing, Guilin and Dunhuang](./docs/assets/screenshots/weather-cities.png)
+
+**Card and floating window**
+
 - **Pin on top** by dragging the lake out of the dashboard or clicking the pin at the bottom left of the scene. Drag the landscape to move the floating window. It stays above other apps when WinDeck is in the system tray.
 - **Close the floating window** with the × at the bottom left. The dashboard card keeps your chosen city. If the window is open when you quit WinDeck, it reopens in its last position on the next launch.
 - **Read the clock and forecast** separately. The pixel clock, weekday, Gregorian date and Chinese lunar date use the PC’s local time. The chart uses the city’s time. Hover to preview, click or drag to hold an hour, use the arrow keys to step through the day, or press Esc to return.
@@ -280,9 +290,9 @@ Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select 
 - Select **Choose city** at the top left. Type `泰安`, `山东省泰安市` or `taian` to find **Tai'an in Shandong, China**. Typing searches locally. Select **Search** to look up more places online. Check the region when names match.
 - Select **Add city** or the city name to save up to eight locations. The arrows at the bottom right of the lake switch between cities. Select the counter or the city name to pick or remove a city or refresh the weather. The dashboard and floating window share the list and selection.
 - Starting with v0.1.30, **Now** shows the city's local time. The model estimate time appears beside Open-Meteo. On compact cards, hover over the credit to see it. The large digits show air temperature, with **Feels like** listed separately. Hover over the digits for decimal values. Visible widgets normally refresh every 15 minutes. If current data is unavailable, the widget labels hourly values **Forecast** and flags cached data after a failed refresh. Estimates can differ from nearby station observations.
-- The widget starts with an offline demo. Selecting **Search** sends the query to Open-Meteo. Only the selected city’s coordinates are used for weather requests. WinDeck never requests device location. Select **Clear cities & use demo** to stop weather requests.
+- **Add offline** skips both location and weather requests. Selecting **Search** sends the query to Open-Meteo. Only the selected city’s coordinates are used for weather requests. The widget never requests device geolocation or saves your public IP. Select **Clear cities & use demo** to stop weather requests.
 
-The local city index uses names and coordinates from [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) (CC0). Coordinates for Huai'an come from [GeoNames](https://www.geonames.org/1797873/) via [Open-Meteo](https://open-meteo.com/en/licence).
+The local city index is checked against [2025 administrative codes](https://github.com/yescallop/areacodes/blob/master/data/2025.txt) (CC0) and uses names and coordinates from [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) (CC0). Coordinates for Huai'an come from [GeoNames](https://www.geonames.org/1797873/) via [Open-Meteo](https://open-meteo.com/en/licence).
 
 Weather data by [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The widget rounds temperatures to whole degrees Celsius and illustrates the forecast with pixel art. The free API is for non-commercial use under the [service terms](https://open-meteo.com/en/terms).
 

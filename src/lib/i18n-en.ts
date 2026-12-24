@@ -629,8 +629,8 @@ const EXACT: Record<string, string> = {
   '实时组件': 'Live Widgets',
   '像素天气': 'Pixel Weather',
   '逐时预报': 'Hourly',
-  '拖出湖景即可置顶，点公历或农历打开像素日历，切换城市查看实况和逐时预报':
-    'Drag the lake out to pin it. Click either date for the pixel calendar or switch cities for current and hourly weather.',
+  '按公网 IP 估算城市并获取天气，随城市切换像素风景。也可离线添加，稍后手选城市。':
+    'Use your public IP to estimate your city and show its weather and pixel scenery. Or add offline and choose a city later.',
   '点击卡片直接启动或进入': 'Click cards to launch or inspect directly',
   '编辑布局': 'Edit Layout',
   '添加组件': 'Add Widget',

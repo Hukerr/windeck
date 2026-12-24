@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getCalendarSummary, getClockCalendar, getMonthGrid, shiftCalendarMonth } from '../src/lib/calendar.ts';
 import { cityIndex } from '../src/lib/weather-cities.ts';
+import { localities, seatAliases } from '../src/lib/weather-localities.ts';
+import { cityScenery } from '../src/lib/weather-scenery.ts';
+import { cityBank } from '../src/lib/weather-landscape.ts';
 import { weatherArt } from '../src/lib/weather-art.ts';
+import { locateWeatherCity, resolveCityHint } from '../src/lib/weather-location.ts';
 import { animateLife, drawJetty, lakeLife } from '../src/lib/weather-life.ts';
 import {
   CITY_LIMIT, cityClock, conditionAt, currentAt, decodeCities, decodeCity, encodeCities, encodeCity,
@@ -77,12 +81,94 @@ test('local search resolves the missing Shandong city and preserves pinyin homop
   assert.equal(localCities('London', false).length, 0);
 });
 
-test('each local city is reachable by name and a valid forecast location', () => {
-  for (const [province, , cities] of cityIndex) {
-    for (const [name, english, lat, lon, pinyin] of cities) {
-      const city = localCities(name, false).find(c => c.latitude === lat && c.longitude === lon);
-      assert.ok(city && lat > 0 && lat < 55 && lon > 73 && lon < 136, province + name);
-      assert.ok(localCities(pinyin ?? english, false).some(c => c.name === name), name);
+test('IP city hints use municipalities and provinces, never a province capital or an arbitrary namesake', () => {
+  const match = (region, city, country = '中国', center = undefined, en = false) =>
+    resolveCityHint({ country, region, city, center }, en);
+  assert.deepEqual(match('山东省', '泰安市'), taian);
+  assert.equal(match('上海市', '浦东新区').name, '上海');
+  assert.equal(match('Shanghai', '', 'CN', undefined, true).name, 'Shanghai');
+  assert.equal(match('Shandong', 'Tai’an', 'CN').name, '泰安');
+  assert.equal(match('Anhui', 'Suzhou', 'CN').name, '宿州');
+  assert.equal(match('Jiangsu', 'Suzhou', 'CN').name, '苏州');
+  assert.equal(match('', 'Suzhou', 'CN'), null);
+  assert.equal(match('山东省', ''), null);
+  assert.equal(match('江苏', '泰安'), null);
+  assert.equal(match('日本', '东京', 'JP'), null);
+  assert.equal(match('Tokyo', 'Tokyo', 'JP', [91, 123]), null);
+  assert.deepEqual(match('Tokyo', 'Tokyo', 'JP', [35.68, 139.69]),
+    { name: 'Tokyo', latitude: 35.68, longitude: 139.69, region: 'JP' });
+});
+
+test('a single requested lookup falls back only on failure, cancellation never applies a late result', async () => {
+  const hint = { country: '中国', region: '山东', city: '泰安' };
+  const calls = [];
+  const lookup = async source => { calls.push(source); return hint; };
+  const first = new AbortController();
+  assert.deepEqual(await locateWeatherCity(lookup, false, first.signal), taian);
+  assert.deepEqual(calls, ['ipip']);
+  assert.deepEqual(await locateWeatherCity(s => s === 'ipip' ? Promise.reject(Error('offline')) : lookup(s), false, first.signal), taian);
+  assert.deepEqual(calls, ['ipip', 'ipsb']);
+  assert.equal(await locateWeatherCity(async () => null, false, first.signal), null);
+  let resolve;
+  const pending = locateWeatherCity(() => new Promise(done => { resolve = done; }), false, first.signal);
+  first.abort();
+  resolve(hint);
+  assert.equal(await pending, null);
+  assert.equal(await locateWeatherCity(lookup, false, first.signal), null);
+  assert.deepEqual(calls, ['ipip', 'ipsb']);
+});
+
+test('all city centres and regional seats resolve offline in both languages with distinct scenery', () => {
+  const places = cityIndex.flatMap(([province, , cities]) => cities.map(city => [province, '', ...city])).concat(localities);
+  const seeds = new Set(), motifs = new Set(), terrains = new Set();
+  for (const [province, , name, english, latitude, longitude, pinyin] of places) {
+    const city = { name, latitude, longitude, region: province === name ? '中国' : province + ' · 中国' };
+    assert.ok(latitude > 0 && latitude < 55 && longitude > 73 && longitude < 136, name);
+    assert.deepEqual(localCities(name, false), [city], name);
+    assert.deepEqual(resolveCityHint({ country: '中国', region: province, city: name }, false), city, name);
+    const scenery = cityScenery(city);
+    assert.ok(scenery, name);
+    for (const key of [english, pinyin, ...(seatAliases[name] ?? [])].filter(Boolean)) {
+      const translated = localCities(key, true).find(c => c.latitude === latitude && c.longitude === longitude);
+      assert.deepEqual(cityScenery(translated), scenery, key);
+    }
+    seeds.add(scenery.seed);
+    terrains.add(scenery.terrain);
+    if (scenery.landmark) motifs.add(scenery.landmark);
+  }
+  assert.equal(seeds.size, places.length);
+  assert.ok(seeds.size >= 725 && terrains.size >= 13 && motifs.size >= 55);
+  for (const [, , [capital]] of cityIndex) assert.ok(cityScenery(localCities(capital[0], false)[0]).landmark, capital[0]);
+});
+
+test('online districts and old spellings keep the right skyline without borrowing a distant landmark', () => {
+  const shanghai = cityScenery(localCities('上海', false)[0]);
+  assert.equal(shanghai.landmark, 'pearl');
+  assert.deepEqual(cityScenery({name:'Pudong', region:'Shanghai · China', latitude:31.23, longitude:121.55}), shanghai);
+  assert.equal(cityScenery({name:'Tai’an', region:'Shandong', latitude:36.18528, longitude:117.12}).landmark, 'taishan');
+  assert.notEqual(cityScenery({name:'泰安', region:'江苏 · 中国', latitude:32.45, longitude:119.51})?.landmark, 'taishan');
+  assert.equal(cityScenery(localCities('山东省泰安市新泰市', false)[0]).terrain, 'peaks');
+  assert.equal(cityScenery(localCities('新泰', false)[0]).landmark, undefined);
+  assert.equal(cityScenery({ name:'London', region:'UK', latitude:51.51, longitude:-0.13 }), undefined);
+  assert.equal(cityScenery(), undefined);
+});
+
+test('weather, lights and language do not rebuild the skyline into a different city', () => {
+  for (const name of ['上海','北京','泰安','武汉','重庆','昆山','张家界','海口','敦煌','台北','哈尔滨','广州','乌兰浩特']) {
+    const scene = cityScenery(localCities(name, false)[0]);
+    for (const width of [206, 336, 640]) {
+      const render = (dark, snow) => {
+        const bank = cityBank(width, 122, scene, dark, snow);
+        const pixels = new Uint8Array(width * 122).fill(255);
+        bank.paint(pixels);
+        assert.ok(bank.rim.every(y => y > 0 && y < 122), name);
+        assert.ok(pixels.every(index => index === 255 || index < 18));
+        return { rim: bank.rim, pixels };
+      };
+      const day = render(false, false);
+      const night = render(true, true);
+      assert.deepEqual(day.rim, night.rim, name);
+      assert.notDeepEqual(day.pixels, night.pixels, name);
     }
   }
 });

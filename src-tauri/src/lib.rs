@@ -63,6 +63,7 @@ pub struct AppState {
     pub native_backdrop_active: AtomicBool,
     pub tray: Mutex<Option<TrayHandles>>,
     pub pending_open_route: Mutex<Option<String>>,
+    weather_intro: AtomicBool,
 }
 
 /// Optional handoff helper (`--wait-pid <pid>`) used when relaunching elevated so the previous
@@ -790,6 +791,13 @@ fn save_favorites(
     items: Vec<crate::core::types::FavoriteItem>,
 ) -> AppResult<Vec<crate::core::types::FavoriteItem>> {
     state.engine.save_favorites(items)
+}
+
+// Only a new local profile gets the invitation. Opening the invitation itself
+// performs no lookup, including after the main WebView is recreated from tray.
+#[tauri::command]
+fn take_weather_intro(state: State<'_, AppState>) -> bool {
+    state.weather_intro.swap(false, Ordering::Relaxed)
 }
 
 #[tauri::command]
@@ -1810,6 +1818,7 @@ pub fn run() {
 
     let data_dir = resolve_data_dir();
     let db_path = data_dir.join("windeck.db");
+    let new_profile = matches!(db_path.try_exists(), Ok(false));
     let run_dir = data_dir.join("run");
 
     let store = loop {
@@ -1874,6 +1883,7 @@ pub fn run() {
         native_backdrop_active: AtomicBool::new(false),
         tray: Mutex::new(None),
         pending_open_route: Mutex::new(initial_open),
+        weather_intro: AtomicBool::new(new_profile),
     };
 
     let context = tauri::generate_context!();
@@ -2099,10 +2109,12 @@ pub fn run() {
             launch_external_tool,
             list_favorites,
             save_favorites,
+            take_weather_intro,
             get_dashboard_layout,
             save_dashboard_layout,
             weather_window::open_weather_window,
             weather_window::set_weather_city,
+            crate::core::ip_guard::weather::locate_weather_city,
             list_history,
             record_history,
             export_config_bundle,

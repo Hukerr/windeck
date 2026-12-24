@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { Check, LoaderCircle, RefreshCw, Search, Trash2, X } from 'lucide-svelte';
+  import { Check, LoaderCircle, LocateFixed, RefreshCw, Search, Trash2, X } from 'lucide-svelte';
+  import { api } from '../../lib/api';
+  import { locateWeatherCity } from '../../lib/weather-location';
   import {
     CITY_LIMIT, cityKey, localCities, removeCity, searchCities, selectCity,
     type WeatherCities, type WeatherCity,
@@ -20,7 +22,7 @@
   let input: HTMLInputElement;
   let query = $state('');
   let results = $state.raw<WeatherCity[] | null>(null);
-  let status = $state<'idle' | 'pending' | 'error'>('idle');
+  let status = $state<'idle' | 'pending' | 'error' | 'locating' | 'unavailable' | 'full'>('idle');
   let confirming = $state(false);
   let search: AbortController | undefined;
   // A local result is selectable while typing, even on a slow connection.
@@ -53,6 +55,22 @@
     } catch {
       if (!controller.signal.aborted) status = 'error';
     }
+  }
+  async function locate() {
+    resetSearch();
+    const controller = new AbortController();
+    search = controller;
+    const before = saved;
+    status = 'locating';
+    const place = await locateWeatherCity(api.locateWeatherCity, en, controller.signal);
+    if (controller.signal.aborted || !dialog.open) return;
+    if (before !== saved) {
+      resetSearch();
+      return;
+    }
+    if (!place) status = 'unavailable';
+    else if (full && !saved.cities.some(c => cityKey(c) === cityKey(place))) status = 'full';
+    else choose(place);
   }
   function choose(place: WeatherCity) {
     dialog.close();
@@ -98,7 +116,22 @@
       {#if status === 'error'}<p>{t('搜索失败，请检查网络后重试。', 'Search failed. Check your connection and retry.')}</p>
       {:else if status === 'pending'}<p>{t('正在搜索更多地点…', 'Searching for more places…')}</p>
       {:else if results && !results.length}<p>{t('没有找到这个城市，试试拼音或英文名。', 'No matches. Try another spelling.')}</p>{/if}
-    {:else if saved.cities.length}
+    {:else}
+      <button type="button" disabled={status === 'locating'} onclick={locate}
+        class="flex w-full items-center gap-2 rounded-lg bg-accent-soft px-2.5 py-2 text-[13px] font-semibold text-accent hover:bg-accent/20 disabled:opacity-70">
+        {#if status === 'locating'}
+          <LoaderCircle class="motion-safe:animate-spin" size={15} />{t('正在定位城市…', 'Locating city…')}
+        {:else}
+          <LocateFixed size={15} />{saved.cities.length ? t('重新定位城市', 'Locate again') : t('自动定位城市', 'Locate my city')}
+        {/if}
+      </button>
+      {#if status === 'unavailable'}
+        <p>{t('未能确定城市，请手动搜索或重试。', 'City unavailable. Search manually or retry.')}</p>
+      {:else if status === 'full'}
+        <p>{t('常用城市已满，请移除一个城市后再定位。', 'Remove a saved city to add your current location.')}</p>
+      {/if}
+    {/if}
+    {#if !query.trim() && saved.cities.length}
       <div class="flex items-center justify-between gap-2">
         <span>{t('常用城市', 'Saved cities')} · {saved.cities.length}/{CITY_LIMIT}</span>
         <button type="button" class="inline-flex items-center gap-1 text-accent disabled:opacity-50" disabled={pending} onclick={() => { dialog.close(); onRefresh(); }}><RefreshCw size={12} />{t('刷新天气', 'Refresh')}</button>
@@ -113,14 +146,14 @@
             <span class="ml-auto text-right">{place.region}</span>
           </button>
           <button type="button" class="shrink-0 rounded-md p-2 hover:bg-panel hover:text-red-400" title={label} aria-label={label}
-            onclick={() => { confirming = false; onChange(removeCity(saved, index)); }}><Trash2 size={14} /></button>
+            onclick={() => { resetSearch(); onChange(removeCity(saved, index)); }}><Trash2 size={14} /></button>
         </div>
       {/each}
     {/if}
   </div>
   <p class="mb-2 text-[11px] leading-relaxed text-ink-muted">
-    {t('输入时在本地匹配。点搜索会将关键词发给 Open-Meteo，选定城市后发送其坐标，不读取设备定位。',
-      'Typing searches locally. Search sends your query to Open-Meteo. Selecting a city sends its coordinates. No device location is requested.')}
+    {t('定位按公网 IP 估算城市（IPIP 或 IP.SB），代理可能影响结果。输入时本地匹配，点搜索发送关键词到 Open-Meteo，查询天气只发送城市坐标。',
+      'IPIP or IP.SB estimates your city from your public IP. A VPN may change the result. Typing stays local. Open-Meteo receives your search on submit and city coordinates for forecasts.')}
   </p>
   <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px] text-ink-muted">
     <span><a class="hover:underline" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> · <a class="hover:underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> · °C</span>

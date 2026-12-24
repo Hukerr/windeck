@@ -117,7 +117,7 @@ export const LIVE_WIDGET_CATALOG: LiveWidgetMeta[] = [
   {
     kind: 'weather',
     label: '像素天气',
-    desc: '拖出湖景即可置顶，点公历或农历打开像素日历，切换城市查看实况和逐时预报',
+    desc: '按公网 IP 估算城市并获取天气，随城市切换像素风景。也可离线添加，稍后手选城市。',
     defaultSize: 'md',
     badge: '逐时预报',
     defaultAccent: 'auto',

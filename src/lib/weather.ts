@@ -1,4 +1,5 @@
 import { cityIndex } from './weather-cities.ts';
+import { localities, seatAliases } from './weather-localities.ts';
 
 // All forecast times are city-local.
 export interface WeatherCity {
@@ -66,7 +67,7 @@ function parseCity(tuple: unknown): WeatherCity | null {
   return { name, latitude, longitude, region };
 }
 
-export function cityKey({ latitude, longitude }: WeatherCity) {
+export function cityKey({ latitude, longitude }: Pick<WeatherCity, 'latitude' | 'longitude'>) {
   return `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
 }
 
@@ -126,23 +127,53 @@ async function request(url: URL, signal: AbortSignal) {
 }
 
 function searchKey(text: string) {
-  return text.normalize('NFKD').toLowerCase().replace(/[\p{M}\s'’·,，.\-]/gu, '').replace(/市$/, '');
+  return text.normalize('NFKD').toLowerCase().replace(/[\p{M}\s'’·,，.\-]/gu, '')
+    .replace(/臺/g, '台').replace(/灣/g, '湾').replace(/市/g, '');
 }
 
 // The geocoder sometimes knows a city only by its romanization (e.g. Tai’an).
 // Index aliases once, keeping provincial qualifiers and homophones distinct.
-const localPlaces = cityIndex.flatMap(([province, provinceEn, cities, provincePinyin]) =>
-  cities.map(([name, english, latitude, longitude, pinyin]) => ({
-    province, provinceEn, name, english, latitude, longitude,
-    names: [name, searchKey(english), pinyin],
-    provinces: [province, searchKey(provinceEn), provincePinyin],
-  })));
+const provinces = new Map(cityIndex.map(([name, en, , alias]) => [name, { en, alias }]));
+provinces.set('台湾', { en: 'Taiwan', alias: undefined });
+function localPlace(province: string, parent: string, name: string, english: string, latitude: number, longitude: number, pinyin?: string) {
+  const { en: provinceEn, alias } = provinces.get(province)!;
+  const names = [name, english, ...(seatAliases[name] ?? [])].map(searchKey);
+  if (pinyin) names.push(pinyin);
+  if (parent && parent !== name) names.push(searchKey(parent + name));
+  return { province, provinceEn, parent, name, english, latitude, longitude, names, prefixes: [province, searchKey(provinceEn), alias] };
+}
+const localPlaces = [
+  ...cityIndex.flatMap(([province, , cities]) => cities.map(city => localPlace(province, '', ...city))),
+  ...localities.map(place => localPlace(...place)),
+];
+const byCoordinates = new Map(localPlaces.map(place => [cityKey(place), place]));
 
 function matchingPlaces(query: string) {
   const key = searchKey(query).replace(/(?:壮族|回族|维吾尔)?自治区|特别行政区|省/, '');
-  if (key.length < 2) return [];
-  return localPlaces.filter(({ names, provinces }) =>
-    names.includes(key) || provinces.some(p => p && key.startsWith(p) && names.includes(key.slice(p.length))));
+  if (key.length < 2 && key !== '芒' && key !== '津') return [];
+  return localPlaces.filter(({ names, prefixes }) =>
+    names.includes(key) || prefixes.some(p => p && key.startsWith(p) && names.includes(key.slice(p.length))));
+}
+
+// Old saved cities and online results can have a different spelling or centre.
+// Constrain names by coordinates so e.g. a namesake in another province cannot
+// acquire the landmark, and let nearby districts share their city's scene.
+export function localIdentity(city: WeatherCity) {
+  const exact = byCoordinates.get(cityKey(city));
+  if (exact) return exact;
+  const lonScale = Math.cos(city.latitude * Math.PI / 180);
+  const distance = (p: typeof localPlaces[number]) =>
+    Math.hypot(p.latitude - city.latitude, (p.longitude - city.longitude) * lonScale);
+  const match = matchingPlaces(city.name).find(p => distance(p) <= 0.55);
+  if (match) return match;
+  if (!/(?:^| · )(中国|China|CN|香港|Hong Kong|Macau|Taiwan|台湾|TW|HK|MO)$/i.test(city.region)) return undefined;
+  let best = 0.48;
+  let nearby: typeof localPlaces[number] | undefined;
+  for (const place of localPlaces) {
+    const d = distance(place);
+    if (d < best) { best = d; nearby = place; }
+  }
+  return nearby;
 }
 
 function localizedCities(places: typeof localPlaces, en: boolean): WeatherCity[] {

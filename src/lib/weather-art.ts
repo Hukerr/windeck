@@ -1,4 +1,8 @@
-import { animateLife, drawJetty, lakeLife, seeded, type LakeScene as Scene } from './weather-life.ts';
+import { animateLife, drawJetty, lakeLife, seeded, type LakeScene } from './weather-life.ts';
+import { cityBank, cityDay, cityNight } from './weather-landscape.ts';
+import type { CityScenery } from './weather-scenery.ts';
+
+type Scene = LakeScene & { scenery?: CityScenery };
 
 type Frame = Scene & { motion: boolean };
 
@@ -53,6 +57,12 @@ function landscape(width: number, scene: Scene, tick: number) {
   const muted = wet || snow || sky === 'overcast';
   const orb = (scene.sunUp || night) && !muted && !(sky === 'mist' && phase === 'day');
   const evening = phase === 'dusk';
+  const city = scene.scenery && cityBank(width, horizon, scene.scenery, !scene.sunUp || scene.light < 0.45, snow);
+  if (city) {
+    const inks = blend(cityNight, cityDay, scene.light);
+    colors.push(...blend(inks, [colors[2], colors[1], colors[5], colors[4], colors[1], colors[3], colors[2], colors[5]],
+      muted ? 0.4 : scene.warmth * 0.32));
+  }
   const peak = Math.round(width * 0.35);
   const scale = Math.min(1.15, 260 / width);
   const ridgeAt = (dx: number) => 56 + Math.abs(dx) * (dx < 0 ? 1.05 : 0.87) + 2 * Math.sin(dx * 0.48);
@@ -66,13 +76,15 @@ function landscape(width: number, scene: Scene, tick: number) {
     let y = 0;
     for (let dx = -radius; dx <= radius; dx++) {
       const x = cx + dx;
-      const edge = Math.min(ridgeAt((x - peak) * scale), farAt(x), sideAt(x), treeLine(x));
+      const edge = city?.rim[x] ?? Math.min(ridgeAt((x - peak) * scale), farAt(x), sideAt(x), treeLine(x));
       y = Math.max(y, edge + Math.sqrt(radius ** 2 - dx ** 2));
     }
     return y - 3;
   }
   const east = Math.round(width * 0.12), west = Math.round(width * 0.65);
-  const sunX = Math.round(night ? width * (0.225 + progress * 0.36) : east + (west - east) * progress);
+  // Leave a little negative space between the disc and the central landmark.
+  const path = city ? progress - 0.16 * Math.sin(progress * Math.PI) : progress;
+  const sunX = Math.round(night ? width * (0.225 + path * 0.36) : east + (west - east) * path);
   const start = rim(east), end = rim(west);
   const edge = start + (end - start) * progress;
   const arc = Math.sin(progress * Math.PI) ** 0.68;
@@ -148,85 +160,91 @@ function landscape(width: number, scene: Scene, tick: number) {
     }
   }
 
-  // Snow line and broken sunlit facets of the peaks.
-  const rock = seeded(213);
-  const snowline = night || muted || scene.light < 0.4 ? 2 : evening && scene.warmth > 0.55 ? 4 : 6;
-  for (let x = 0; x < width; x++) {
-    const dx = (x - peak) * scale;
-    const ridge = ridgeAt(dx) + rock() * 2;
-    const far = farAt(x) + rock() * 3;
-    const side = sideAt(x) + rock() * 2;
-    for (let y = Math.floor(Math.min(ridge, far, side)); y < horizon; y++) {
-      const d = threshold(x, y);
-      let color = night ? 1 : 3;
-      if (y > side) color = night ? 1 : (x * 0.25 + y > 141 + d * 17 ? 2 : 3);
-      if (y >= ridge) {
-        const edge = (y - 55) * -0.22 + Math.sin(y * 0.42) * 2 + rock() * 2;
-        const lit = dx < edge;
-        const crack = Math.sin(dx * 0.58 + y * 0.33) + Math.sin(dx * 1.37 + y * 0.59);
-        const cap = 66 + crack * 3 + (lit ? Math.abs(dx) * 0.57 : 0) + (snow ? 12 : 0);
-        color = lit ? 3 : 2;
-        if (y < cap + d * 7) color = lit ? snowline : 3;
-        else if (crack > 1.5 && d > 0.45) color = lit ? 4 : 1;
-        if (night || muted) color = Math.max(1, color - 1);
-        if (y > 78 + 29 * d) color = night ? 2 : 3;
-      }
-      if (y > treeLine(x) + 3 * rock()) color = night ? 0 : 2;
-      put(x, y, color);
-    }
-  }
-
-  const forest = seeded(102);
-  function pine(x: number, bottom: number, size: number, color: number) {
-    const top = bottom - size;
-    rect(x, top, 1, size, color);
-    for (let i = 2; i < size * 0.94; i++) {
-      const w = Math.round((0.8 + i * 0.18) * (0.55 + (i % 5) / 8));
-      for (let j = -w; j <= w; j++) {
-        if (forest() < 0.16) continue;
-        put(x + j, top + i + Math.abs(j) * 0.53, snow && i % 5 === 2 ? 5 : color);
+  const house = Math.floor(width * 0.67);
+  if (city) {
+    city.paint(pixels);
+    life.smoke = false;
+  } else {
+    // Snow line and broken sunlit facets of the peaks.
+    const rock = seeded(213);
+    const snowline = night || muted || scene.light < 0.4 ? 2 : evening && scene.warmth > 0.55 ? 4 : 6;
+    for (let x = 0; x < width; x++) {
+      const dx = (x - peak) * scale;
+      const ridge = ridgeAt(dx) + rock() * 2;
+      const far = farAt(x) + rock() * 3;
+      const side = sideAt(x) + rock() * 2;
+      for (let y = Math.floor(Math.min(ridge, far, side)); y < horizon; y++) {
+        const d = threshold(x, y);
+        let color = night ? 1 : 3;
+        if (y > side) color = night ? 1 : (x * 0.25 + y > 141 + d * 17 ? 2 : 3);
+        if (y >= ridge) {
+          const edge = (y - 55) * -0.22 + Math.sin(y * 0.42) * 2 + rock() * 2;
+          const lit = dx < edge;
+          const crack = Math.sin(dx * 0.58 + y * 0.33) + Math.sin(dx * 1.37 + y * 0.59);
+          const cap = 66 + crack * 3 + (lit ? Math.abs(dx) * 0.57 : 0) + (snow ? 12 : 0);
+          color = lit ? 3 : 2;
+          if (y < cap + d * 7) color = lit ? snowline : 3;
+          else if (crack > 1.5 && d > 0.45) color = lit ? 4 : 1;
+          if (night || muted) color = Math.max(1, color - 1);
+          if (y > 78 + 29 * d) color = night ? 2 : 3;
+        }
+        if (y > treeLine(x) + 3 * rock()) color = night ? 0 : 2;
+        put(x, y, color);
       }
     }
-  }
-  for (let x = 0; x < width; x++) {
-    const bank = Math.floor(113 - 6 * Math.sin(x * 0.041) - 2 * Math.sin(x * 0.18));
-    rect(x, bank, 1, horizon - bank, night ? 0 : 1);
-    if (x % 2 === 0) pine(x, bank + 2, Math.floor(forest() * 7 + 2), night ? 0 : 1);
-  }
-  if (sky === 'mist' || phase === 'dawn') {
-    for (let x = 0; x < width; x++) for (let y = 83; y < horizon; y++) {
-      const haze = 0.52 + 0.18 * Math.sin(y * 0.43 + x * 0.04) + 0.25 * Math.sin(y * 0.84 - x * 0.019);
-      if (haze * (y - 83) / 37 > threshold(x, y)) put(x, y, night ? 2 : 4);
-    }
-  }
-  for (let x = 0; x < width; x++) {
-    const bank = Math.floor(horizon - Math.max(0, x / width - 0.66) * 56 - Math.cos(0.15 * x) - forest() * 2);
-    rect(x, bank, 1, horizon - bank + 1, 0);
-    if (x > width * 0.74 && x % 6 === 0) pine(x, bank + 4, Math.floor(11 + forest() * 29), forest() > 0.4 ? 0 : 1);
-    if (x < width * 0.31 && x % 4 === 0) pine(x, horizon - 1, Math.floor(4 + forest() * 13), 0);
-  }
-  for (const [pos, size] of [[0.22, 23], [0.61, 19], [0.88, 40], [0.94, 31], [0.978, 39]]) {
-    pine(Math.floor(pos * width), horizon - 2, size, 0);
-  }
 
-  // Lakeside timber house, lit windows and jetty.
-  const house = Math.floor(width * 0.67), base = horizon - 4;
-  const wall = night ? 2 : evening ? 1 : 6;
-  const lamp = !scene.sunUp || evening || muted;
-  rect(house - 3, base, 42, 3, 0);
-  rect(house + 22, base - 21, 3, 7, 0);
-  rect(house + 1, base - 10, 33, 10, night ? 1 : 3);
-  for (let i = 0; i < 10; i++) {
-    rect(house + 7 - i, base - 18 + i, 22 + i * 2, 1, 0);
-    if (i > 0 && i < 8) rect(house + 8 + i, base - 18 + i, 20, 1, snow ? 5 : night ? 1 : 2);
-    for (let j = 0; j < 19 && i > 1 && i < 8; j += 4) put(house + 8 + i + j, base - 18 + i, 0);
-  }
-  rect(house + 1, base - 9, 13, 9, wall);
-  for (let i = 0; i < 8; i++) rect(house + 7 - i, base - 16 + i, 1 + i * 2, 1, wall);
-  rect(house + 6, base - 12, 3, 3, lamp ? 6 : 1);
-  for (const i of [4, 17, 27]) {
-    rect(house + i - 1, base - 7, 7, 7, 0);
-    for (const j of [0, 3]) for (const k of [0, 3]) rect(house + i + j, base - 6 + k, 2, 2, lamp ? 6 : 4);
+    const forest = seeded(102);
+    function pine(x: number, bottom: number, size: number, color: number) {
+      const top = bottom - size;
+      rect(x, top, 1, size, color);
+      for (let i = 2; i < size * 0.94; i++) {
+        const w = Math.round((0.8 + i * 0.18) * (0.55 + (i % 5) / 8));
+        for (let j = -w; j <= w; j++) {
+          if (forest() < 0.16) continue;
+          put(x + j, top + i + Math.abs(j) * 0.53, snow && i % 5 === 2 ? 5 : color);
+        }
+      }
+    }
+    for (let x = 0; x < width; x++) {
+      const bank = Math.floor(113 - 6 * Math.sin(x * 0.041) - 2 * Math.sin(x * 0.18));
+      rect(x, bank, 1, horizon - bank, night ? 0 : 1);
+      if (x % 2 === 0) pine(x, bank + 2, Math.floor(forest() * 7 + 2), night ? 0 : 1);
+    }
+    if (sky === 'mist' || phase === 'dawn') {
+      for (let x = 0; x < width; x++) for (let y = 83; y < horizon; y++) {
+        const haze = 0.52 + 0.18 * Math.sin(y * 0.43 + x * 0.04) + 0.25 * Math.sin(y * 0.84 - x * 0.019);
+        if (haze * (y - 83) / 37 > threshold(x, y)) put(x, y, night ? 2 : 4);
+      }
+    }
+    for (let x = 0; x < width; x++) {
+      const bank = Math.floor(horizon - Math.max(0, x / width - 0.66) * 56 - Math.cos(0.15 * x) - forest() * 2);
+      rect(x, bank, 1, horizon - bank + 1, 0);
+      if (x > width * 0.74 && x % 6 === 0) pine(x, bank + 4, Math.floor(11 + forest() * 29), forest() > 0.4 ? 0 : 1);
+      if (x < width * 0.31 && x % 4 === 0) pine(x, horizon - 1, Math.floor(4 + forest() * 13), 0);
+    }
+    for (const [pos, size] of [[0.22, 23], [0.61, 19], [0.88, 40], [0.94, 31], [0.978, 39]]) {
+      pine(Math.floor(pos * width), horizon - 2, size, 0);
+    }
+
+    // Lakeside timber house, lit windows and jetty.
+    const base = horizon - 4;
+    const wall = night ? 2 : evening ? 1 : 6;
+    const lamp = !scene.sunUp || evening || muted;
+    rect(house - 3, base, 42, 3, 0);
+    rect(house + 22, base - 21, 3, 7, 0);
+    rect(house + 1, base - 10, 33, 10, night ? 1 : 3);
+    for (let i = 0; i < 10; i++) {
+      rect(house + 7 - i, base - 18 + i, 22 + i * 2, 1, 0);
+      if (i > 0 && i < 8) rect(house + 8 + i, base - 18 + i, 20, 1, snow ? 5 : night ? 1 : 2);
+      for (let j = 0; j < 19 && i > 1 && i < 8; j += 4) put(house + 8 + i + j, base - 18 + i, 0);
+    }
+    rect(house + 1, base - 9, 13, 9, wall);
+    for (let i = 0; i < 8; i++) rect(house + 7 - i, base - 16 + i, 1 + i * 2, 1, wall);
+    rect(house + 6, base - 12, 3, 3, lamp ? 6 : 1);
+    for (const i of [4, 17, 27]) {
+      rect(house + i - 1, base - 7, 7, 7, 0);
+      for (const j of [0, 3]) for (const k of [0, 3]) rect(house + i + j, base - 6 + k, 2, 2, lamp ? 6 : 4);
+    }
   }
   rect(house - 24, horizon - 2, 44, 2, 0);
   for (let x = -23; x < 0; x += 7) rect(house + x, horizon - 1, 1, 3, 0);
@@ -237,16 +255,17 @@ function landscape(width: number, scene: Scene, tick: number) {
   const water = seeded(574), glimmer = seeded(608);
   for (let y = horizon + 1; y < height; y++) {
     const depth = y - horizon;
-    const swell = Math.sin(y * 1.9) * depth / 9;
-    // Keep the cabin's reflection intact near shore and break it up further out.
+    const swell = Math.sin(y * 1.9) * depth / (city ? 15 : 9);
+    // Reflect more of a tall skyline, fragmenting lights as the water gets closer.
     for (let x = 0; x < width;) {
       const run = 2 + Math.floor(water() * (3 + depth * 0.18));
-      const shift = Math.round((water() - 0.5) * (1 + depth * 0.48) + swell);
-      const source = horizon - Math.ceil(depth * 1.09);
+      const shift = Math.round((water() - 0.5) * (1 + depth * (city ? 0.32 : 0.48)) + swell);
+      const source = horizon - Math.ceil(depth * (city ? 1.58 : 1.09));
       const ripple = water();
       for (let i = x; i < x + run && i < width; i++) {
         let color = pixels[source * width + Math.min(width - 1, Math.max(0, i + shift))];
-        if (depth > 17 + ripple * 11 || ripple < 0.16) {
+        const broken = city ? depth > 9 + ripple * 52 || ripple < 0.15 : depth > 17 + ripple * 11 || ripple < 0.16;
+        if (broken) {
           const wave = 0.3 * Math.sin(i * 0.044 + y * 0.3) + shift / 28;
           color = night ? 1 : 2;
           if (threshold(i, y) + wave > depth / 44 - 0.18) color++;
@@ -440,7 +459,7 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Frame) {
   document.addEventListener('visibilitychange', render);
   return {
     update(next: Frame) {
-      if (scene.hour === next.hour && scene.place === next.place && scene.sky === next.sky &&
+      if (scene.hour === next.hour && scene.place === next.place && scene.scenery?.seed === next.scenery?.seed && scene.sky === next.sky &&
           scene.cold === next.cold && scene.heavy === next.heavy && scene.phase === next.phase &&
           scene.sunUp === next.sunUp && scene.progress === next.progress &&
           scene.light === next.light && scene.warmth === next.warmth) {
@@ -450,7 +469,7 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Frame) {
         }
         return;
       }
-      if (lake && next.motion && visible && (next.phase !== scene.phase || next.sky !== scene.sky)) {
+      if (lake && next.motion && visible && (next.phase !== scene.phase || next.sky !== scene.sky || next.scenery?.seed !== scene.scenery?.seed)) {
         transition = { from: lake.rgba, frame: ctx.createImageData(canvas.width, height), start: performance.now() };
       } else transition = undefined;
       scene = next;

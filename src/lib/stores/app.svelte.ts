@@ -101,6 +101,7 @@ class AppStore {
   audits = $state<AuditEntry[]>([]);
   favorites = $state<FavoriteItem[]>([]);
   dashboardLayout = $state<DashboardLayoutConfig>(createDefaultDashboardLayout());
+  weatherIntro = $state(false);
   history = $state<HistoryItem[]>([]);
   externalTools = $state<ExternalToolEntry[]>([]);
   toasts = $state<ToastItem[]>([]);
@@ -605,6 +606,7 @@ class AppStore {
         externalTools,
         pending,
         nativeBg,
+        weatherIntro,
       ] = await Promise.all([
         api.getSettings(),
         api.getOverview(),
@@ -615,6 +617,7 @@ class AppStore {
         api.listExternalTools(),
         api.takePendingOpenRoute(),
         api.getNativeBackdropActive().catch(() => false),
+        api.takeWeatherIntro().catch(() => false),
       ]);
       this.settings = {
         ...DEFAULT_SETTINGS,
@@ -633,6 +636,7 @@ class AppStore {
       this.elevation = elevation;
       this.favorites = favorites;
       this.dashboardLayout = this.normalizeLocalLayout(dashboardLayout);
+      this.weatherIntro = weatherIntro && this.dashboardLayout.widgets.length === 0;
       this.history = history;
       this.externalTools = externalTools;
       this.syncCountdownTimer();

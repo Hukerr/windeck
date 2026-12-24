@@ -38,6 +38,7 @@
     type WidgetGalleryTab,
   } from '../components/panels/DashboardWidgetsSection.svelte';
   import HealthCheckPanel from '../components/panels/HealthCheckPanel.svelte';
+  import WeatherAdd from '../components/panels/WeatherAdd.svelte';
   import { api, formatApiError } from '../lib/api';
   import { formatBytes, formatUptime } from '../lib/format';
   import { getHubAllFeatures, PRIMARY_HUBS } from '../lib/navigation';
@@ -670,6 +671,10 @@
 
   {#if taskStore.healthOpen}
     <HealthCheckPanel />
+  {/if}
+
+  {#if appStore.weatherIntro && widgetsSectionVisible && !widgetGalleryOpen && !widgetEditMode && !dashLayout.widgets.some(w => w.kind === 'weather')}
+    <WeatherAdd intro />
   {/if}
 
   {#snippet secTelemetry()}

@@ -9,6 +9,7 @@
     type LiveWeather, type WeatherCities,
   } from '../../lib/weather';
   import { sceneColors, weatherArt } from '../../lib/weather-art';
+  import { cityScenery } from '../../lib/weather-scenery';
   import PixelDigits from './PixelDigits.svelte';
   import WeatherClock from './WeatherClock.svelte';
   import WeatherGrip from './WeatherGrip.svelte';
@@ -85,9 +86,11 @@
   const hour = $derived(hover ?? pinned ?? current);
   const follow = $derived(!!city && hover === null && pinned === null);
   const now = $derived(follow ? live?.current : null);
+  const scenery = $derived(cityScenery(city));
   const scene = $derived({
+    scenery,
     ...hourScene(day ?? exampleDay, day ? hour : 22, now, follow ? live?.minute : 0),
-    place: city && day ? `${cityKey(city)}/${day.date}` : 'demo',
+    place: city ? `${cityKey(city)}/${day?.date ?? ''}` : 'demo',
   });
   const colors = $derived(sceneColors(scene));
   const reading = $derived(now ?? day?.hours[hour]);

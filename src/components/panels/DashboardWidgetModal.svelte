@@ -31,6 +31,7 @@
   import { api, formatApiError } from '../../lib/api';
   import { MODULES, SUB_TOOL_SHORTCUTS } from '../../lib/catalog';
   import { appStore } from '../../lib/stores/app.svelte';
+  import WeatherAdd from './WeatherAdd.svelte';
   import {
     DASHBOARD_SECTIONS,
     exeFileName,
@@ -645,7 +646,11 @@
                 </div>
 
                 <div class="flex items-center justify-between border-t border-border/60 pt-2 text-[11px]">
-                  <span class="text-ink-subtle">默认 {sizeLabel(item.defaultSize)}（可随时调整）</span>
+                  {#if item.kind === 'weather' && !existing}
+                    <WeatherAdd />
+                  {:else}
+                    <span class="text-ink-subtle">默认 {sizeLabel(item.defaultSize)}（可随时调整）</span>
+                  {/if}
                   {#if item.allowMultiple}
                     <button
                       type="button"
@@ -661,7 +666,7 @@
                       <Plus size={11} />
                       <span>{existing ? '再加一张' : '添加'}</span>
                     </button>
-                  {:else}
+                  {:else if item.kind !== 'weather' || existing}
                     <button
                       type="button"
                       onclick={() =>

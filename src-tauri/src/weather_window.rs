@@ -223,6 +223,7 @@ mod tests {
     #[ignore = "needs WebView2 and the WinDeck dev server on port 1420"]
     #[allow(deprecated)] // Pump the hidden test window with a bounded timeout.
     fn native_weather_window() {
+        use crate::core::ip_guard::weather::Source;
         use std::time::{Duration, Instant};
         use tauri::webview::PageLoadEvent;
 
@@ -234,6 +235,24 @@ mod tests {
         #[tauri::command]
         fn get_dashboard_layout() -> DashboardLayoutConfig {
             serde_json::from_str(r#"{"widgets":[{"kind":"weather","id":"test"}]}"#).unwrap()
+        }
+
+        #[tauri::command]
+        fn locate_weather_city(source: Source) -> serde_json::Value {
+            match source {
+                Source::Ipip => serde_json::Value::Null,
+                Source::Ipsb => {
+                    serde_json::json!({"country":"CN", "region":"Shanghai", "city":"Pudong"})
+                }
+            }
+        }
+
+        #[tauri::command(rename = "set_weather_city")]
+        fn mock_city_selection(id: String, target: String) -> DashboardWidgetItem {
+            let mut widget = get_dashboard_layout().widgets.remove(0);
+            assert_eq!(id, widget.id);
+            widget.target = target;
+            widget
         }
 
         #[tauri::command]
@@ -250,7 +269,13 @@ mod tests {
         let mut app = tauri::Builder::default()
             .any_thread()
             .manage(sender)
-            .invoke_handler(tauri::generate_handler![get_settings, get_dashboard_layout, weather_probe])
+            .invoke_handler(tauri::generate_handler![
+                get_settings,
+                get_dashboard_layout,
+                locate_weather_city,
+                mock_city_selection,
+                weather_probe
+            ])
             .on_page_load(|webview, payload| {
                 if payload.event() == PageLoadEvent::Finished {
                     let _ = webview.eval(r#"(() => {
@@ -282,12 +307,22 @@ mod tests {
                         await click('.weather-calendar .tools button:last-child');
                         const year = calendar()?.querySelectorAll('.mini').length;
                         await click('.weather-calendar .dismiss');
-                        const result = JSON.stringify({text:document.body.innerText, time:root?.querySelector('time')?.dateTime,
+                        const snapshot = {text:document.body.innerText, time:root?.querySelector('time')?.dateTime,
                           calendar:[clockOnly, solar, fits, lunar, year, !calendar()],
                           motion:[initial, toggled, label()],
                           bars:root?.querySelectorAll('.column').length, drag:!!root?.querySelector('.handle'),
-                          close:!!root?.querySelector('.close'), shell:!!document.querySelector('.wd-shell')});
-                        window.__TAURI_INTERNALS__.invoke('weather_probe',{result});
+                          close:!!root?.querySelector('.close'), shell:!!document.querySelector('.wd-shell')};
+                        // Keep the hidden surface offline. Verify both IPC lookups, the city
+                        // selection and the fallback skyline even when no forecast can load.
+                        window.fetch = () => Promise.reject(new Error('offline fixture'));
+                        await click('.caption button');
+                        await click('dialog[open] [aria-live] button');
+                        for (let i = 0; i < 50 && !root?.querySelector('.caption button')?.title.startsWith('上海'); i++) {
+                          await new Promise(resolve => setTimeout(resolve, 30));
+                        }
+                        snapshot.city = root?.querySelector('.caption button')?.title;
+                        snapshot.pickerClosed = !root?.querySelector('dialog[open]');
+                        window.__TAURI_INTERNALS__.invoke('weather_probe',{result:JSON.stringify(snapshot)});
                       }, 60);
                     })()"#);
                 }
@@ -327,6 +362,8 @@ mod tests {
         app.cleanup_before_exit();
         let result: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(result["bars"], 24);
+        assert_eq!(result["city"], "上海 · 中国");
+        assert_eq!(result["pickerClosed"], true);
         assert_eq!(
             result["calendar"],
             serde_json::json!([true, 42, true, 1, 12, true])

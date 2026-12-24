@@ -29,6 +29,8 @@ use crate::core::types::{
     IpChangeEvent, IpGuardConfig, IpGuardSnapshot, IpGuardStatus, IpGuardTick,
 };
 
+pub mod weather;
+
 pub const IP_GUARD_CONFIG_KEY: &str = "ip_guard_config";
 pub const IP_GUARD_EVENTS_KEY: &str = "ip_guard_events";
 const IP_GUARD_STATE_KEY: &str = "ip_guard_state";

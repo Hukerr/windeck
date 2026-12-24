@@ -336,7 +336,10 @@ export const api = {
     invoke<string>('launch_external_tool', { id, forceAdmin: forceAdmin ?? null }),
   listFavorites: () => invoke<FavoriteItem[]>('list_favorites'),
   saveFavorites: (items: FavoriteItem[]) => invoke<FavoriteItem[]>('save_favorites', { items }),
+  takeWeatherIntro: () => invoke<boolean>('take_weather_intro'),
   getDashboardLayout: () => invoke<DashboardLayoutConfig>('get_dashboard_layout'),
+  locateWeatherCity: (source: 'ipip' | 'ipsb') =>
+    invoke<import('./weather-location').CityHint | null>('locate_weather_city', { source }),
   openWeatherWindow: (drag: boolean) => invoke<void>('open_weather_window', { drag }),
   setWeatherCity: (id: string, target: string) => invoke<DashboardWidgetItem>('set_weather_city', { id, target }),
   saveDashboardLayout: (layout: DashboardLayoutConfig) =>
