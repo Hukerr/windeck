@@ -197,9 +197,14 @@ interface ForecastResponse {
   hourly: { time: string[]; temperature_2m: number[]; weather_code: number[]; is_day: number[] };
 }
 
-function minutes(value: string | null) {
-  const parts = value?.match(/(?:^|T)(\d{2}):(\d{2})$/);
+function eventMinute(value: string | null, date: string) {
+  if (typeof value !== 'string' || !value.startsWith(date + 'T')) return null;
+  const parts = value.slice(11).match(/^([01]\d|2[0-3]):([0-5]\d)$/);
   return parts ? Number(parts[1]) * 60 + Number(parts[2]) : null;
+}
+
+export function solarTime(minute: number) {
+  return [Math.floor(minute / 60), minute % 60].map(v => String(v).padStart(2, '0')).join(':');
 }
 
 // Only map supported WMO codes. An unknown condition must not appear as clear skies.
@@ -239,8 +244,12 @@ export function parseForecast({ timezone, daily, hourly, current }: ForecastResp
     if (!value) throw new Error('Incomplete hourly forecast');
     return value;
   });
+  const sunrise = eventMinute(daily.sunrise?.[0], date);
+  const sunset = eventMinute(daily.sunset?.[0], date);
+  // Polar days can have missing events or a pair of identical midnight placeholders.
+  const paired = sunrise !== null && sunset !== null && sunrise < sunset;
   return { date, timezone, hours, current: parseCurrent(current, date),
-    sunrise: minutes(daily.sunrise[0]), sunset: minutes(daily.sunset[0]) };
+    sunrise: paired ? sunrise : null, sunset: paired ? sunset : null };
 }
 
 export async function getForecast(city: WeatherCity, signal: AbortSignal): Promise<Forecast> {
@@ -257,6 +266,7 @@ export interface LiveWeather {
   forecast: Forecast | null;
   current: CurrentWeather | null;
   hour: number;
+  minute: number;
   failed: boolean;
   pending: boolean;
 }
@@ -275,7 +285,7 @@ export function watchForecast(city: WeatherCity, notify: (state: LiveWeather) =>
     const clock = day && cityClock(day.timezone);
     const forecast = day && day.date === clock?.date ? day : null;
     const current = forecast && clock ? currentAt(forecast, clock) : null;
-    notify({ forecast, current, hour: clock?.hour ?? 0, pending, failed });
+    notify({ forecast, current, hour: clock?.hour ?? 0, minute: clock?.minute ?? 0, pending, failed });
     return forecast;
   };
   async function refresh(force = false) {
@@ -303,16 +313,22 @@ export function watchForecast(city: WeatherCity, notify: (state: LiveWeather) =>
       if (!controller.signal.aborted) report();
     }
   }
-  const check = () => { if (!document.hidden) void refresh(); };
-  const timer = window.setInterval(check, 60_000);
+  // Repaint at the start of the local minute, independently of the 15-minute model samples.
+  let timer: ReturnType<typeof setTimeout>;
+  const check = () => {
+    clearTimeout(timer);
+    if (document.hidden) return;
+    void refresh();
+    timer = setTimeout(check, 60_000 - Date.now() % 60_000);
+  };
   document.addEventListener('visibilitychange', check);
   window.addEventListener('online', check);
-  void refresh();
+  check();
   return {
     retry: () => void refresh(true),
     stop: () => {
       controller.abort();
-      window.clearInterval(timer);
+      clearTimeout(timer);
       document.removeEventListener('visibilitychange', check);
       window.removeEventListener('online', check);
     },
@@ -330,21 +346,44 @@ export function skyFor(code: number): Sky {
   return 'clear';
 }
 
-export function hourScene(day: Forecast, hour: number, current?: CurrentWeather | null) {
-  const { code, daylight } = current ?? day.hours[hour];
+// Use the city's clock for the landscape, even if the last valid reading came
+// from before sunrise/sunset. Hovering a forecast bar explicitly selects HH:00.
+export function hourScene(day: Forecast, hour: number, current?: CurrentWeather | null, minute = 0) {
+  const { code, daylight, temperature } = current ?? day.hours[hour];
   const { sunrise, sunset } = day;
-  const time = current ? minutes(current.time)! : hour * 60;
+  const time = hour * 60 + minute;
   const sky = skyFor(code);
   let phase: Phase = daylight ? 'day' : 'night';
-  const normalDay = sunrise !== null && sunset !== null && sunset > sunrise;
-  if (normalDay && time >= sunrise - 50 && time <= sunrise + 55) phase = 'dawn';
-  if (normalDay && time >= sunset - 65 && time <= sunset + 30) phase = 'dusk';
-  const progress = normalDay ? (time - sunrise) / (sunset - sunrise) : (hour - 6) / 12;
-  return { sky, phase, hour, progress: Math.max(0, Math.min(1, progress)) };
+  let sunUp = daylight;
+  let progress = time / 1440;
+  let light = daylight ? 1 : 0;
+  let warmth = 0;
+  if (sunrise !== null && sunset !== null && sunrise < sunset) {
+    sunUp = time >= sunrise && time < sunset;
+    const duration = sunset - sunrise;
+    const offset = time - sunrise;
+    const morning = offset < duration / 2;
+    const distance = Math.min(offset, duration - offset);
+    const twilight = Math.min(45, (1440 - duration) / 2);
+    const golden = Math.min(morning ? 65 : 80, duration / 2);
+    phase = distance < -twilight ? 'night' : distance >= golden ? 'day' : morning ? 'dawn' : 'dusk';
+    // Blend night → warm horizon → daylight. Only the disc follows the exact event boundary.
+    light = smooth((distance + twilight) / (twilight + 12));
+    warmth = 1 - smooth((distance / golden - 0.5) * 2);
+    progress = sunUp ? offset / duration : ((time - sunset + 1440) % 1440) / (1440 - duration);
+  }
+  const heavy = [56, 57, 65, 66, 67, 82].includes(code);
+  return { sky, phase, hour, sunUp, progress, light, warmth, cold: temperature < 10, heavy };
 }
 
-export function conditionAt(day: Forecast, hour: number, en: boolean, current?: CurrentWeather | null) {
-  const { phase, sky } = hourScene(day, hour, current);
+function smooth(t: number) {
+  t = Math.min(1, Math.max(0, t));
+  return t * t * (3 - 2 * t);
+}
+
+export function conditionAt(day: Forecast, hour: number, en: boolean, current?: CurrentWeather | null,
+  scene = hourScene(day, hour, current)) {
+  const { phase, sky } = scene;
   const { code } = current ?? day.hours[hour];
   const label = (zh: string, english: string) => en ? english : zh;
   switch (sky) {
@@ -368,9 +407,9 @@ export function conditionAt(day: Forecast, hour: number, en: boolean, current?: 
     case 'clouds': return label('多云', 'Partly cloudy');
   }
   if (code === 1 && (current || phase === 'night' || phase === 'day')) return label('少云', 'Mostly clear');
-  if (phase === 'night') return label('晴夜', 'Clear night');
+  if (phase === 'night' || (current && !scene.sunUp)) return label('晴夜', 'Clear night');
   if (current || phase === 'day') return label('晴', 'Sunny');
   const rise = phase === 'dawn';
   const event = (rise ? day.sunrise : day.sunset)!;
-  return `${rise ? label('日出', 'Sunrise') : label('日落', 'Sunset')} ${Math.floor(event / 60)}:${String(event % 60).padStart(2, '0')}`;
+  return `${rise ? label('日出', 'Sunrise') : label('日落', 'Sunset')} ${solarTime(event).replace(/^0/, '')}`;
 }

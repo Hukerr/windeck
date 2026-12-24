@@ -255,7 +255,7 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 
 ## Pixel Weather and its floating window
 
-![Offline demo showing mist, sunshine, a thunderstorm, sunset and a moonlit lake](./docs/assets/screenshots/pixel-weather.png)
+![Pixel Weather demo with morning fishing, rowing, a straw cape, an umbrella on the jetty, sunset and a lantern](./docs/assets/screenshots/pixel-weather.png)
 
 Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select **Done Editing**.
 
@@ -263,11 +263,16 @@ Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select 
 - **Close the floating window** with the × at the bottom left. The dashboard card keeps your chosen city. If the window is open when you quit WinDeck, it reopens in its last position on the next launch.
 - **Read the clock and forecast** separately. The pixel clock, weekday, Gregorian date and Chinese lunar date use the PC’s local time. The chart uses the city’s time. Hover to preview, click or drag to hold an hour, use the arrow keys to step through the day, or press Esc to return.
 
+**Sunrise, sunset and life on the lake** (source preview)
+
+- The chart shows today's sunrise on the left and sunset on the right, in the selected city's time zone. The live scene updates each minute. The sky brightens before sunrise, stays warm after sunset and hides the sun in overcast or wet weather. When either event is unavailable, the scene uses the provider's day/night flag and hides both times.
+- Look for an angler, a rower, a boatman in a straw cape or someone with an umbrella on the jetty. Try **07:00, 12:00, 14:00 and 16:00** in the offline demo. The same city, date and hour keep the same details unless the weather changes.
+
 **City switching and current conditions** (v0.1.29 and later)
 
 - Select **Choose city** at the top left. Type `泰安`, `山东省泰安市` or `taian` to find **Tai'an in Shandong, China**. Typing searches locally. Select **Search** to look up more places online. Check the region when names match.
 - Select **Add city** or the city name to save up to eight locations. The arrows at the bottom right of the lake switch between cities. Select the counter or the city name to pick or remove a city or refresh the weather. The dashboard and floating window share the list and selection.
-- **Now** shows the city-local time of the model estimate. The large digits show air temperature, with **Feels like** listed separately. Hover over the digits for decimal values. Visible widgets normally refresh every 15 minutes. If current data is unavailable, the widget labels hourly values **Forecast** and flags cached data after a failed refresh. Estimates can differ from nearby station observations.
+- In the source build, **Now** shows the city's local time. The model estimate time appears beside Open-Meteo. On compact cards, hover over the credit to see it. The large digits show air temperature, with **Feels like** listed separately. Hover over the digits for decimal values. Visible widgets normally refresh every 15 minutes. If current data is unavailable, the widget labels hourly values **Forecast** and flags cached data after a failed refresh. Estimates can differ from nearby station observations.
 - The widget starts with an offline demo. Selecting **Search** sends the query to Open-Meteo. Only the selected city’s coordinates are used for weather requests. WinDeck never requests device location. Select **Clear cities & use demo** to stop weather requests.
 
 The local city index uses names and coordinates from [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) (CC0). Coordinates for Huai'an come from [GeoNames](https://www.geonames.org/1797873/) via [Open-Meteo](https://open-meteo.com/en/licence).

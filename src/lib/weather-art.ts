@@ -1,6 +1,4 @@
-import type { hourScene } from './weather';
-
-type Scene = ReturnType<typeof hourScene>;
+import { animateLife, drawJetty, lakeLife, seeded, type LakeScene as Scene } from './weather-life';
 
 // Dark bank, shadows, midtones, low sky, highlights, paper, upper sky.
 const palettes = {
@@ -8,25 +6,31 @@ const palettes = {
   day:   ['#0b3546', '#104e68', '#14769e', '#369eb1', '#7bced0', '#bde7dc', '#fff7d8', '#1177a3'],
   dusk:  ['#2b1826', '#642034', '#a63533', '#d95631', '#fb933d', '#ffc160', '#ffe499', '#a6322b'],
   night: ['#091326', '#0e2140', '#18365a', '#30547b', '#6194ab', '#a4d4ce', '#ffebae', '#081427'],
+  violet: ['#1b273f', '#3e3e61', '#75547c', '#b77584', '#ffc48d', '#ffdfad', '#fff2cc', '#62519c'],
   mist:  ['#203344', '#405061', '#6c7e8c', '#92a2a9', '#bfccca', '#e3e6d9', '#fff5d4', '#506778'],
   rain:  ['#10242c', '#1c343e', '#304e54', '#537573', '#86a599', '#bed2b4', '#f0edc6', '#182e3a'],
   snow:  ['#182c48', '#2f4664', '#4f6e8c', '#85a6b9', '#c2dbe2', '#e3f0ee', '#fffce7', '#435f81'],
 };
 
-export function sceneColors({ phase, sky }: Scene) {
-  if (phase === 'night') return palettes.night;
-  if (sky === 'rain' || sky === 'storm') return palettes.rain;
-  if (sky === 'snow') return palettes.snow;
-  if (sky === 'overcast' || (sky === 'mist' && phase === 'day')) return palettes.mist;
-  return palettes[phase];
+function blend(from: string[], to: string[], weight: number) {
+  if (weight === 0) return from;
+  if (weight === 1) return to;
+  return from.map((hex, i) => '#' + [1, 3, 5].map(start => {
+    const a = parseInt(hex.slice(start, start + 2), 16);
+    const b = parseInt(to[i].slice(start, start + 2), 16);
+    return Math.round(a + (b - a) * weight).toString(16).padStart(2, '0');
+  }).join(''));
 }
 
-// Keep the coastline and the cabin still when a different hour is selected.
-function seeded(seed: number) {
-  return () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
+export function sceneColors({ phase, sky, light, warmth }: Scene) {
+  if (phase === 'night') return palettes.night;
+  const base = sky === 'rain' || sky === 'storm' ? palettes.rain : sky === 'snow' ? palettes.snow
+    : sky === 'overcast' || sky === 'mist' ? palettes.mist : palettes.day;
+  // A violet intermediate keeps blue and orange from blending to dull gray.
+  const horizon = base === palettes.day || sky === 'mist'
+    ? warmth < 0.5 ? blend(base, palettes.violet, warmth * 2) : blend(palettes.violet, palettes[phase], warmth * 2 - 1)
+    : blend(base, palettes[phase], warmth * 0.18);
+  return blend(palettes.night, horizon, light);
 }
 
 const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -36,19 +40,42 @@ const horizon = 122;
 const height = 186;
 
 // Render the still layers into an indexed pixel buffer once per change of sky.
-function landscape(width: number, scene: Scene) {
+function landscape(width: number, scene: Scene, tick: number) {
   const { phase, sky, progress, hour } = scene;
-  const colors = sceneColors(scene);
+  const life = lakeLife(scene);
+  const straw = blend(['#edbc70', '#a0613b'], ['#bc864b', '#683b36'], 1 - scene.light);
+  const colors = [...sceneColors(scene), ...straw];
   const night = phase === 'night';
   const wet = sky === 'rain' || sky === 'storm';
   const snow = sky === 'snow';
   const muted = wet || snow || sky === 'overcast';
-  const sun = !muted && !(sky === 'mist' && phase === 'day');
+  const orb = (scene.sunUp || night) && !muted && !(sky === 'mist' && phase === 'day');
   const evening = phase === 'dusk';
-  const nightHour = (hour + 4) % 24;
-  const sunX = Math.floor(width * (night ? 0.205 + nightHour * 0.025 : 0.1 + progress * 0.57));
-  const sunY = Math.round(night ? 59 - 18 * Math.cos((nightHour - 6) * 0.36) : 94 - 58 * Math.sin(progress * Math.PI));
-  const radius = night ? 14 : phase === 'day' ? 15 : 18;
+  const peak = Math.round(width * 0.35);
+  const scale = Math.min(1.15, 260 / width);
+  const ridgeAt = (dx: number) => 56 + Math.abs(dx) * (dx < 0 ? 1.05 : 0.87) + 2 * Math.sin(dx * 0.48);
+  const farAt = (x: number) => 94 + 10 * Math.sin(x / 25) + 6 * Math.sin(x / 12);
+  const sideAt = (x: number) => 85 + Math.abs(x - width * 0.83) * 0.59 + 5 * Math.cos(x / 6);
+  const treeLine = (x: number) => 102 + Math.sin(x * 0.09) * 6;
+
+  // The disc first peeks above the actual silhouette, which varies with card width.
+  const radius = night ? 14 : 16;
+  function rim(cx: number) {
+    let y = 0;
+    for (let dx = -radius; dx <= radius; dx++) {
+      const x = cx + dx;
+      const edge = Math.min(ridgeAt((x - peak) * scale), farAt(x), sideAt(x), treeLine(x));
+      y = Math.max(y, edge + Math.sqrt(radius ** 2 - dx ** 2));
+    }
+    return y - 3;
+  }
+  const east = Math.round(width * 0.12), west = Math.round(width * 0.65);
+  const sunX = Math.round(night ? width * (0.225 + progress * 0.36) : east + (west - east) * progress);
+  const start = rim(east), end = rim(west);
+  const edge = start + (end - start) * progress;
+  const arc = Math.sin(progress * Math.PI) ** 0.68;
+  const sunY = Math.round(night ? 65 - 24 * arc : edge - (edge - 36) * arc);
+  const reflection = night ? 0.8 : Math.min(1, 0.08 + arc * 3.5);
   const pixels = new Uint8Array(width * height);
   const put = (x: number, y: number, color: number) => {
     if (x >= 0 && x < width && y >= 0 && y < height) pixels[Math.floor(y) * width + Math.floor(x)] = color;
@@ -69,7 +96,7 @@ function landscape(width: number, scene: Scene) {
       const d = threshold(x, y);
       const wave = Math.sin(x * 0.05 + y * 0.19) * 4 + Math.sin(x * 0.021 - y * 0.29) * 6;
       const t = (y + wave - 47) / 44;
-      const glow = sun ? clamp(1 - Math.hypot(x - sunX, y - sunY) / (radius * 3.4)) : 0;
+      const glow = orb ? clamp(1 - Math.hypot(x - sunX, y - sunY) / (radius * 3.4)) * reflection : 0;
       let color = t + glow * 0.67 > d ? (night ? 2 : 4) : 7;
       if (night && y + wave > 68 + d * 48) color = 3;
       if (glow > 0.52 + d * 0.52) color = night ? 3 : 5;
@@ -85,7 +112,7 @@ function landscape(width: number, scene: Scene) {
       put(x, y, i % 3 ? 3 : 6);
     }
   }
-  if (sun) {
+  if (orb) {
     disc(sunX, sunY, radius, 6);
     if (night) {
       disc(sunX - 4, sunY - 3, 4, 4);
@@ -109,24 +136,24 @@ function landscape(width: number, scene: Scene) {
   }
   if (!night && !muted && phase !== 'dawn') {
     const shift = (hour - 12) * 3;
-    cloud(-12 + shift, 74, 64, 6);
-    cloud(width * 0.45 - shift, 84, 56, 6);
-    cloud(width * 0.76 + shift, 86, 72, 6);
+    const lit = scene.light < 0.55 ? 3 : evening ? 5 : 6;
+    cloud(-12 + shift, 74, 64, lit);
+    cloud(width * 0.45 - shift, 84, 56, lit);
+    cloud(width * 0.76 + shift, 86, 72, lit);
     if (sky === 'clouds' || width > 330) {
-      cloud(width * 0.22 + shift, 62, 88, 6);
-      cloud(width * 0.52 + shift, 72, 89, 5);
+      cloud(width * 0.22 + shift, 62, 88, lit);
+      cloud(width * 0.52 + shift, 72, 89, lit - 1);
     }
   }
 
   // Snow line and broken sunlit facets of the peaks.
-  const peak = Math.round(width * 0.35);
   const rock = seeded(213);
-  const snowline = night || muted || evening ? 2 : 6;
+  const snowline = night || muted || scene.light < 0.4 ? 2 : evening && scene.warmth > 0.55 ? 4 : 6;
   for (let x = 0; x < width; x++) {
-    const dx = (x - peak) * Math.min(1.15, 260 / width);
-    const ridge = 56 + Math.abs(dx) * (dx < 0 ? 1.05 : 0.87) + 2 * Math.sin(dx * 0.48) + rock() * 2;
-    const far = 94 + 10 * Math.sin(x / 25) + 6 * Math.sin(x / 12) + rock() * 3;
-    const side = 85 + Math.abs(x - width * 0.83) * 0.59 + 5 * Math.cos(x / 6) + rock() * 2;
+    const dx = (x - peak) * scale;
+    const ridge = ridgeAt(dx) + rock() * 2;
+    const far = farAt(x) + rock() * 3;
+    const side = sideAt(x) + rock() * 2;
     for (let y = Math.floor(Math.min(ridge, far, side)); y < horizon; y++) {
       const d = threshold(x, y);
       let color = night ? 1 : 3;
@@ -142,7 +169,7 @@ function landscape(width: number, scene: Scene) {
         if (night || muted) color = Math.max(1, color - 1);
         if (y > 78 + 29 * d) color = night ? 2 : 3;
       }
-      if (y > 102 + Math.sin(x * 0.09) * 6 + 3 * rock()) color = night ? 0 : 2;
+      if (y > treeLine(x) + 3 * rock()) color = night ? 0 : 2;
       put(x, y, color);
     }
   }
@@ -183,7 +210,7 @@ function landscape(width: number, scene: Scene) {
   // Lakeside timber house, lit windows and jetty.
   const house = Math.floor(width * 0.67), base = horizon - 4;
   const wall = night ? 2 : evening ? 1 : 6;
-  const lamp = night || evening || muted;
+  const lamp = !scene.sunUp || evening || muted;
   rect(house - 3, base, 42, 3, 0);
   rect(house + 22, base - 21, 3, 7, 0);
   rect(house + 1, base - 10, 33, 10, night ? 1 : 3);
@@ -202,9 +229,10 @@ function landscape(width: number, scene: Scene) {
   rect(house - 24, horizon - 2, 44, 2, 0);
   for (let x = -23; x < 0; x += 7) rect(house + x, horizon - 1, 1, 3, 0);
   rect(0, horizon, width, 1, 0);
+  drawJetty(rect, life, house, horizon);
 
   // Break up the reflected mountains, windows and sky in horizontal bands.
-  const water = seeded(574);
+  const water = seeded(574), glimmer = seeded(608);
   for (let y = horizon + 1; y < height; y++) {
     const depth = y - horizon;
     const swell = Math.sin(y * 1.9) * depth / 9;
@@ -231,18 +259,19 @@ function landscape(width: number, scene: Scene) {
       const glint = night || muted ? 3 : 5;
       rect(x, y, 1 + water() * 8, 1, water() > 0.74 ? glint : night ? 1 : 2);
     }
-    if (sun && water() > 0.12) {
-      const length = 3 + water() * (depth * 0.53 + 4);
-      const x = sunX + Math.round((water() - 0.5) * (depth * 0.46 + 4));
-      rect(x - length / 2, y, length, 1, water() > 0.25 ? 6 : 5);
+    if (orb && glimmer() < 0.88 * reflection) {
+      const length = 3 + glimmer() * (depth * 0.53 + 4) * reflection;
+      const x = sunX + Math.round((glimmer() - 0.5) * (depth * 0.46 + 4));
+      rect(x - length / 2, y, length, 1, glimmer() > 0.25 ? 6 : 5);
     }
   }
-  const boat = Math.floor(width * 0.4);
-  rect(boat, 139, 18, 1, 6);
-  rect(boat + 1, 140, 16, 1, 0);
-  rect(boat + 3, 141, 12, 2, 1);
-  rect(boat + 1, 145, 9, 1, 0);
-
+  if (!life.afloat) {
+    // Moored skiff, close to the house when nobody is out on the lake.
+    rect(house - 11, horizon + 6, 19, 1, 5);
+    rect(house - 10, horizon + 7, 17, 2, 0);
+    rect(house - 8, horizon + 9, 13, 1, 1);
+    rect(house - 7, horizon + 11, 8, 1, 0);
+  }
   const grass = seeded(549);
   for (let x = 0; x < width; x++) {
     const edge = (2 * x / width - 1) ** 2;
@@ -267,18 +296,26 @@ function landscape(width: number, scene: Scene) {
   });
   pixels.forEach((value, i) => { rgba[i] = palette[value]; });
   ctx.putImageData(buffer, 0, 0);
-  return { still, sun, sunX, rgba };
+  // putImageData has copied the background. Keep a still pose in the two
+  // transition frames as well, without painting it into the animation background.
+  animateLife((x, y, w, h, color) => {
+    if (x < 0 || x + w > width) return;
+    for (let row = y; row < y + h; row++) {
+      const i = row * width + x;
+      rgba.fill(palette[color], i, i + w);
+    }
+  }, life, width, house, tick);
+  return { still, orb, sunX, reflection, colors, rgba, life, house };
 }
 
 function animate(ctx: CanvasRenderingContext2D, scene: Scene, lake: ReturnType<typeof landscape>, tick: number) {
-  const { still, sun, sunX } = lake;
+  const { still, orb, sunX, colors, reflection } = lake;
   const { width } = still;
-  const colors = sceneColors(scene);
   const random = seeded(205);
   ctx.drawImage(still, 0, 0);
   ctx.fillStyle = colors[6];
-  if (sun) {
-    for (let i = 0; i < 30; i++) {
+  if (orb) {
+    for (let i = 0; i < 30 * reflection; i++) {
       const y = 1 + Math.floor(random() * 49);
       const x = (random() - 0.5) * (y * 0.6 + 6) + Math.sin((tick + y) / 3) * 3;
       if ((tick + i) % 10 < 6) ctx.fillRect(Math.round(sunX + x), horizon + y, 2 + i % 5, 1);
@@ -288,21 +325,16 @@ function animate(ctx: CanvasRenderingContext2D, scene: Scene, lake: ReturnType<t
         const x = Math.floor(random() * width), y = Math.floor(random() * 71);
         if ((tick + i * 5) % 32 < 5) ctx.fillRect(x, y, 1, 1);
       }
-    } else if (scene.phase !== 'day') {
-      for (let i = 0; i < 4; i++) {
-        const x = (Math.floor(width * 0.27 + tick * 0.55) + i * 9) % (width + 30) - 12;
-        const y = 52 + Math.round(4 * Math.cos(i * 1.4 + tick * 0.06));
-        const flap = Math.sign(Math.cos(tick * 0.7 + i));
-        ctx.fillStyle = colors[1];
-        ctx.fillRect(x, y, 1, 1);
-        ctx.fillRect(x - 2, y - flap, 2, 1);
-        ctx.fillRect(x + 1, y - flap, 2, 1);
-      }
     }
   }
+  animateLife((x, y, w, h, color) => {
+    ctx.fillStyle = colors[color];
+    ctx.fillRect(x, y, w, h);
+  }, lake.life, width, lake.house, tick);
   if (scene.sky === 'storm' && tick > 0 && tick % 89 < 3) {
     // A short forked bolt, without flashing the entire UI.
     const x = Math.floor(width * 0.5);
+    ctx.fillStyle = colors[6];
     for (let i = 0; i < 63; i++) {
       const edge = x - Math.floor(i * 0.72) + Math.floor(i / 21) * 9;
       ctx.fillRect(edge, 20 + i, i % 21 === 20 ? 10 : 2, 1);
@@ -331,7 +363,7 @@ function animate(ctx: CanvasRenderingContext2D, scene: Scene, lake: ReturnType<t
   }
 }
 
-/** Svelte action. The terrain is rebuilt only on resize or a change of hour. */
+/** Keep the expensive still layers out of the animation loop. */
 export function weatherArt(canvas: HTMLCanvasElement, initial: Scene) {
   const ctx = canvas.getContext('2d', { alpha: false })!;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -345,13 +377,10 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Scene) {
   function render() {
     window.clearTimeout(timer);
     if (!lake) return;
-    if (!visible || document.hidden) {
-      // Resizing clears the canvas even while the WebView is hidden.
-      ctx.drawImage(lake.still, 0, 0);
-      transition = undefined;
-      return;
-    }
-    if (motion.matches) transition = undefined;
+    // Even a hidden or motion-reduced WebView needs one complete frame on
+    // resize or restore. Only visible, animated scenes schedule another tick.
+    const playing = visible && !document.hidden && !motion.matches;
+    if (!playing) transition = undefined;
     const progress = transition ? (performance.now() - transition.start) / 270 : 1;
     if (transition && progress < 1) {
       const { frame, from } = transition;
@@ -364,10 +393,12 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Scene) {
       ctx.putImageData(frame, 0, 0);
     } else {
       transition = undefined;
-      animate(ctx, scene, lake, motion.matches ? 0 : ++tick);
+      animate(ctx, scene, lake, playing ? ++tick : 0);
     }
-    const animated = lake.sun || scene.sky === 'rain' || scene.sky === 'storm' || scene.sky === 'snow';
-    if (!motion.matches && (transition || animated)) timer = window.setTimeout(render, transition ? 32 : 110);
+    const { life } = lake;
+    const animated = lake.orb || life.afloat || life.birds || life.smoke || life.activity === 'ducks' ||
+      scene.sky === 'rain' || scene.sky === 'storm' || scene.sky === 'snow';
+    if (playing && (transition || animated)) timer = window.setTimeout(render, transition ? 32 : 110);
   }
 
   function resize() {
@@ -376,7 +407,7 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Scene) {
     canvas.width = width;
     canvas.height = height;
     transition = undefined;
-    lake = landscape(width, scene);
+    lake = landscape(width, scene, tick);
     render();
   }
   function restore() {
@@ -392,12 +423,15 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Scene) {
   document.addEventListener('visibilitychange', render);
   return {
     update(next: Scene) {
-      if (scene.hour === next.hour && scene.phase === next.phase && scene.sky === next.sky && scene.progress === next.progress) return;
+      if (scene.hour === next.hour && scene.place === next.place && scene.sky === next.sky &&
+          scene.cold === next.cold && scene.heavy === next.heavy && scene.phase === next.phase &&
+          scene.sunUp === next.sunUp && scene.progress === next.progress &&
+          scene.light === next.light && scene.warmth === next.warmth) return;
       if (lake && !motion.matches && visible && (next.phase !== scene.phase || next.sky !== scene.sky)) {
         transition = { from: lake.rgba, frame: ctx.createImageData(canvas.width, height), start: performance.now() };
       } else transition = undefined;
       scene = next;
-      if (lake) lake = landscape(canvas.width, scene);
+      if (lake) lake = landscape(canvas.width, scene, tick);
       render();
     },
     destroy() {

@@ -3,7 +3,7 @@
   import { appStore } from '../../lib/stores/app.svelte';
   import type { DashboardWidgetItem } from '../../lib/types';
   import {
-    conditionAt, decodeCities, encodeCities, exampleDay, hourScene, watchForecast,
+    cityKey, conditionAt, decodeCities, encodeCities, exampleDay, hourScene, solarTime, watchForecast,
     type LiveWeather, type WeatherCities,
   } from '../../lib/weather';
   import { sceneColors, weatherArt } from '../../lib/weather-art';
@@ -47,17 +47,22 @@
   });
   const current = $derived(city ? live?.hour ?? 0 : 7);
   const hour = $derived(hover ?? pinned ?? current);
-  const now = $derived(city && hover === null && pinned === null ? live?.current : null);
-  const scene = $derived(hourScene(day ?? exampleDay, day ? hour : 22, now));
+  const follow = $derived(!!city && hover === null && pinned === null);
+  const now = $derived(follow ? live?.current : null);
+  const scene = $derived({
+    ...hourScene(day ?? exampleDay, day ? hour : 22, now, follow ? live?.minute : 0),
+    place: city && day ? `${cityKey(city)}/${day.date}` : 'demo',
+  });
   const colors = $derived(sceneColors(scene));
   const reading = $derived(now ?? day?.hours[hour]);
   const temperature = $derived(reading ? Math.round(reading.temperature) : null);
-  const condition = $derived(day ? conditionAt(day, hour, en, now) : '');
+  const condition = $derived(day ? conditionAt(day, hour, en, now, scene) : '');
   const details = $derived(`${reading?.temperature} °C` + (now?.apparent != null
     ? ` · ${t('体感', 'Feels like')} ${now.apparent} °C` : ''));
+  const sampleTime = $derived(now ? `${t('模型估算', 'Model estimate')} ${now.time}` : '');
   const name = $derived(widget.customTitle || city?.name || t('选择城市', 'Choose city'));
   const region = $derived(city?.region.split(' · ')[0].replace(/市$/, ''));
-  const clock = $derived(now?.time ?? `${String(hour).padStart(2, '0')}:00`);
+  const clock = $derived(solarTime(hour * 60 + (now && live ? live.minute : 0)));
   const mode = $derived(now ? t('当前', 'Now') : t('预报', 'Forecast'));
   const bars = $derived.by(() => {
     if (!day) return [];
@@ -112,7 +117,10 @@
           {#if now?.apparent != null}<span class="feels">{t('体感', 'Feels like')} {Math.round(now.apparent)}°</span>{/if}
         </div>
         {#if city}
-          <a href="https://open-meteo.com/" target="_blank" rel="noreferrer noopener" class="credit">Open-Meteo{now ? t(' · 模型估算', ' · Model') : ''}</a>
+          <a href="https://open-meteo.com/" target="_blank" rel="noreferrer noopener" class="credit"
+            title={sampleTime || undefined}>
+            Open-Meteo{now ? t(' · 模型估算', ' · Model') : ''}{#if now}<span class="sample">{' '}{now.time}</span>{/if}
+          </a>
         {/if}
       {/if}
     </div>
@@ -147,7 +155,22 @@
           </button>
         {/if}
         <div class="chart" style:--position={`${(hour + 0.5) * 100 / 24}%`}>
-          <div class="time" class:english={en}>{mode} {clock}</div>
+          <div class="timings" class:english={en}>
+            {#if day.sunrise !== null && day.sunset !== null}
+              {#each [day.sunrise, day.sunset] as event, index}
+                {@const label = index ? t('日落', 'Sunset') : t('日出', 'Sunrise')}
+                <span class="event">
+                  <span class="sr-only">{label} </span>
+                  <svg viewBox="0 0 16 16" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
+                    <path d="M1 13h14v1H1zM3 12v-2h1V9h1V8h6v1h1v1h1v2zM0 10h2v1H0zM14 10h2v1h-2zM2 6h2v2H2zM12 6h2v2h-2z" />
+                    <path transform={index ? 'translate(0 7) scale(1 -1)' : undefined} d="M7 0h2v1h1v1h1v2H9v3H7V4H5V2h1V1h1z" />
+                  </svg>
+                  {solarTime(event)}
+                </span>
+              {/each}
+            {/if}
+            <div class="time">{mode} {clock}</div>
+          </div>
           <div class="bars" aria-hidden="true">
             {#each bars as v, i}
               <div class="column" class:past={i < hour} class:chosen={i === hour} class:adjacent={Math.abs(i - hour) === 1}>
@@ -159,7 +182,7 @@
                 <path d="M11 0h2v2h2v3h2v3h2v3h2v4h1v3h-2v3h-3v2H7v-2H4v-3H2v-5h1v-3h2V7h2V4h2V2h2z" />
               {:else if scene.sky === 'snow'}
                 <path d="M11 0h2v5l3-3 1 2-4 4v2l6-3 1-5h2l-1 5h3v2l-5 1-4 2 4 2 5 1v2h-3l1 5h-2l-1-5-6-3v2l4 4-1 2-3-3v5h-2v-5l-3 3-1-2 4-4v-2l-6 3-1 5H2l1-5H0v-2l5-1 4-2-4-2-5-1V7h3L2 2h2l1 5 6 3V8L7 4l1-2 3 3z" />
-              {:else if scene.phase === 'night'}
+              {:else if !scene.sunUp}
                 <path d="M11 0h2v2h-2v3h-1v6h1v3h2v2h3v1h5v-1h3v2h-2v2h-2v2h-3v1H8v-1H5v-2H3v-2H1v-3H0V9h1V6h2V4h2V2h3V1h3z" />
               {:else}
                 <path d="M8 0h8v1h3v2h2v2h2v3h1v8h-1v3h-2v2h-2v2h-3v1H8v-1H5v-2H3v-2H1v-3H0V8h1V5h2V3h2V1h3z" />
@@ -172,6 +195,9 @@
           <input type="range" min="0" max="23" step="1" disabled={editing} value={hour}
             aria-label={t('逐小时气温，使用方向键选择时间', 'Hourly weather, use arrow keys to select a time')}
             aria-valuetext="{mode} {clock} · {details} · {condition}"
+            title={day.sunrise !== null && day.sunset !== null
+              ? `${t('日出', 'Sunrise')} ${solarTime(day.sunrise)} · ${t('日落', 'Sunset')} ${solarTime(day.sunset)} · ${t('城市当地时间', 'City local time')}`
+              : undefined}
             onpointermove={inspect} onpointerdown={inspect}
             onpointerleave={() => hover = null} onpointercancel={() => hover = null}
             oninput={(event) => { pinned = event.currentTarget.valueAsNumber; hover = null; }}
@@ -330,17 +356,43 @@
   /* Keep the native slider thumb aligned with the 24 column centers. */
   .chart input::-webkit-slider-thumb { appearance: none; width: calc(100% / 24); height: 100%; }
   .chart:has(input:focus-visible) { outline: 1px dashed var(--paper); outline-offset: -2px; }
-  .time {
+  .timings {
+    --pad: 3em;
     position: absolute;
-    top: 4%;
+    inset: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 24%;
     white-space: nowrap;
-    left: clamp(3em, var(--position), 100% - 3em);
-    transform: translateX(-50%);
     font-size: clamp(11px, 3.6cqw, 16px);
     line-height: 1.15;
   }
-  .time.english { left: clamp(3.9em, var(--position), 100% - 3.9em); }
+  .timings.english { --pad: 3.9em; }
+  .event {
+    display: flex;
+    align-items: center;
+    gap: .3em;
+    font-size: clamp(10px, 2.9cqw, 13px);
+    color: color-mix(in srgb, var(--past) 60%, var(--paper));
+  }
+  .event svg { width: 1.15em; }
+  @container (max-width: 275px) {
+    .sample { display: none; }
+  }
+  .time {
+    position: absolute;
+    left: clamp(var(--pad), var(--position), 100% - var(--pad));
+    transform: translateX(-50%);
+  }
+  .event ~ .time {
+    --edge: min(50%, var(--pad) + 4.25em);
+    left: clamp(var(--edge), var(--position), 100% - var(--edge));
+  }
   @container (max-width: 214px) {
+    .event { gap: .1em; }
+    .event svg { width: 1em; }
+    .timings.english .time { font-size: 10px; }
     .postcard { --clock: 80px; }
     .restore { padding: 4px; font-size: 10px; }
   }

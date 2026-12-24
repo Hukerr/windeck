@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getClockCalendar } from '../src/lib/calendar.ts';
 import { cityIndex } from '../src/lib/weather-cities.ts';
+import { animateLife, drawJetty, lakeLife } from '../src/lib/weather-life.ts';
 import {
   CITY_LIMIT, cityClock, conditionAt, currentAt, decodeCities, decodeCity, encodeCities, encodeCity,
   exampleDay, getForecast, hourScene, localCities, parseForecast, removeCity, searchCities, selectCity, skyFor,
-  watchForecast,
+  solarTime, watchForecast,
 } from '../src/lib/weather.ts';
 
 function fixture() {
@@ -141,6 +142,7 @@ test('current and hourly conditions use one request but independent temperatures
     assert.equal(url.searchParams.get('latitude'), '36.2001');
     assert.equal(url.searchParams.get('longitude'), '117.0809');
     assert.equal(url.searchParams.get('timezone'), 'auto');
+    assert.equal(url.searchParams.get('daily'), 'sunrise,sunset');
     assert.equal(url.searchParams.get('current'), 'temperature_2m,apparent_temperature,weather_code,is_day');
     assert.equal(url.searchParams.get('hourly'), 'temperature_2m,weather_code,is_day');
     return Response.json({ ...fixture(), current: sample });
@@ -190,6 +192,7 @@ test('clock boundaries, loss of connection and switching back do not mislabel ca
   };
   try {
     await tick('29');
+    assert.equal(last.minute, 29);
     assert.equal(last.current.time, '00:15');
     watcher.stop();
     watcher = watchForecast(taian, receive);
@@ -240,6 +243,152 @@ test('hourly data preserves subzero temperatures, solar times and local daylight
   const polar = { ...day, sunrise: null, sunset: null };
   assert.equal(hourScene(polar, 7).phase, 'night');
   assert.equal(hourScene(polar, 17).phase, 'day');
+});
+
+test('daylight starts and ends at the city minute even with an older or missing model sample', () => {
+  const day = parseForecast(fixture());
+  const sunrise = { ...day.hours[7], time: '07:00', daylight: false };
+  const sunset = { ...day.hours[17], time: '17:30', daylight: true };
+  assert.deepEqual([day.sunrise, day.sunset].map(solarTime), ['07:05', '17:38']);
+  for (const sample of [null, sunrise]) {
+    const before = hourScene(day, 7, sample, 4);
+    assert.equal(before.sunUp, false);
+    assert.equal(before.phase, 'dawn');
+    assert.ok(before.light > 0);
+    assert.equal(hourScene(day, 7, sample, 5).sunUp, true);
+    assert.equal(hourScene(day, 7, sample, 5).progress, 0);
+    assert.ok(hourScene(day, 7, sample, 6).progress > 0);
+  }
+  for (const sample of [null, sunset]) {
+    assert.equal(hourScene(day, 17, sample, 37).sunUp, true);
+    const after = hourScene(day, 17, sample, 38);
+    assert.equal(after.sunUp, false);
+    assert.equal(after.phase, 'dusk');
+    assert.ok(after.light > hourScene(day, 17, sample, 58).light);
+  }
+  assert.equal(hourScene(day, 7).sunUp, false);
+  assert.equal(conditionAt(day, 17, false, sunset, hourScene(day, 17, sunset, 38)), '晴夜');
+});
+
+test('the same hour changes with each date, including very short days and nights', () => {
+  const day = parseForecast(fixture());
+  const summer = { ...day, sunrise: 312, sunset: 1140 };
+  assert.equal(hourScene(summer, 6).sunUp, true);
+  assert.equal(hourScene(day, 6).sunUp, false);
+  assert.equal(hourScene(summer, 18).sunUp, true);
+  assert.equal(hourScene(day, 18).sunUp, false);
+  for (const [rise, set] of [[439, 1022], [701, 726], [5, 1435]]) {
+    const date = { ...day, sunrise: rise, sunset: set };
+    let previous = -1;
+    for (let m = 0; m < 1440; m++) {
+      const scene = hourScene(date, Math.floor(m / 60), null, m % 60);
+      assert.equal(scene.sunUp, m >= rise && m < set);
+      for (const value of [scene.progress, scene.light, scene.warmth]) assert.ok(value >= 0 && value <= 1);
+      if (scene.sunUp) {
+        assert.ok(scene.progress > previous);
+        previous = scene.progress;
+      }
+    }
+  }
+});
+
+test('missing, mismatched or invalid solar events fall back to is_day without invented times', () => {
+  for (const rise of [null, '2026-01-02T07:79', '2026-01-01T07:05', '2026-01-02T17:38', '2026-01-02T23:05']) {
+    const data = fixture();
+    data.daily.sunrise[0] = rise;
+    const day = parseForecast(data);
+    assert.equal(day.sunrise, null);
+    assert.equal(day.sunset, null);
+    assert.equal(hourScene(day, 7).sunUp, false);
+    assert.equal(hourScene(day, 17).sunUp, true);
+    assert.equal(hourScene(day, 7, { ...day.hours[7], daylight: true }).phase, 'day');
+  }
+});
+
+test('minute-aligned scene refresh does not wait for another model sample or send extra requests', async t => {
+  const start = Date.parse('2026-01-01T23:04:57Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const location = localCities('济南', false)[0];
+  const doc = new EventTarget();
+  Object.assign(globalThis, { document: doc, window: new EventTarget() });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    ...fixture(), current: { ...sample, time: '2026-01-02T07:00', weather_code: 0 },
+  }));
+  const reports = [];
+  const watcher = watchForecast(location, report => reports.push(report));
+  const scene = () => {
+    const { forecast, hour, current, minute } = reports.at(-1);
+    return hourScene(forecast, hour, current, minute);
+  };
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(scene().sunUp, false);
+    t.mock.timers.tick(2999);
+    assert.equal(scene().sunUp, false);
+    t.mock.timers.tick(1);
+    assert.equal(scene().sunUp, true);
+    assert.equal(reports.at(-1).current.time, '07:00');
+    assert.equal(fetch.mock.callCount(), 1);
+    doc.hidden = true;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    t.mock.timers.tick(60_000);
+    assert.equal(reports.at(-1).minute, 5);
+    doc.hidden = false;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(reports.at(-1).minute, 6);
+    watcher.stop();
+    t.mock.timers.tick(60_000);
+    assert.equal(reports.at(-1).minute, 6);
+  } finally {
+    watcher.stop();
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
+test('lake activities stay put across minute ticks and vary by city, date and hour', () => {
+  const scene = { ...hourScene(exampleDay, 12), place: '36.2001,117.0809/2026-12-24' };
+  const same = lakeLife({ ...scene, progress: scene.progress + 0.01 });
+  assert.deepEqual(same, lakeLife(scene));
+  for (const place of ['36.2001,117.0809/2026-12-25', '31.2304,121.4737/2026-12-24']) {
+    assert.notEqual(lakeLife({ ...scene, place }).offset, same.offset);
+  }
+  const illustrated = h => lakeLife({ ...hourScene(exampleDay, h), place: 'demo' }).activity;
+  assert.deepEqual([7, 10, 12, 14, 15, 16, 22].map(illustrated),
+    ['fishing', 'ducks', 'rowing', 'cape', 'quiet', 'umbrella', 'lamp']);
+});
+
+test('lakeside sprites stay on the pixel grid and respect weather, darkness and reduced motion', () => {
+  const activities = new Set();
+  for (const hour of [2, 7, 10, 12, 14, 16, 19, 23]) {
+    for (const code of [0, 3, 45, 61, 65, 71, 95]) {
+      const scene = hourScene(exampleDay, hour, { ...exampleDay.hours[hour], code });
+      for (const place of ['demo', '杭州', '泰安']) {
+        const life = lakeLife({ ...scene, place });
+        activities.add(life.activity);
+        if (code === 95) assert.equal(life.activity, 'quiet');
+        if (!scene.sunUp || [65, 71, 95].includes(code)) assert.equal(life.afloat, false);
+        if (!scene.sunUp || code >= 51) assert.equal(life.birds, 0);
+        if (life.activity === 'umbrella' || life.activity === 'cape') assert.equal(scene.sky, 'rain');
+        if (life.activity === 'snowman') assert.equal(scene.sky, 'snow');
+        const draw = tick => {
+          const pixels = [];
+          const rect = (...args) => {
+            assert.ok(args.every(Number.isInteger));
+            const [, y, w, h, ink] = args;
+            assert.ok(y >= 0 && y + h <= 186 && h > 0 && w > 0 && ink >= 0 && ink <= 9);
+            pixels.push(args);
+          };
+          drawJetty(rect, life, 138, 122);
+          animateLife(rect, life, 206, 138, tick);
+          return pixels;
+        };
+        assert.deepEqual(draw(0), draw(0));
+        draw(27);
+      }
+    }
+  }
+  assert.deepEqual(activities, new Set(['fishing', 'rowing', 'cape', 'umbrella', 'snowman', 'ducks', 'lamp', 'quiet']));
 });
 
 test('partial responses cannot turn missing hours or temperatures into clear 0 °C', () => {
