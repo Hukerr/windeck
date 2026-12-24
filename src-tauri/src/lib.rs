@@ -1,5 +1,7 @@
 pub mod core;
 pub mod elevation;
+#[cfg(windows)]
+mod taskbar;
 pub mod tray;
 mod weather_window;
 
@@ -1874,6 +1876,9 @@ pub fn run() {
         pending_open_route: Mutex::new(initial_open),
     };
 
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    taskbar::identify_process(&context.config().identifier);
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let target = extract_open_arg(&args);
@@ -2194,7 +2199,7 @@ pub fn run() {
             minimize_to_tray_only,
             quit_app,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building WinDeck application");
 
     app.run(|app_handle, event| {

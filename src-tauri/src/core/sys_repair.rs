@@ -256,33 +256,20 @@ fn clear_dir_best_effort_depth(dir: &Path, depth: usize) -> (u64, u64) {
     (removed, skipped)
 }
 
-fn is_explorer_running_in_current_session() -> bool {
-    let cur_sid = win_util::current_session_id();
-    win_util::list_processes_basic(false).into_iter().any(|p| {
-        if !p.name.eq_ignore_ascii_case("explorer.exe") {
-            return false;
-        }
-        match (cur_sid, win_util::process_session_id(p.pid)) {
-            (Some(a), Some(b)) => a == b,
-            _ => true,
-        }
-    })
+fn safe_icon_cache_dir(dir: &Path) -> bool {
+    is_safe_repair_clean_root(dir)
+        && dir.is_dir()
+        && !dir
+            .ancestors()
+            .skip(1)
+            .any(win_util::is_reparse_point_or_symlink)
 }
 
-pub fn rebuild_icon_cache_local() -> AppResult<SystemRepairResult> {
-    let started = Instant::now();
-    let local = std::env::var("LOCALAPPDATA")
-        .map_err(|_| AppError::System("无法读取 LOCALAPPDATA 环境变量".into()))?;
-    let local_path = PathBuf::from(&local);
-    let explorer_dir = local_path.join(r"Microsoft\Windows\Explorer");
-
-    let _ = win_util::run_hidden_oem_timeout(
-        "taskkill.exe",
-        &["/F", "/IM", "explorer.exe"],
-        Duration::from_secs(10),
-    );
-    std::thread::sleep(Duration::from_millis(600));
-
+fn clear_icon_cache_files(local_path: &Path, explorer_dir: &Path) -> (u64, u64) {
+    // Recheck after Explorer stops, including intermediate directory junctions.
+    if !safe_icon_cache_dir(local_path) || !safe_icon_cache_dir(explorer_dir) {
+        return (0, 1);
+    }
     let mut deleted = 0u64;
     let mut skipped = 0u64;
 
@@ -295,14 +282,14 @@ pub fn rebuild_icon_cache_local() -> AppResult<SystemRepairResult> {
         }
     }
 
-    if let Ok(rd) = std::fs::read_dir(&explorer_dir) {
+    if let Ok(rd) = std::fs::read_dir(explorer_dir) {
         for ent in rd.flatten() {
             let p = ent.path();
             if win_util::is_reparse_point_or_symlink(&p) {
                 continue;
             }
             let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
-            if (name.starts_with("iconcache") || name.starts_with("thumbcache"))
+            if (name.starts_with("iconcache_") || name.starts_with("thumbcache_"))
                 && name.ends_with(".db")
             {
                 if std::fs::remove_file(&p).is_ok() {
@@ -314,25 +301,58 @@ pub fn rebuild_icon_cache_local() -> AppResult<SystemRepairResult> {
         }
     }
 
-    // Wait briefly to see if Winlogon AutoRestartShell already relaunched Explorer;
-    // otherwise relaunch strictly at Medium Integrity Level (never elevated Explorer!).
-    std::thread::sleep(Duration::from_millis(400));
-    let mut exit_code = 0i32;
-    let shell_note = if is_explorer_running_in_current_session() {
-        "检测到系统已自动重新拉起 explorer.exe（避免重复弹出窗口）".to_string()
-    } else {
-        match win_util::launch_explorer_medium_il() {
-            Ok(()) => "已以标准权限 (Medium IL) 重新拉起 explorer.exe".to_string(),
-            Err(e) => {
-                exit_code = 1;
-                format!("警告：自动重启 explorer.exe 失败（{e}），请按 Ctrl+Shift+Esc 打开任务管理器运行 explorer.exe")
-            }
-        }
+    (deleted, skipped)
+}
+
+#[cfg(windows)]
+fn icon_cache_root() -> AppResult<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+
+    // An elevated repair must not trust an inherited LOCALAPPDATA override.
+    unsafe {
+        let raw = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None)
+            .map_err(|e| AppError::System(format!("无法获取本地应用数据目录（{e}）")))?;
+        let root = std::ffi::OsString::from_wide(raw.as_wide());
+        CoTaskMemFree(Some(raw.0.cast()));
+        Ok(PathBuf::from(root))
+    }
+}
+
+#[cfg(not(windows))]
+fn icon_cache_root() -> AppResult<PathBuf> {
+    Err(AppError::System("仅支持 Windows 平台".into()))
+}
+
+pub fn rebuild_icon_cache_local() -> AppResult<SystemRepairResult> {
+    let started = Instant::now();
+    let local_path = icon_cache_root()?;
+    let explorer_dir = local_path.join(r"Microsoft\Windows\Explorer");
+    if !safe_icon_cache_dir(&local_path) || !safe_icon_cache_dir(&explorer_dir) {
+        return Err(AppError::System(
+            "无法确认本机图标缓存目录，已取消重启资源管理器".into(),
+        ));
+    }
+
+    let mut counts = None;
+    let restart = win_util::restart_explorer(|| {
+        counts = Some(clear_icon_cache_files(&local_path, &explorer_dir));
+    });
+    let (exit_code, shell_note) = match restart {
+        Ok(win_util::ExplorerRestart::Automatic) => (0, "系统已自动恢复桌面和任务栏".to_string()),
+        Ok(win_util::ExplorerRestart::Launched) => (
+            0,
+            "已使用普通用户权限重启 explorer.exe，桌面和任务栏已恢复".to_string(),
+        ),
+        Err(e) if counts.is_none() => return Err(e),
+        Err(e) => (1, format!("警告：{e}")),
     };
+    let (deleted, skipped) = counts.unwrap_or_default();
 
     let elapsed = started.elapsed().as_secs();
     let summary = if exit_code != 0 {
-        format!("已清理 {deleted} 个缓存文件，但重新拉起桌面失败（请手动在任务管理器运行 explorer.exe）")
+        format!("已清理 {deleted} 个缓存文件，尚未确认桌面恢复。若桌面仍未出现，请在任务管理器中运行 explorer.exe")
     } else {
         format!(
             "已重启桌面并清理 {deleted} 个图标/缩略图缓存文件{}",
@@ -2210,6 +2230,62 @@ mod tests {
         assert_eq!(name, "VIDEO_TDR_FAILURE");
         assert!(advice.contains("显卡"));
         assert_eq!(extract_suspected_module(sample).as_deref(), Some("nvlddmkm.sys"));
+    }
+
+    #[test]
+    fn icon_cache_cleanup_only_removes_cache_databases() {
+        let root = std::env::temp_dir().join(format!("windeck-icons-{}", uuid::Uuid::new_v4()));
+        let explorer = root.join("Explorer");
+        std::fs::create_dir_all(&explorer).unwrap();
+        std::fs::write(root.join("IconCache.db"), []).unwrap();
+        for name in [
+            "ICONCACHE_16.DB",
+            "thumbcache_32.db",
+            "index.db",
+            "iconcache_16.bak",
+            "iconcachebackup.db",
+            "thumbcacheNotes.db",
+        ] {
+            std::fs::write(explorer.join(name), []).unwrap();
+        }
+        assert_eq!(clear_icon_cache_files(&root, &explorer), (3, 0));
+        assert!(!root.join("IconCache.db").exists());
+        assert!(explorer.join("index.db").exists());
+        assert!(explorer.join("iconcache_16.bak").exists());
+        assert!(explorer.join("iconcachebackup.db").exists());
+        assert!(explorer.join("thumbcacheNotes.db").exists());
+        assert_eq!(clear_icon_cache_files(&root, &explorer), (0, 0));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn icon_cache_cleanup_skips_redirected_parent() {
+        let root = std::env::temp_dir().join(format!("wd-icons-{}", uuid::Uuid::new_v4()));
+        let real = root.join("real");
+        let link = root.join("redirect");
+        let explorer = real.join("Explorer");
+        std::fs::create_dir_all(&explorer).unwrap();
+        let keep = explorer.join("iconcache_16.db");
+        std::fs::write(&keep, b"keep").unwrap();
+        let result = win_util::run_hidden_oem(
+            "cmd.exe",
+            &[
+                "/C",
+                "mklink",
+                "/J",
+                &link.to_string_lossy(),
+                &real.to_string_lossy(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(result.code, 0);
+        let redirected = link.join("Explorer");
+        assert!(!safe_icon_cache_dir(&redirected));
+        assert_eq!(clear_icon_cache_files(&root, &redirected), (0, 1));
+        assert!(keep.is_file());
+        std::fs::remove_dir(link).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

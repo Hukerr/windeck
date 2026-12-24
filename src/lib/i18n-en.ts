@@ -1467,11 +1467,11 @@ const EXACT: Record<string, string> = {
   '约 15–30 秒': '~15–30s',
   '· 需管理员': '· Admin',
   '重建图标与缩略图缓存': 'Rebuild Icon & Thumbnail Cache',
-  '桌面快捷方式变成白纸、图片不显示缩略图时点这个。会瞬间重启一下桌面任务栏，几秒钟恢复。':
-    'Fixes blank desktop icons or missing image thumbnails by clearing caches and briefly restarting Explorer.',
+  '修复空白图标或缺失的缩略图。重启资源管理器时，桌面和任务栏会短暂消失。WinDeck 会检查两者是否恢复。':
+    'Fixes blank icons or missing thumbnails. The desktop and taskbar briefly disappear while Explorer restarts. WinDeck checks that both return.',
   '删除 IconCache.db / iconcache_*.db / thumbcache_*.db 并以标准权限重启 explorer.exe':
     'Delete IconCache.db / iconcache_*.db / thumbcache_*.db and restart explorer.exe at Medium IL',
-  '约 3 秒 · 免管理员': '~3s · No Admin',
+  '约 3–20 秒 · 免管理员': '~3–20s · No Admin',
   '高频急救': 'Quick Fix',
   '系统映像快速体检': 'DISM Quick Health Check',
   '只读检查 Windows 系统底层组件有没有损坏标记，不改动任何文件。':

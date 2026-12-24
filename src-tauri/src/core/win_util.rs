@@ -1108,257 +1108,28 @@ pub fn current_user_sid_string() -> Option<String> {
     }
 }
 
-/// Launches `exe_path` strictly at Medium Integrity Level (standard user token), even when
-/// the current process is elevated as Administrator. Never falls back to spawning an elevated shell.
-pub fn launch_process_medium_il(exe_path: &Path, args: Option<&str>) -> AppResult<()> {
-    if !crate::core::system_info::is_current_process_elevated() {
-        let mut cmd = std::process::Command::new(exe_path);
-        if let Some(a) = args.map(str::trim).filter(|s| !s.is_empty()) {
-            #[cfg(windows)]
-            cmd.raw_arg(a);
-            #[cfg(not(windows))]
-            cmd.arg(a);
-        }
-        cmd.spawn()
-            .map_err(|e| AppError::System(format!("启动进程失败 ({}): {e}", exe_path.display())))?;
-        return Ok(());
-    }
+#[cfg(windows)]
+mod medium_il;
 
-    #[cfg(windows)]
-    {
-        use std::ffi::c_void;
-        use std::mem::{size_of, zeroed};
+#[cfg(windows)]
+mod explorer;
+#[cfg(windows)]
+pub(crate) use explorer::restart_explorer;
 
-        use windows::core::{PCWSTR, PWSTR};
-        use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL, LUID};
-        use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
-        use windows::Win32::Security::{
-            AdjustTokenPrivileges, CreateRestrictedToken, DuplicateTokenEx, GetTokenInformation,
-            LookupPrivilegeValueW, SecurityImpersonation, SetTokenInformation, TokenIntegrityLevel,
-            TokenLinkedToken, TokenPrimary, LUA_TOKEN, LUID_AND_ATTRIBUTES, PSID,
-            SE_PRIVILEGE_ENABLED, SID_AND_ATTRIBUTES, TOKEN_ADJUST_DEFAULT,
-            TOKEN_ADJUST_PRIVILEGES, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY,
-            TOKEN_DUPLICATE, TOKEN_LINKED_TOKEN, TOKEN_MANDATORY_LABEL, TOKEN_PRIVILEGES,
-            TOKEN_QUERY,
-        };
-        const SE_GROUP_INTEGRITY_ATTR: u32 = 0x0000_0020;
-        use windows::Win32::System::Threading::{
-            CreateProcessWithTokenW, GetCurrentProcess, OpenProcess, OpenProcessToken,
-            CREATE_DEFAULT_ERROR_MODE, CREATE_PROCESS_LOGON_FLAGS,
-            PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
-        };
-        use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
-
-        struct OwnedHandle(HANDLE);
-        impl Drop for OwnedHandle {
-            fn drop(&mut self) {
-                if !self.0.is_invalid() && !self.0 .0.is_null() {
-                    unsafe {
-                        let _ = CloseHandle(self.0);
-                    }
-                }
-            }
-        }
-
-        let spawn_with_primary_token = |primary: HANDLE| -> Result<(), windows::core::Error> {
-            let app_w = to_wide(&exe_path.to_string_lossy());
-            let mut cmd_w: Vec<u16> = match args.map(str::trim).filter(|s| !s.is_empty()) {
-                Some(a) => to_wide(&format!("\"{}\" {a}", exe_path.display())),
-                None => Vec::new(),
-            };
-            let cmd_ptr = if cmd_w.is_empty() {
-                PWSTR::null()
-            } else {
-                PWSTR(cmd_w.as_mut_ptr())
-            };
-            let mut si: STARTUPINFOW = unsafe { zeroed() };
-            si.cb = size_of::<STARTUPINFOW>() as u32;
-            let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
-            unsafe {
-                CreateProcessWithTokenW(
-                    primary,
-                    CREATE_PROCESS_LOGON_FLAGS(0),
-                    PCWSTR(app_w.as_ptr()),
-                    cmd_ptr,
-                    CREATE_DEFAULT_ERROR_MODE,
-                    None,
-                    PCWSTR::null(),
-                    &si,
-                    &mut pi,
-                )?;
-                let _ = CloseHandle(pi.hThread);
-                let _ = CloseHandle(pi.hProcess);
-            }
-            Ok(())
-        };
-
-        let mut self_tok = HANDLE::default();
-        unsafe {
-            OpenProcessToken(
-                GetCurrentProcess(),
-                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_PRIVILEGES,
-                &mut self_tok,
-            )
-        }
-        .map_err(|e| AppError::System(format!("无法打开当前进程令牌: {e}")))?;
-        let self_tok = OwnedHandle(self_tok);
-
-        // Best-effort enable SeImpersonatePrivilege required by CreateProcessWithTokenW.
-        let priv_w = to_wide("SeImpersonatePrivilege");
-        let mut luid = LUID::default();
-        if unsafe { LookupPrivilegeValueW(PCWSTR::null(), PCWSTR(priv_w.as_ptr()), &mut luid) }
-            .is_ok()
-        {
-            let tp = TOKEN_PRIVILEGES {
-                PrivilegeCount: 1,
-                Privileges: [LUID_AND_ATTRIBUTES {
-                    Luid: luid,
-                    Attributes: SE_PRIVILEGE_ENABLED,
-                }],
-            };
-            unsafe {
-                let _ = AdjustTokenPrivileges(self_tok.0, false, Some(&tp), 0, None, None);
-            }
-        }
-
-        let dup_access = TOKEN_ASSIGN_PRIMARY
-            | TOKEN_DUPLICATE
-            | TOKEN_QUERY
-            | TOKEN_ADJUST_DEFAULT
-            | TOKEN_ADJUST_SESSIONID;
-
-        // Strategy 1: UAC split-token linked Medium-IL user token (works even when explorer.exe is dead).
-        let mut linked = TOKEN_LINKED_TOKEN::default();
-        let mut ret_len = 0u32;
-        if unsafe {
-            GetTokenInformation(
-                self_tok.0,
-                TokenLinkedToken,
-                Some((&mut linked as *mut TOKEN_LINKED_TOKEN).cast::<c_void>()),
-                size_of::<TOKEN_LINKED_TOKEN>() as u32,
-                &mut ret_len,
-            )
-        }
-        .is_ok()
-            && !linked.LinkedToken.is_invalid()
-            && !linked.LinkedToken.0.is_null()
-        {
-            let linked_guard = OwnedHandle(linked.LinkedToken);
-            let mut primary = HANDLE::default();
-            if unsafe {
-                DuplicateTokenEx(
-                    linked_guard.0,
-                    dup_access,
-                    None,
-                    SecurityImpersonation,
-                    TokenPrimary,
-                    &mut primary,
-                )
-            }
-            .is_ok()
-            {
-                let primary_guard = OwnedHandle(primary);
-                if spawn_with_primary_token(primary_guard.0).is_ok() {
-                    return Ok(());
-                }
-            }
-        }
-
-        // Strategy 2: Duplicate existing Explorer shell token (when shell window is alive).
-        let shell_hwnd = unsafe { GetShellWindow() };
-        if !shell_hwnd.0.is_null() {
-            let mut shell_pid = 0u32;
-            unsafe { GetWindowThreadProcessId(shell_hwnd, Some(&mut shell_pid)) };
-            if shell_pid > 4 {
-                if let Ok(shell_proc) =
-                    unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, shell_pid) }
-                {
-                    let shell_proc_guard = OwnedHandle(shell_proc);
-                    let mut shell_tok = HANDLE::default();
-                    if unsafe {
-                        OpenProcessToken(
-                            shell_proc_guard.0,
-                            TOKEN_DUPLICATE | TOKEN_QUERY,
-                            &mut shell_tok,
-                        )
-                    }
-                    .is_ok()
-                    {
-                        let shell_tok_guard = OwnedHandle(shell_tok);
-                        let mut primary = HANDLE::default();
-                        if unsafe {
-                            DuplicateTokenEx(
-                                shell_tok_guard.0,
-                                dup_access,
-                                None,
-                                SecurityImpersonation,
-                                TokenPrimary,
-                                &mut primary,
-                            )
-                        }
-                        .is_ok()
-                        {
-                            let primary_guard = OwnedHandle(primary);
-                            if spawn_with_primary_token(primary_guard.0).is_ok() {
-                                return Ok(());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Strategy 3: Create LUA restricted token lowered to Medium IL (S-1-16-8192).
-        let mut restricted = HANDLE::default();
-        unsafe {
-            CreateRestrictedToken(self_tok.0, LUA_TOKEN, None, None, None, &mut restricted)
-        }
-        .map_err(|e| AppError::System(format!("创建降权令牌失败: {e}")))?;
-        let restricted_guard = OwnedHandle(restricted);
-
-        let med_sid_w = to_wide("S-1-16-8192");
-        let mut med_sid = PSID::default();
-        unsafe { ConvertStringSidToSidW(PCWSTR(med_sid_w.as_ptr()), &mut med_sid) }
-            .map_err(|e| AppError::System(format!("构造 Medium IL SID 失败: {e}")))?;
-
-        let label = TOKEN_MANDATORY_LABEL {
-            Label: SID_AND_ATTRIBUTES {
-                Sid: med_sid,
-                Attributes: SE_GROUP_INTEGRITY_ATTR,
-            },
-        };
-        let set_res = unsafe {
-            SetTokenInformation(
-                restricted_guard.0,
-                TokenIntegrityLevel,
-                (&label as *const TOKEN_MANDATORY_LABEL).cast::<c_void>(),
-                size_of::<TOKEN_MANDATORY_LABEL>() as u32,
-            )
-        };
-        unsafe {
-            let _ = LocalFree(HLOCAL(med_sid.0));
-        }
-        set_res.map_err(|e| AppError::System(format!("设置 Medium IL 失败: {e}")))?;
-
-        spawn_with_primary_token(restricted_guard.0).map_err(|e| {
-            AppError::System(format!(
-                "无法以标准权限 (Medium IL) 启动 {}: {e}",
-                exe_path.display()
-            ))
-        })
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (exe_path, args);
-        Err(AppError::System("仅支持 Windows 平台".into()))
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExplorerRestart {
+    Automatic,
+    Launched,
 }
 
-/// Launches `explorer.exe` at Medium Integrity Level (never spawning a High-IL Admin Explorer shell).
-pub fn launch_explorer_medium_il() -> AppResult<()> {
-    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let explorer = Path::new(&sys_root).join("explorer.exe");
-    launch_process_medium_il(&explorer, None)
+#[cfg(not(windows))]
+pub(crate) fn restart_explorer(_while_stopped: impl FnOnce()) -> AppResult<ExplorerRestart> {
+    Err(AppError::System("仅支持 Windows 平台".into()))
+}
+
+#[cfg(windows)]
+pub fn launch_process_medium_il(exe_path: &Path, args: Option<&str>) -> AppResult<()> {
+    medium_il::Launcher::prepare(explorer::shell_pid())?.launch(exe_path, args)
 }
 
 #[derive(Debug, Clone)]

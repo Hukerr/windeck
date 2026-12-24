@@ -103,7 +103,7 @@ pub(crate) fn remember(app: &AppHandle, open: bool) {
 }
 
 fn build_hidden(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
+    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("WinDeck · Weather")
         .inner_size(WIDTH, HEIGHT)
         .decorations(false)
@@ -118,7 +118,10 @@ fn build_hidden(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .additional_browser_args(tray::LEAN_WEBVIEW2_ARGS)
         .focused(false)
         .visible(false)
-        .build()
+        .build()?;
+    #[cfg(windows)]
+    crate::taskbar::install(&win, crate::taskbar::Role::Weather)?;
+    Ok(win)
 }
 
 fn show(app: &AppHandle, saved: Option<(i32, i32)>, drag: bool) -> tauri::Result<()> {
@@ -297,6 +300,16 @@ mod tests {
         assert!(!win.is_visible().unwrap());
         assert!(!win.is_decorated().unwrap());
         assert!(!win.is_resizable().unwrap());
+        let hwnd = windows::Win32::Foundation::HWND(win.hwnd().unwrap().0.cast());
+        crate::taskbar::assert_window_icons(hwnd);
+        {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                GetWindowLongW, GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+            };
+            let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+            assert_eq!(style & WS_EX_APPWINDOW.0, 0);
+            assert_ne!(style & WS_EX_TOOLWINDOW.0, 0);
+        }
         let started = Instant::now();
         let data = loop {
             app.run_iteration(|_, _| {});

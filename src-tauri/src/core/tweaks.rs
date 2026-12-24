@@ -360,90 +360,9 @@ fn write_classic_terminal_menu(enabled: bool) -> AppResult<()> {
     Ok(())
 }
 
-/// Safely restarts `explorer.exe` strictly in the current Windows session and NEVER spawns an
-/// elevated High-IL Explorer shell:
-/// 1. Terminates only `explorer.exe` PIDs belonging to `current_session_id()` (protecting other users' sessions).
-/// 2. Waits up to 6 seconds for Winlogon `AutoRestartShell` to recreate Medium-IL `Shell_TrayWnd`.
-/// 3. Falls back to `win_util::launch_explorer_medium_il()` (never raw `Command::new("explorer.exe")`).
+/// Use the same checked, current-session restart as icon cache repair.
 pub fn restart_explorer_safely() -> AppResult<()> {
-    #[cfg(windows)]
-    {
-        use std::collections::HashSet;
-        use std::time::{Duration, Instant};
-        use windows::core::PCWSTR;
-        use windows::Win32::Foundation::CloseHandle;
-        use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
-        use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
-
-        let my_session = crate::core::win_util::current_session_id();
-        let old_pids: HashSet<u32> = crate::core::win_util::list_processes_basic(false)
-            .into_iter()
-            .filter(|p| {
-                p.name.eq_ignore_ascii_case("explorer.exe")
-                    && match my_session {
-                        Some(sid) => crate::core::win_util::process_session_id(p.pid) == Some(sid),
-                        None => true,
-                    }
-            })
-            .map(|p| p.pid)
-            .collect();
-
-        for &pid in &old_pids {
-            if let Ok(h) = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) } {
-                unsafe {
-                    let _ = TerminateProcess(h, 1);
-                    let _ = CloseHandle(h);
-                }
-            }
-        }
-
-        let auto_restart = crate::core::win_util::reg::read_dword(
-            RegHive::Hklm,
-            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon",
-            "AutoRestartShell",
-            false,
-        )
-        .unwrap_or(1)
-            != 0;
-        let wait_ms = if auto_restart { 6_000 } else { 500 };
-
-        let tray_cls = crate::core::win_util::to_wide("Shell_TrayWnd");
-        let deadline = Instant::now() + Duration::from_millis(wait_ms);
-        let mut restarted = false;
-
-        while Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(150));
-            let has_new_proc = crate::core::win_util::list_processes_basic(false)
-                .into_iter()
-                .any(|p| {
-                    p.name.eq_ignore_ascii_case("explorer.exe")
-                        && !old_pids.contains(&p.pid)
-                        && match my_session {
-                            Some(sid) => {
-                                crate::core::win_util::process_session_id(p.pid) == Some(sid)
-                            }
-                            None => true,
-                        }
-                });
-            let tray_ready = unsafe { FindWindowW(PCWSTR(tray_cls.as_ptr()), PCWSTR::null()) }
-                .is_ok_and(|h| !h.0.is_null());
-            if has_new_proc && tray_ready {
-                restarted = true;
-                break;
-            }
-        }
-
-        if !restarted {
-            // Strictly launch at Medium IL even when WinDeck itself is elevated.
-            crate::core::win_util::launch_explorer_medium_il()?;
-            std::thread::sleep(Duration::from_millis(400));
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        Err(AppError::System("仅支持 Windows".into()))
-    }
+    crate::core::win_util::restart_explorer(|| {}).map(|_| ())
 }
 
 pub fn read_appearance_tweaks() -> AppearanceTweaks {
