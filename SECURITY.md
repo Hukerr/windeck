@@ -2,7 +2,23 @@
 
 ## Supported Versions
 
-Security fixes and signed releases are provided for the latest release on the `main` branch (`v0.1.x`).
+Security fixes target the latest release. Check each release's signing status. The v0.1.34 Windows binaries are unsigned.
+
+## Defender report
+
+**v0.1.34** — A verification scan of the [public build](https://github.com/Hukerr/windeck/actions/runs/51614950408) on 2026-12-24 detected [`Program:Win32/Contebrew.A!ml`](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=Program%3AWin32%2FContebrew.A!ml&ThreatID=251873) in the installed application file. Defender recorded detection and quarantine events 1116 and 1117. The file was scanned after extraction without running it.
+
+| File scanned | SHA-256 | Result with Defender intelligence 1.467.149.0 |
+| --- | --- | --- |
+| `WinDeck-0.1.34-x64-setup.exe` | `58a924bbe51f3494d3a25eb47e35a7b08dbcf3d288e8491a35a234a5dd878414` | No detection in this scan |
+| `windeck.exe` inside that installer | `36112cf94f850919658ecd7ebfc564fd7a648893c798774936a2b7b3bd79aba9` | Quarantined |
+| `WinDeck-0.1.34-x64-portable.exe` | `c4ed20f243df2f5eaa4213a83c5e4cfa4553cd9634dd7641bcd03a4624f3c306` | No detection in this scan |
+
+The cause is unresolved. Matching hashes establish file identity only. [SmartScreen reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) and Defender malware detections are separate checks.
+
+- **用户处理**　请暂缓安装或升级，保留隔离，不要关闭防护或添加排除项。若已运行，请更新安全情报并进行完整扫描。打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，记录威胁名、受影响的文件名、版本及检测时间。分享截图前遮住用户名和完整路径。
+- **If affected** — Postpone installation and upgrades. Keep the file quarantined and protection enabled. Avoid exclusions. If you ran it, update security intelligence and run a full scan. In Windows Security, open **Virus & threat protection → Protection history**. Record the detection name, affected filename, version and time. Redact usernames and private paths.
+- **Maintainers** — Pause distribution while reviewing the exact affected build. Check the source, dependencies and provenance. Request [Microsoft analysis](https://www.microsoft.com/en-us/wdsi/filesubmission) of the specific detected file, with the hash, engine, intelligence version and detection name. Recheck the final distribution files after review.
 
 ## Privacy & Local-First Guarantee
 
@@ -16,9 +32,25 @@ Security fixes and signed releases are provided for the latest release on the `m
 
 ## Code Signing Policy
 
-- Official binary releases built on GitHub-hosted runners are intended to be signed through SignPath Foundation.
+- The release workflow builds candidates on GitHub-hosted runners. SignPath requires project approval and credentials. Configure signing for the installed application itself as well as the installer and portable file. Signing establishes publisher identity and file integrity.
 - **Committers, Reviewers, and Approvers**: Repository maintainer [@Hukerr](https://github.com/Hukerr).
 - No third-party proprietary binaries or kernel drivers (such as WinRing0) are bundled or signed.
+
+## Windows release checks
+
+Use a trusted, isolated Windows machine with Defender in normal mode, real-time protection, a readable Defender operational log, security intelligence updated in the last 48 hours, PowerShell 7.3+ and 7-Zip in Program Files. Use staging copies of the two final, versioned files. Defender may quarantine files. The script never launches a candidate or changes protection settings.
+
+```powershell
+# Check a signed candidate against its existing SHA256SUMS.txt.
+pwsh -NoProfile -File ./scripts/Test-WindowsRelease.ps1 -Directory ./dist-signed -RequireSigned
+
+# Review a build-only candidate locally. Write a missing manifest after successful scans.
+pwsh -NoProfile -File ./scripts/Test-WindowsRelease.ps1 -Directory ./dist-unsigned -WriteManifest
+```
+
+The version defaults to `package.json`. All three scans must report a clean result. The script also checks for matching Defender events, missing files, changed hashes and invalid signatures. It stops on unknown scanner output, including unsupported localizations. An unresolved detection still requires review even if a later scan passes.
+
+The build-only workflow produces **unverified** artifacts. A manual release needs a separate review of the final files. Automated release uploads require the release signing policy, matching valid signing certificates on all three executables, a matching manifest and a successful Defender check of the same artifact ID. The default hosted [Windows image](https://github.com/actions/runner-images/blob/main/images/windows/scripts/build/Configure-WindowsDefender.ps1) can have Defender disabled. For automated uploads, set `WINDECK_SCAN_RUNNER` to the label of a trusted, isolated Windows runner with active protection. A missing or inactive scanner blocks the upload.
 
 ## Reporting a Vulnerability
 

@@ -1,4 +1,4 @@
-name: Release (Signed via SignPath)
+name: Windows release candidates and verified uploads
 
 on:
   workflow_dispatch:
@@ -16,13 +16,13 @@ on:
           - release-signing
           - test-signing
       publish_release:
-        description: 'Upload final artifacts to GitHub Release'
+        description: 'Verify signed files on a protected Windows runner before uploading to a release'
         required: false
         default: false
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-unsigned:
@@ -39,11 +39,22 @@ jobs:
 
       - name: Resolve version & tag
         id: meta
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+          PUBLISH: ${{ inputs.publish_release }}
+          POLICY: ${{ inputs.signing_policy }}
+          HAS_SIGNPATH: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
         shell: pwsh
         run: |
           $pkg = Get-Content -Raw package.json | ConvertFrom-Json
           $ver = $pkg.version
-          $tag = if ('${{ inputs.tag }}'.Trim()) { '${{ inputs.tag }}'.Trim() } else { "v$ver" }
+          $tag = "v$ver"
+          if ($ver -notmatch '^\d+\.\d+\.\d+$' -or ($env:REQUESTED_TAG -and $env:REQUESTED_TAG.Trim() -cne $tag)) {
+            throw 'Release tag must match the package version.'
+          }
+          if ($env:PUBLISH -eq 'true' -and ($env:POLICY -ne 'release-signing' -or $env:HAS_SIGNPATH -ne 'true')) {
+            throw 'Publishing requires release signing. Build-only artifacts are for review.'
+          }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
@@ -69,6 +80,10 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Test release safeguards
+        shell: pwsh
+        run: ./tests/windows-release.test.ps1
+
       - name: Quality gates (check + Rust unit tests)
         run: |
           pnpm check
@@ -93,6 +108,11 @@ jobs:
           $ver = '${{ steps.meta.outputs.version }}'
           Copy-Item -Force "src-tauri\target\release\windeck.exe" "dist-unsigned\WinDeck-${ver}-x64-portable.exe"
 
+      - name: Mark build-only artifacts as unverified
+        shell: pwsh
+        run: |
+          'Build artifacts are unverified. Before manual distribution, run scripts/Test-WindowsRelease.ps1 on the final packages on protected Windows. See SECURITY.md.' >> $env:GITHUB_STEP_SUMMARY
+
       - name: Upload unsigned NSIS installer artifact
         id: upload-setup
         uses: actions/upload-artifact@v4
@@ -114,6 +134,8 @@ jobs:
     needs: build-unsigned
     if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
     runs-on: windows-latest
+    outputs:
+      bundle_id: ${{ steps.bundle.outputs.artifact-id }}
     steps:
       - name: Submit NSIS installer to SignPath
         uses: signpath/github-action-submit-signing-request@v3
@@ -150,22 +172,59 @@ jobs:
           Get-Content dist-signed\SHA256SUMS.txt
 
       - name: Upload signed release bundle artifact
+        id: bundle
         uses: actions/upload-artifact@v4
         with:
           name: windeck-signed-release-${{ needs.build-unsigned.outputs.tag }}
           path: dist-signed/*
           retention-days: 14
 
-      - name: Publish signed artifacts to GitHub Release
-        if: ${{ inputs.publish_release == true }}
+  # Hosted build images can have Defender in passive mode. In that case the
+  # build artifacts remain available for review but cannot be published here.
+  verify-release:
+    if: ${{ inputs.publish_release }}
+    needs: [build-unsigned, sign-and-checksum]
+    runs-on: ${{ vars.WINDECK_SCAN_RUNNER || 'windows-latest' }}
+    timeout-minutes: 15
+    steps:
+      - name: Require a specific release artifact
+        shell: pwsh
+        env:
+          BUNDLE_ID: ${{ needs.sign-and-checksum.outputs.bundle_id }}
+        run: |
+          if ($env:BUNDLE_ID -notmatch '^[0-9]+$') { throw 'Missing release artifact ID.' }
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.sign-and-checksum.outputs.bundle_id }}
+          merge-multiple: true
+          path: dist-signed
+      - name: Verify signatures, hashes and Defender scans including the embedded EXE
+        shell: pwsh
+        run: ./scripts/Test-WindowsRelease.ps1 -Directory dist-signed -RequireSigned
+
+  publish:
+    needs: [build-unsigned, sign-and-checksum, verify-release]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.sign-and-checksum.outputs.bundle_id }}
+          merge-multiple: true
+          path: dist-signed
+      - name: Upload verified release files without replacing published assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build-unsigned.outputs.tag }}
+          VERSION: ${{ needs.build-unsigned.outputs.version }}
         shell: pwsh
         run: |
-          $tag = '${{ needs.build-unsigned.outputs.tag }}'
-          $ver = '${{ needs.build-unsigned.outputs.version }}'
-          gh release upload $tag `
-            "dist-signed\WinDeck-${ver}-x64-setup.exe" `
-            "dist-signed\WinDeck-${ver}-x64-portable.exe" `
-            "dist-signed\SHA256SUMS.txt" `
-            --clobber
+          gh release upload $env:RELEASE_TAG `
+            "dist-signed\WinDeck-${env:VERSION}-x64-setup.exe" `
+            "dist-signed\WinDeck-${env:VERSION}-x64-portable.exe" `
+            "dist-signed\SHA256SUMS.txt"

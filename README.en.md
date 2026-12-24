@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Security notice for v0.1.34**  Microsoft Defender quarantined the `windeck.exe` inside the installer during a verification scan. Postpone installation and upgrades, and keep detected files quarantined. [Detection details and guidance](./SECURITY.md#defender-report)
+
 <div align="center">
 
 <a href="https://github.com/Hukerr/windeck/releases/latest">
@@ -351,7 +354,7 @@ Open **Performance & Cleanup → Memory Monitor, Leak Diagnosis & Cleanup** or r
 
 ## Download and Quick Start
 
-Grab the latest release (**`v0.1.34`**, requires **Windows 11 x64**, reuses built-in WebView2) from [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest).
+[v0.1.34 release record](https://github.com/Hukerr/windeck/releases/tag/v0.1.34) for Windows 11 x64 with built-in WebView2. Postpone installation and upgrades during review. Use the file details below for identification.
 
 | Artifact | Description | Size (`v0.1.34`) | Best For |
 | --- | --- | ---: | --- |
@@ -359,7 +362,7 @@ Grab the latest release (**`v0.1.34`**, requires **Windows 11 x64**, reuses buil
 | **`WinDeck-0.1.34-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `10.57 MiB` | Portable / pinned taskbar users |
 | **`SHA256SUMS.txt`** | SHA-256 verification manifest for all release artifacts | `193 B` | Integrity verification |
 
-> The v0.1.34 binaries are currently unsigned, so Windows may show a SmartScreen warning. Verify the downloaded files with `SHA256SUMS.txt`.
+> v0.1.34 is unsigned. A SHA-256 match only confirms that the file matches the manifest. Keep detected files quarantined and check **Windows Security → Virus & threat protection → Protection history**. [See the guidance](./SECURITY.md#defender-report).
 
 ### CLI Launch & Deep Links
 

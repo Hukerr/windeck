@@ -1,3 +1,6 @@
+> [!WARNING]
+> **v0.1.34 安全提醒**　Microsoft Defender 已在一次复测中隔离安装包内的 `windeck.exe`。建议暂缓安装和升级，保留隔离状态。[查看检测记录与处理方法](./SECURITY.md#defender-report)
+
 <div align="center">
 
 <a href="https://github.com/Hukerr/windeck/releases/latest">
@@ -351,7 +354,7 @@
 
 ## 下载与快速上手
 
-前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.34`**，需 **Windows 11 x64**，复用系统内置 WebView2）。
+[v0.1.34 发布记录](https://github.com/Hukerr/windeck/releases/tag/v0.1.34)（Windows 11 x64，使用系统内置 WebView2）。复核完成前建议暂缓安装和升级。以下文件信息供核对。
 
 | 分发包 | 说明 | 体积 (`v0.1.34`) | 推荐人群 |
 | --- | --- | ---: | --- |
@@ -359,7 +362,7 @@
 | **`WinDeck-0.1.34-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `10.57 MiB` | 便携绿软 / 固定任务栏用户 |
 | **`SHA256SUMS.txt`** | 上述构建产物的 SHA-256 校验清单 | `193 B` | 完整性校验 |
 
-> v0.1.34 当前为未签名构建，Windows 可能显示 SmartScreen 提示。下载后可使用 `SHA256SUMS.txt` 校验文件完整性。
+> v0.1.34 未签名。SHA-256 一致只说明文件和清单匹配。若 Windows 已隔离文件，请保留隔离，在「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」核对威胁名和文件名。[查看处理方法](./SECURITY.md#defender-report)
 
 ### 命令行快捷启动与深链
 
