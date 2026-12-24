@@ -92,6 +92,11 @@
       !!updateResult &&
       appStore.updateStatus.latest?.latestTag === updateResult.latestTag,
   );
+  // A portable user may explicitly download the installer instead of updating in place.
+  let manualSetup = $derived(
+    installMode !== 'nsis' && (dlStatus ?? appStore.updateStatus?.download)?.applyMode === 'nsis',
+  );
+  let applyLabel = $derived(manualSetup ? '打开安装程序' : '立即更新并重启');
   let updatePolicyBadge = $derived.by(() => {
     if (!appStore.settings.autoCheckUpdates) return '仅手动检查';
     const h = appStore.settings.updateCheckIntervalHours || 24;
@@ -184,9 +189,7 @@
             } else {
               appStore.pushToast(
                 'ok',
-                st.sha256Verified
-                  ? '更新包下载完成且 SHA-256 校验通过，点击「立即替换并重启」即可生效'
-                  : '更新包下载完成，点击「立即替换并重启」即可生效',
+                st.sha256Verified ? '更新包已下载并通过 SHA-256 校验' : '更新包已下载',
               );
             }
           } else if (st.phase === 'failed' && st.error) {
@@ -210,7 +213,7 @@
   async function beginInAppDownload(asset: ReleaseAssetInfo, autoApply = true) {
     if (!appStore.inTauri || !updateResult || isDownloading) return;
     cancelAutoApplyCountdown();
-    appStore.updateAutoApply = autoApply;
+    appStore.updateAutoApply = autoApply && !(asset.kind === 'installer' && installMode !== 'nsis');
     lastNotifiedPhase = '';
     try {
       const st = await api.startUpdateDownload({
@@ -276,7 +279,8 @@
       }
     } else if (bgDl.phase === 'ready' && (!dlStatus || dlStatus.phase !== 'ready' || dlStatus.tag !== bgDl.tag)) {
       dlStatus = bgDl;
-      lastNotifiedPhase = 'ready';
+      // The active poller owns the countdown for a user-initiated update.
+      if (!appStore.updateAutoApply) lastNotifiedPhase = 'ready';
     }
   });
 
@@ -305,10 +309,8 @@
 
   onDestroy(() => {
     stopDlPolling();
-    if (autoApplyTimer !== null) {
-      clearInterval(autoApplyTimer);
-      autoApplyTimer = null;
-    }
+    // Do not re-arm an old countdown the next time Settings opens.
+    cancelAutoApplyCountdown();
   });
 
   async function checkForUpdate() {
@@ -441,9 +443,11 @@
           {/if}
         </div>
         <p class="text-[12px] text-ink-subtle">
-          {isSimple
-            ? '点一下自动完成「应用内下载 → SHA-256 安全校验 → 备份旧程序并替换重启」，本地配置与多屏存档完整保留。'
-            : '原生 WinHTTP 白名单流式下载（自动遵循系统代理）、纯 Rust SHA-256 常量时间校验与 PE 头验证；原生 Rust 进程退出约 1 秒后自动替换并重启回本页。'}
+          {installMode === 'nsis'
+            ? '安装版会在原目录更新并自动重启 WinDeck，保留设置和快捷方式。仅下载不会安装。'
+            : isSimple
+              ? '点一下自动完成「应用内下载 → SHA-256 安全校验 → 备份旧程序并替换重启」，本地配置与多屏存档完整保留。'
+              : '原生 WinHTTP 白名单流式下载（自动遵循系统代理）、纯 Rust SHA-256 常量时间校验与 PE 头验证；原生 Rust 进程退出约 1 秒后自动替换并重启回本页。'}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -527,7 +531,7 @@
             <div>
               <div class="text-[12px] font-medium text-ink">后台静默预下载并校验（推荐）</div>
               <div class="text-[11px] text-ink-subtle">
-                发现新版本后悄悄在后台下载并完成 SHA-256 + PE 校验，绝不强制重启；就绪后点「重启更新」秒生效。
+                发现新版后在后台下载并校验文件。点击「立即更新并重启」才会应用更新。
               </div>
             </div>
             <button
@@ -650,9 +654,7 @@
               <span>
                 {applyBusy || appStore.updateApplyBusy
                   ? '正在退出并应用更新…'
-                  : dlStatus?.applyMode === 'nsis'
-                    ? '立即启动安装向导'
-                    : '立即替换并重启 WinDeck'}
+                  : applyLabel}
               </span>
             </button>
             {#if dlStatus?.savedPath}
@@ -675,9 +677,9 @@
             >
               <Download size={13.5} />
               <span>
-                {recommendedAsset.kind === 'installer'
-                  ? `一键下载并启动安装 (${formatBytes(recommendedAsset.sizeBytes)})`
-                  : `一键更新并重启 (${formatBytes(recommendedAsset.sizeBytes)})`}
+                <span>{recommendedAsset.kind === 'installer' && installMode !== 'nsis'
+                  ? '下载安装包'
+                  : '一键更新并重启'}</span> ({formatBytes(recommendedAsset.sizeBytes)})
               </span>
             </button>
             <button
@@ -693,7 +695,7 @@
               type="button"
               onclick={() => void beginInAppDownload(recommendedAsset, true)}
               disabled={isDownloading || applyBusy}
-              title="完整执行一次：应用内下载 → SHA-256 校验 → 自动备份替换并重启（可用于修复或测试自动更新）"
+              title="重新下载当前版本，通过校验后更新并重启 WinDeck"
               class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-1.5 text-[11.5px] font-medium text-ink hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
             >
               <RotateCcw size={12.5} />
@@ -750,13 +752,15 @@
 
         <p class="text-[11.5px] text-ink-subtle">
           {#if isStagedReady}
-            {dlStatus?.applyMode === 'nsis'
-              ? '安装程序已在后台下载并完成校验，点击上方按钮将退出当前版本并拉起安装向导。'
-              : '新版便携程序已在后台预下载并完成 SHA-256 与 PE 校验，点击上方绿色按钮将在约 1 秒内备份旧程序并替换为新版重启（本地配置与组件布局完整保留）。'}
+            {manualSetup
+              ? '这是安装包。打开后可在简体中文向导中选择安装位置。'
+              : dlStatus?.applyMode === 'nsis'
+                ? '安装包已通过校验。点击「立即更新并重启」后，WinDeck 会退出，在原目录更新并自动重新打开。'
+                : '新版便携程序已通过校验。更新时会先备份旧程序，再替换并重启 WinDeck。'}
           {:else if updateResult.hasUpdate}
-            {updateResult.installMode === 'nsis'
-              ? '点「一键下载并启动安装」将在校验通过 2 秒后自动退出旧版并拉起安装向导。'
-              : '点「一键更新并重启」将在校验通过 2 秒后自动备份旧程序、静默替换为新版并重新打开本页（倒计时期间可随时取消）。'}
+            {recommendedAsset?.kind === 'installer' && installMode !== 'nsis'
+              ? '这是安装包。打开后可在简体中文向导中选择安装位置。'
+              : '选择「一键更新并重启」后，校验通过时会开始 2 秒倒计时，期间可取消。仅下载不会启动安装。'}
           {:else}
             可点击「重新下载当前版并重启」直接实测完整自更新流程，也可用于修复当前可执行文件。
           {/if}
@@ -902,10 +906,8 @@
               <span>
                 {#if applyBusy}
                   正在退出并应用更新…
-                {:else if dlStatus.applyMode === 'nsis'}
-                  立即退出并启动安装向导
                 {:else}
-                  立即替换并重启 WinDeck
+                  {applyLabel}
                 {/if}
               </span>
             </button>

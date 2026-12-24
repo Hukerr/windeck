@@ -193,7 +193,8 @@ Mouse freezing during all-core Rust / C++ builds or video encodes? The pure-Rust
     </td>
     <td width="33.3%" valign="top">
       <h4>🔄 Quiet Self-Updater</h4>
-      <p>Cooldown-gated (24h–7d) checks against official GitHub Releases with optional silent pre-download; verified via WinHTTP allowlist, constant-time SHA-256, and PE <code>MZ</code> header validation.</p>
+      <p>WinDeck checks official GitHub Releases every 24 hours to 7 days. Optional background downloads use a WinHTTP allowlist, SHA-256 and PE header checks. Downloading alone never starts installation.</p>
+      <p>In builds from source, choose Update &amp; Restart Now to update an installed copy in place and reopen WinDeck automatically. Manually opening the installer shows a Simplified Chinese wizard. Installed versions up to v0.1.32 may still open that wizard once when upgrading.</p>
     </td>
   </tr>
 </table>

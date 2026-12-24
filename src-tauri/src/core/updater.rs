@@ -42,6 +42,7 @@ static DOWNLOAD_STATE: OnceLock<Mutex<UpdateDownloadStatus>> = OnceLock::new();
 static DOWNLOAD_GEN: AtomicU64 = AtomicU64::new(0);
 static DOWNLOAD_CANCEL: AtomicBool = AtomicBool::new(false);
 static CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static APPLY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static LAST_AUTO_FAIL_TS: AtomicI64 = AtomicI64::new(0);
 static AUTO_PREDL_TRIED_TAG: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static UPDATE_CALLBACK: OnceLock<Mutex<Option<UpdateStateCallback>>> = OnceLock::new();
@@ -166,54 +167,56 @@ pub fn current_app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Detects whether the running binary was installed via the NSIS setup bundle (`uninstall.exe`
-/// alongside `windeck.exe`) or is running in portable standalone mode.
-pub fn detect_install_mode() -> &'static str {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            if dir.join("uninstall.exe").is_file() {
-                return "nsis";
-            }
-            #[cfg(windows)]
-            {
-                use crate::core::types::RegHive;
-                use crate::core::win_util::reg;
-                let dir_norm = dir
-                    .to_string_lossy()
-                    .trim_end_matches(['\\', '/'])
-                    .to_ascii_lowercase();
-                for (hive, wow64) in [
-                    (RegHive::Hkcu, false),
-                    (RegHive::Hklm, false),
-                    (RegHive::Hklm, true),
-                ] {
-                    let root = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
-                    for sub in reg::enum_subkeys(hive, root, wow64) {
-                        let key = format!(r"{root}\{sub}");
-                        let disp = reg::read_string(hive, &key, "DisplayName", wow64)
-                            .map(|(s, _)| s)
-                            .unwrap_or_default();
-                        if !disp.eq_ignore_ascii_case("WinDeck") {
-                            continue;
-                        }
-                        if let Some((loc, _)) =
-                            reg::read_string(hive, &key, "InstallLocation", wow64)
-                        {
-                            let loc_norm = loc
-                                .trim()
-                                .trim_matches('"')
-                                .trim_end_matches(['\\', '/'])
-                                .to_ascii_lowercase();
-                            if !loc_norm.is_empty() && loc_norm == dir_norm {
-                                return "nsis";
-                            }
-                        }
-                    }
-                }
+/// Only a registered installation may be overwritten silently. A portable copy can
+/// sit beside another program's uninstall.exe, including in a shared tools folder.
+fn nsis_install_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use crate::core::types::RegHive;
+        use crate::core::win_util::reg;
+
+        let exe = std::env::current_exe().ok()?;
+        if !exe.file_name()?.eq_ignore_ascii_case("windeck.exe") {
+            return None;
+        }
+        let dir = exe.parent()?;
+        // Tauri writes InstallLocation with surrounding quotes. Older NSIS installs
+        // also save the plain directory in the per-product key.
+        let key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\WinDeck";
+        for (hive, wow64) in [
+            (RegHive::Hkcu, false),
+            (RegHive::Hklm, false),
+            (RegHive::Hklm, true),
+        ] {
+            let location = reg::read_string(hive, key, "InstallLocation", wow64);
+            if location.is_some_and(|(path, _)| matches_install_dir(dir, &path)) {
+                return Some(dir.to_owned());
             }
         }
+        if dir.join("uninstall.exe").is_file()
+            && reg::read_string(RegHive::Hkcu, r"Software\windeck\WinDeck", "", false)
+                .is_some_and(|(path, _)| matches_install_dir(dir, &path))
+        {
+            return Some(dir.to_owned());
+        }
     }
-    "portable"
+    None
+}
+
+fn matches_install_dir(dir: &Path, registered: &str) -> bool {
+    let location = registered
+        .trim()
+        .trim_matches('"')
+        .trim_end_matches(['\\', '/']);
+    !location.is_empty() && dir.as_os_str().eq_ignore_ascii_case(location)
+}
+
+pub fn detect_install_mode() -> &'static str {
+    if nsis_install_dir().is_some() {
+        "nsis"
+    } else {
+        "portable"
+    }
 }
 
 /// Strictly allowlists official WinDeck GitHub repository and release download URLs.
@@ -1322,6 +1325,9 @@ pub fn build_update_overview(
     let latest = state.cached_result.clone().map(|mut r| {
         let cmp = compare_versions(current_version, &r.latest_version);
         r.current_version = current_version.to_string();
+        // Portable and installed copies share the update cache.
+        r.install_mode = install_mode.to_string();
+        r.recommended_asset_name = pick_recommended_asset(&r.assets, install_mode);
         r.has_update = cmp > 0;
         r.is_ahead = cmp < 0;
         r
@@ -1414,7 +1420,9 @@ fn hydrate_and_build_overview(
         let saved_path = PathBuf::from(&staged.saved_path);
         let path_ok = is_path_inside_updates_dir(&saved_path, data_dir);
         let file_ok = newer && verified_ok && path_ok;
-        if file_ok {
+        // Only restore matching packages from the shared cache. Leave another
+        // copy's verified package alone, even when it has the same release tag.
+        if file_ok && staged.apply_mode == install_mode {
             let mut dl = dl_state().lock();
             let active = matches!(
                 dl.phase.as_str(),
@@ -1438,7 +1446,7 @@ fn hydrate_and_build_overview(
                     apply_mode: Some(staged.apply_mode.clone()),
                 };
             }
-        } else if !newer || !verified_ok || data_dir.is_some() {
+        } else if !file_ok && (!newer || !verified_ok || data_dir.is_some()) {
             // Already upgraded to >= staged version, unverified legacy metadata, or cached file
             // was deleted; clean up cleanly.
             if !newer && path_ok {
@@ -1734,26 +1742,6 @@ pub fn start_update_download(
         "portable".to_string()
     };
 
-    {
-        let st = dl_state().lock();
-        if matches!(
-            st.phase.as_str(),
-            "fetching_checksum" | "downloading" | "verifying"
-        ) {
-            if st.tag.as_deref() == Some(clean_tag.as_str())
-                && st.asset_name.as_deref() == Some(clean_name.as_str())
-            {
-                return Ok(st.clone());
-            }
-            return Err(AppError::InvalidInput(
-                "已有更新包正在下载中，请等待完成或先取消".into(),
-            ));
-        }
-    }
-
-    let my_gen = DOWNLOAD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    DOWNLOAD_CANCEL.store(false, Ordering::SeqCst);
-
     let initial = UpdateDownloadStatus {
         phase: "fetching_checksum".into(),
         tag: Some(clean_tag.clone()),
@@ -1770,7 +1758,28 @@ pub fn start_update_download(
         can_apply: false,
         apply_mode: Some(apply_mode.clone()),
     };
-    *dl_state().lock() = initial.clone();
+    let my_gen = {
+        let mut st = dl_state().lock();
+        if APPLY_IN_FLIGHT.load(Ordering::SeqCst) {
+            return Err(AppError::InvalidInput("正在应用更新，请稍候".into()));
+        }
+        if matches!(
+            st.phase.as_str(),
+            "fetching_checksum" | "downloading" | "verifying"
+        ) {
+            if st.tag.as_deref() == Some(clean_tag.as_str())
+                && st.asset_name.as_deref() == Some(clean_name.as_str())
+            {
+                return Ok(st.clone());
+            }
+            return Err(AppError::InvalidInput(
+                "已有更新包正在下载中，请等待完成或先取消".into(),
+            ));
+        }
+        DOWNLOAD_CANCEL.store(false, Ordering::SeqCst);
+        *st = initial.clone();
+        DOWNLOAD_GEN.fetch_add(1, Ordering::SeqCst) + 1
+    };
 
     if let Some(ref s) = store {
         let ov = get_update_overview(s, Some(&data_dir));
@@ -2077,6 +2086,17 @@ fn ps_single_quote(raw: &str) -> AppResult<String> {
     crate::core::win_util::ps_quote(raw)
 }
 
+// Windows PowerShell installations without the optional Get-FileHash cmdlet
+// still have .NET's SHA-256 provider. Keep hashing the exact stream we opened.
+const PS_HASH_STREAM: &str = r#"function Get-WinDeckSha256([System.IO.Stream] $stream) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    return [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+  } finally {
+    $sha.Dispose()
+  }
+}"#;
+
 fn build_portable_apply_script(
     pid: u32,
     staged_exe: &str,
@@ -2093,6 +2113,7 @@ fn build_portable_apply_script(
     let q_sha = ps_single_quote(&clean_sha)?;
     Ok(format!(
         r#"$ErrorActionPreference = 'Stop'
+{PS_HASH_STREAM}
 $oldPid = {pid}
 $src = {q_src}
 $dst = {q_dst}
@@ -2126,7 +2147,8 @@ for ($try = 0; $try -lt 20; $try++) {{
     if ($expectedLen -gt 0 -and $tmpItem.Length -ne $expectedLen) {{
       throw "Staged temp file length mismatch"
     }}
-    $tmpHash = (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash.ToLowerInvariant()
+    $tmpStream = [System.IO.File]::OpenRead($tmp)
+    try {{ $tmpHash = Get-WinDeckSha256 $tmpStream }} finally {{ $tmpStream.Dispose() }}
     if ($tmpHash -ne $expectedSha) {{
       throw "Staged temp file SHA-256 mismatch"
     }}
@@ -2165,27 +2187,59 @@ Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction Silent
     ))
 }
 
-fn build_nsis_apply_script(pid: u32, setup_exe: &str) -> AppResult<String> {
+fn build_nsis_apply_script(
+    pid: u32,
+    setup_exe: &str,
+    expected_sha256: &str,
+    install_dir: Option<&Path>,
+) -> AppResult<String> {
     let q_setup = ps_single_quote(setup_exe)?;
+    let q_sha = ps_single_quote(expected_sha256)?;
+    let launch = match install_dir {
+        Some(dir) => {
+            // NSIS requires /D= to be the last argument, unquoted even for paths
+            // containing spaces. /UPDATE preserves shortcuts. Only the installer
+            // restarts WinDeck (/R) and only on success.
+            let path = dir
+                .to_str()
+                .ok_or_else(|| AppError::InvalidInput("安装路径无效".into()))?;
+            let args = ps_single_quote(&format!(
+                "/S /UPDATE /R /ARGS --open=settings:updated /D={path}"
+            ))?;
+            format!(
+                r#"$installer = Start-Process -FilePath $setup -ArgumentList {args} -PassThru
+  # Keep the process handle so Windows PowerShell can read the exit code.
+  $null = $installer.Handle
+  $installer.WaitForExit()
+  if ($installer.ExitCode -ne 0) {{ throw "安装程序返回错误代码 $($installer.ExitCode)。" }}"#
+            )
+        }
+        // A portable user explicitly choosing the setup asset still needs to
+        // choose an installation directory in the localized wizard.
+        None => "Start-Process -FilePath $setup".to_string(),
+    };
     Ok(format!(
-        r#"$oldPid = {pid}
+        r#"$ErrorActionPreference = 'Stop'
+{PS_HASH_STREAM}
 $setup = {q_setup}
-$oldExited = $false
-for ($i = 0; $i -lt 100; $i++) {{
-  $proc = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
-  if (-not $proc) {{ $oldExited = $true; break }}
-  if ($proc.ProcessName -notmatch '^(?i)(windeck|pc-control)') {{ $oldExited = $true; break }}
-  Start-Sleep -Milliseconds 200
-}}
-if (-not $oldExited) {{
+try {{
+  $old = Get-Process -Id {pid} -ErrorAction SilentlyContinue
+  if ($old -and -not $old.WaitForExit(30000)) {{ throw "等待 WinDeck 退出超时，请先从托盘退出程序。" }}
+  # Keep the verified file open read-only until the installer has opened it.
+  $package = [System.IO.File]::OpenRead($setup)
+  if ((Get-WinDeckSha256 $package) -ne {q_sha}) {{
+    throw "安装包的 SHA-256 校验值不匹配。"
+  }}
+  {launch}
+}} catch {{
+  Add-Type -AssemblyName System.Windows.Forms
+  [void][System.Windows.Forms.MessageBox]::Show(
+    "更新未完成。请重新打开 WinDeck 下载更新，或从官方发布页手动下载安装包。`r`n$($_.Exception.Message)",
+    'WinDeck 更新失败')
+}} finally {{
+  if ($package) {{ $package.Dispose() }}
   Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
-  exit 1
 }}
-Start-Sleep -Milliseconds 250
-if (Test-Path -LiteralPath $setup) {{
-  Start-Process -FilePath $setup
-}}
-Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 "#
     ))
 }
@@ -2207,9 +2261,24 @@ fn is_dir_writable(dir: &Path) -> bool {
     }
 }
 
-/// Re-verifies the downloaded update package and spawns the detached updater helper so
-/// the caller can immediately exit WinDeck cleanly.
+// Settings, the banner and the native tray share this gate. The old process
+// exits after a successful handoff. Until then no second helper may be spawned.
+fn apply_once(busy: &AtomicBool, launch: impl FnOnce() -> AppResult<String>) -> AppResult<String> {
+    if busy.swap(true, Ordering::SeqCst) {
+        return Err(AppError::InvalidInput("正在应用更新，请勿重复操作".into()));
+    }
+    let result = launch();
+    if result.is_err() {
+        busy.store(false, Ordering::SeqCst);
+    }
+    result
+}
+
 pub fn launch_downloaded_update(data_dir: &Path) -> AppResult<String> {
+    apply_once(&APPLY_IN_FLIGHT, || launch_update_helper(data_dir))
+}
+
+fn launch_update_helper(data_dir: &Path) -> AppResult<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -2263,13 +2332,19 @@ pub fn launch_downloaded_update(data_dir: &Path) -> AppResult<String> {
 
         let (script_path, script_body, needs_runas, message) = if is_installer {
             let sp = updates_dir.join(format!("apply-nsis-{pid}.ps1"));
-            let body = build_nsis_apply_script(pid, &saved_path.to_string_lossy())?;
-            (
-                sp,
-                body,
-                false,
-                "正在退出 WinDeck 并启动新版安装向导…".to_string(),
-            )
+            let dir = nsis_install_dir();
+            let body = build_nsis_apply_script(
+                pid,
+                &saved_path.to_string_lossy(),
+                exp_sha,
+                dir.as_deref(),
+            )?;
+            let message = if dir.is_some() {
+                "正在原目录更新，完成后将自动重启 WinDeck…"
+            } else {
+                "正在退出 WinDeck 并打开安装程序…"
+            };
+            (sp, body, false, message.to_string())
         } else {
             let target_exe = std::env::current_exe()
                 .map_err(|e| AppError::System(format!("无法获取当前程序路径: {e}")))?;
@@ -2363,6 +2438,86 @@ pub fn launch_downloaded_update(data_dir: &Path) -> AppResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nsis_handoff_uses_original_directory_and_restarts_only_on_success() {
+        let dir = Path::new(r"C:\程序\Sam's Apps\WinDeck");
+        let checksum = "a".repeat(64);
+        let setup = r"C:\用户\Sam's PC\WinDeck-setup.exe";
+        let body = build_nsis_apply_script(123, setup, &checksum, Some(dir)).unwrap();
+        let wait = body.find("$old.WaitForExit(30000)").unwrap();
+        let hash = body.find("Get-WinDeckSha256 $package").unwrap();
+        let launch = body.find("Start-Process -FilePath $setup").unwrap();
+        assert!(wait < hash && hash < launch);
+        assert!(body.contains(&checksum));
+        assert!(body.contains(r"$setup = 'C:\用户\Sam''s PC\WinDeck-setup.exe'"));
+        assert!(body.contains(
+            r"'/S /UPDATE /R /ARGS --open=settings:updated /D=C:\程序\Sam''s Apps\WinDeck'"
+        ));
+        assert_eq!(body.matches("Start-Process").count(), 1);
+        assert!(body.contains("$installer.ExitCode -ne 0"));
+        assert!(!body.contains("-Verb RunAs"));
+        assert!(build_nsis_apply_script(123, setup, &checksum, Some(Path::new("a\nb"))).is_err());
+
+        // A portable user who chose the installer must still be asked where to install.
+        let manual = build_nsis_apply_script(123, setup, &checksum, None).unwrap();
+        assert!(manual.contains("Get-WinDeckSha256 $package"));
+        assert!(!manual.contains("-ArgumentList"));
+        assert!(!manual.contains("/UPDATE"));
+    }
+
+    #[test]
+    fn nsis_registration_requires_the_exact_running_directory() {
+        let dir = Path::new(r"C:\Program Files\WinDeck");
+        assert!(matches_install_dir(dir, r#""c:\PROGRAM files\WinDeck\""#));
+        for invalid in ["", r"C:\Program Files", r"C:\Program Files\WinDeck-bak", r"D:\WinDeck"] {
+            assert!(!matches_install_dir(dir, invalid));
+        }
+    }
+
+    #[test]
+    fn portable_session_does_not_resume_an_installer_from_shared_cache() {
+        let store = Store::open_in_memory().unwrap();
+        let dir = std::env::temp_dir().join(format!("windeck-staged-{}", uuid::Uuid::new_v4()));
+        let name = "WinDeck-0.9.9-x64-setup.exe";
+        let path = dir.join("updates").join(name);
+        fs::create_dir_all(dir.join("updates")).unwrap();
+        fs::write(&path, b"test fixture").unwrap();
+        let state = UpdateReminderState {
+            staged_update: Some(StagedUpdateMeta {
+                tag: "v0.9.9".into(),
+                version: "0.9.9".into(),
+                asset_name: name.into(),
+                asset_kind: "installer".into(),
+                apply_mode: "nsis".into(),
+                saved_path: path.to_string_lossy().into_owned(),
+                total_bytes: 12,
+                sha256_verified: true,
+                sha256_expected: Some(sha256_file_hex(&path).unwrap()),
+                sha256_actual: None,
+                staged_at_ts: 0,
+            }),
+            ..Default::default()
+        };
+        save_reminder_state(&store, &state).unwrap();
+        let ov = hydrate_and_build_overview(&store, Some(&dir), "0.1.0", "portable", 0, false);
+        assert!(!ov.download.can_apply);
+        assert!(load_reminder_state(&store).staged_update.is_some());
+        assert!(path.is_file());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn update_handoff_retries_errors_but_deduplicates_success() {
+        let busy = AtomicBool::new(false);
+        assert!(apply_once(&busy, || Err(AppError::InvalidInput("not ready".into()))).is_err());
+        let first = apply_once(&busy, || {
+            assert!(apply_once(&busy, || panic!("overlapping handoff")).is_err());
+            Ok("ok".into())
+        });
+        assert_eq!(first.unwrap(), "ok");
+        assert!(apply_once(&busy, || panic!("second handoff before exit")).is_err());
+    }
 
     #[test]
     fn sha256_matches_nist_test_vectors() {
@@ -2496,7 +2651,8 @@ mod tests {
         assert!(script.contains(r"'C:\Temp\WinDeck''s $new.exe'"));
         assert!(script.contains(r"'C:\妙妙工具\windeck.exe'"));
         assert!(script.contains("$tmp = \"$dst.new.tmp\""));
-        assert!(script.contains("Get-FileHash -LiteralPath $tmp -Algorithm SHA256"));
+        assert!(script.contains("Get-WinDeckSha256 $tmpStream"));
+        assert!(script.contains("[System.Security.Cryptography.SHA256]::Create()"));
         assert!(script.contains("(-not (Test-Path -LiteralPath $bak))"));
         assert!(script.contains("windeck|pc-control"));
         assert!(build_portable_apply_script(
@@ -2636,6 +2792,15 @@ mod tests {
         let nsis =
             parse_github_release_json(sample, "0.2.0", "2026-12-07 19:25:00", "nsis").unwrap();
         assert!(!nsis.has_update);
+        let cached = UpdateReminderState {
+            cached_result: Some(nsis.clone()),
+            ..Default::default()
+        };
+        let portable = build_update_overview(
+            &cached, &idle_download_status(), "0.1.0", "portable", 0, false,
+        ).latest.unwrap();
+        assert_eq!(portable.install_mode, "portable");
+        assert_eq!(portable.recommended_asset_name, res.recommended_asset_name);
         assert_eq!(
             nsis.recommended_asset_name.as_deref(),
             Some("WinDeck-0.2.0-x64-setup.exe")

@@ -212,11 +212,13 @@ fn format_tray_update_label(
         .map(|l| l.latest_tag.as_str())
         .unwrap_or(if is_en { "New" } else { "新版" });
     if status.is_staged_ready {
-        if status.download.apply_mode.as_deref() == Some("nsis") {
+        if status.download.apply_mode.as_deref() == Some("nsis")
+            && status.install_mode == "portable"
+        {
             return if is_en {
-                format!("★ Install Ready Update {tag}")
+                format!("★ Open Installer {tag}")
             } else {
-                format!("★ 安装已就绪更新 {tag}")
+                format!("★ 打开安装程序 {tag}")
             };
         }
         return if is_en {

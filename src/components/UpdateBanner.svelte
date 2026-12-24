@@ -88,7 +88,9 @@
           WinDeck <span class="font-mono text-ok">{latest.latestTag}</span> 已后台预下载并通过校验
         </span>
         <span class="hidden text-[11.5px] text-ink-subtle lg:inline">
-          · 随时可一键重启生效，不会强行打断
+          {status?.download.applyMode === 'nsis' && status.installMode === 'portable'
+            ? '· 打开安装程序后可选择安装位置'
+            : '· 随时可一键重启生效，不会强行打断'}
         </span>
       {:else if isDownloading}
         <RefreshCw size={13.5} class="shrink-0 animate-spin text-accent" />
@@ -123,9 +125,9 @@
           <span>
             {appStore.updateApplyBusy
               ? '正在重启更新…'
-              : status?.download.applyMode === 'nsis'
-                ? '立即安装更新'
-                : '立即重启更新'}
+              : status?.download.applyMode === 'nsis' && status.installMode === 'portable'
+                ? '打开安装程序'
+                : '立即更新并重启'}
           </span>
         </button>
         <button

@@ -373,7 +373,7 @@ const EXACT: Record<string, string> = {
   '可重启更新': 'Restart to Update',
   '预下载': 'Pre-downloading',
   '立即重启更新': 'Restart & Update',
-  '立即安装更新': 'Install Update',
+  '· 打开安装程序后可选择安装位置': '· Open the installer to choose where to install',
   '正在重启更新…': 'Restarting to update…',
   '3 天后提醒': 'Snooze 3 Days',
   '跳过此版本': 'Skip Version',
@@ -496,8 +496,8 @@ const EXACT: Record<string, string> = {
   '每 3 天': 'Every 3 Days',
   '每周 1 次': 'Weekly',
   '后台静默预下载并校验（推荐）': 'Silent Background Pre-Download & Verify (Recommended)',
-  '发现新版本后悄悄在后台下载并完成 SHA-256 + PE 校验，绝不强制重启；就绪后点「重启更新」秒生效。':
-    'Quietly downloads and verifies SHA-256 + PE headers in the background without forced restarts; click Restart to apply instantly.',
+  '发现新版后在后台下载并校验文件。点击「立即更新并重启」才会应用更新。':
+    'Downloads and verifies new releases in the background. Choose Update & Restart Now to apply the update.',
   '恢复提醒': 'Restore Alerts',
   '浏览器查看发行版': 'View Releases in Browser',
   '可一键更新': 'Update Available',
@@ -509,8 +509,22 @@ const EXACT: Record<string, string> = {
   '发行版页面': 'Releases Page',
   '仅下载不重启': 'Download Only',
   '取消自动重启': 'Cancel Auto-Restart',
-  '立即替换并重启 WinDeck': 'Apply & Restart WinDeck',
-  '立即退出并启动安装向导': 'Exit & Launch Installer',
+  '立即更新并重启': 'Update & Restart Now',
+  '打开安装程序': 'Open Installer',
+  '一键更新并重启': 'Update & Restart',
+  '下载安装包': 'Download Installer',
+  '更新包已下载并通过 SHA-256 校验': 'Download completed and SHA-256 verified',
+  '更新包已下载': 'Update downloaded',
+  '安装版会在原目录更新并自动重启 WinDeck，保留设置和快捷方式。仅下载不会安装。':
+    'WinDeck updates in place and restarts, keeping your settings and shortcuts. Download Only does not install anything.',
+  '安装包已通过校验。点击「立即更新并重启」后，WinDeck 会退出，在原目录更新并自动重新打开。':
+    'Installer verified. Choose Update & Restart Now to update in place and reopen WinDeck automatically.',
+  '选择「一键更新并重启」后，校验通过时会开始 2 秒倒计时，期间可取消。仅下载不会启动安装。':
+    'Update & Restart starts a two-second countdown after verification. You can cancel during the countdown. Download Only does not install the update.',
+  '这是安装包。打开后可在简体中文向导中选择安装位置。':
+    'This installer opens a Simplified Chinese wizard where you can choose the installation folder.',
+  '新版便携程序已通过校验。更新时会先备份旧程序，再替换并重启 WinDeck。':
+    'Portable update verified. WinDeck will back up the current executable, replace it and restart.',
   '正在退出并应用更新…': 'Exiting to apply update…',
   '正在获取 SHA-256 校验文件…': 'Fetching SHA-256 checksums…',
   '正在应用内下载更新包…': 'Downloading update in-app…',
