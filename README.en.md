@@ -262,7 +262,7 @@ Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select 
 - **Pin on top** by dragging the lake out of the dashboard or clicking the pin at the bottom left of the scene. Drag the landscape to move the floating window. It stays above other apps when WinDeck is in the system tray.
 - **Close the floating window** with the × at the bottom left. The dashboard card keeps your chosen city. If the window is open when you quit WinDeck, it reopens in its last position on the next launch.
 - **Read the clock and forecast** separately. The pixel clock, weekday, Gregorian date and Chinese lunar date use the PC’s local time. The chart uses the city’s time. Hover to preview, click or drag to hold an hour, use the arrow keys to step through the day, or press Esc to return.
-- **Pixel calendar (source build)** opens when you click the date, weekday or lunar date in the dashboard card or floating window. The clock digits only display the time. Select a day for festivals and Chinese public holidays, use **Year** to choose a month, or press Esc to close. The calendar follows the PC’s date even when you change cities or preview another hour.
+- **Pixel calendar (v0.1.32 and later)** opens when you click the date, weekday or lunar date in the dashboard card or floating window. The clock digits only display the time. Select a day for festivals and Chinese public holidays, use **Year** to choose a month, or press Esc to close. The calendar follows the PC’s date even when you change cities or preview another hour.
 
 **Sunrise, sunset and life on the lake** (v0.1.30 and later)
 
@@ -285,7 +285,7 @@ The local city index uses names and coordinates from [Wikidata](https://www.wiki
 
 Weather data by [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The widget rounds temperatures to whole degrees Celsius and illustrates the forecast with pixel art. The free API is for non-commercial use under the [service terms](https://open-meteo.com/en/terms).
 
-## App cleanup and uninstall (source build)
+## App cleanup and uninstall (v0.1.32 and later)
 
 Open **Apps & Privacy → App Cleanup & Uninstall** or run `windeck.exe --open software:cleanup`.
 
