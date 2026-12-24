@@ -1510,7 +1510,9 @@ fn normalize_dashboard_layout(mut cfg: DashboardLayoutConfig) -> DashboardLayout
             id = format!("dw_{}", Uuid::new_v4().simple());
             seen_ids.insert(id.clone());
         }
-        let target = cap_chars(w.target.trim(), 160);
+        // A weather target can hold eight city tuples and the selected index.
+        let target_limit = if kind == "weather" { 4096 } else { 160 };
+        let target = cap_chars(w.target.trim(), target_limit);
         let size = if VALID_DASHBOARD_WIDGET_SIZES.contains(&w.size.trim()) {
             w.size.trim().to_string()
         } else {

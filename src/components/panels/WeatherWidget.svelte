@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import { ChevronDown, LoaderCircle, LocateFixed, RefreshCw, Search, X } from 'lucide-svelte';
+  import { ChevronDown, ChevronLeft, ChevronRight, LoaderCircle, LocateFixed, Plus, RefreshCw } from 'lucide-svelte';
   import { appStore } from '../../lib/stores/app.svelte';
   import type { DashboardWidgetItem } from '../../lib/types';
   import {
-    conditionAt, decodeCity, encodeCity, exampleDay, hourScene, searchCities, watchForecast,
-    type LiveWeather, type WeatherCity,
+    conditionAt, decodeCities, encodeCities, exampleDay, hourScene, watchForecast,
+    type LiveWeather, type WeatherCities,
   } from '../../lib/weather';
   import { sceneColors, weatherArt } from '../../lib/weather-art';
   import PixelDigits from './PixelDigits.svelte';
   import WeatherClock from './WeatherClock.svelte';
   import WeatherGrip from './WeatherGrip.svelte';
+  import WeatherCityPicker from './WeatherCityPicker.svelte';
 
   let { widget, editing, accent, floating = false, onCityChange }: {
     widget: DashboardWidgetItem;
@@ -22,7 +22,9 @@
   const en = $derived(appStore.settings.language === 'en-US');
   const t = (zh: string, english: string) => en ? english : zh;
   const target = $derived(widget.target);
-  const city = $derived(decodeCity(target));
+  const saved = $derived(decodeCities(target));
+  const city = $derived(saved.cities[saved.active]);
+  let picker: WeatherCityPicker;
   let live = $state.raw<LiveWeather | null>(null);
   let pinned = $state<number | null>(null);
   let hover = $state<number | null>(null);
@@ -45,12 +47,18 @@
   });
   const current = $derived(city ? live?.hour ?? 0 : 7);
   const hour = $derived(hover ?? pinned ?? current);
-  const scene = $derived(hourScene(day ?? exampleDay, day ? hour : 22));
+  const now = $derived(city && hover === null && pinned === null ? live?.current : null);
+  const scene = $derived(hourScene(day ?? exampleDay, day ? hour : 22, now));
   const colors = $derived(sceneColors(scene));
-  const temperature = $derived(day ? Math.round(day.hours[hour].temperature) : null);
-  const condition = $derived(day ? conditionAt(day, hour, en) : '');
+  const reading = $derived(now ?? day?.hours[hour]);
+  const temperature = $derived(reading ? Math.round(reading.temperature) : null);
+  const condition = $derived(day ? conditionAt(day, hour, en, now) : '');
+  const details = $derived(`${reading?.temperature} °C` + (now?.apparent != null
+    ? ` · ${t('体感', 'Feels like')} ${now.apparent} °C` : ''));
   const name = $derived(widget.customTitle || city?.name || t('选择城市', 'Choose city'));
-  const clock = $derived(`${String(hour).padStart(2, '0')}:00`);
+  const region = $derived(city?.region.split(' · ')[0].replace(/市$/, ''));
+  const clock = $derived(now?.time ?? `${String(hour).padStart(2, '0')}:00`);
+  const mode = $derived(now ? t('当前', 'Now') : t('预报', 'Forecast'));
   const bars = $derived.by(() => {
     if (!day) return [];
     const values = day.hours.map(h => h.temperature);
@@ -65,47 +73,20 @@
     hover = index;
   }
 
-  let dialog: HTMLDialogElement;
-  let input: HTMLInputElement;
-  let query = $state('');
-  let results = $state<WeatherCity[]>([]);
-  let status = $state<'idle' | 'pending' | 'none' | 'error'>('idle');
-  let search: AbortController | undefined;
+  function saveCities(locations: WeatherCities) {
+    const target = encodeCities(locations);
+    if (target === widget.target) return;
+    if (onCityChange) onCityChange(target);
+    else void appStore.updateDashboardWidget(widget.id, { target });
+  }
 
-  function resetSearch() {
-    search?.abort();
-    results = [];
-    status = 'idle';
+  function nextIndex(step: number) {
+    return (saved.active + step + saved.cities.length) % saved.cities.length;
   }
-  function openCity() {
-    query = '';
-    resetSearch();
-    dialog.showModal();
-    input.focus();
+
+  function stepCity(step: number) {
+    saveCities({ ...saved, active: nextIndex(step) });
   }
-  async function submit(event: SubmitEvent) {
-    event.preventDefault();
-    if (query.trim().length < 2) return;
-    resetSearch();
-    const controller = new AbortController();
-    search = controller;
-    status = 'pending';
-    try {
-      const choices = await searchCities(query, en, controller.signal);
-      if (controller.signal.aborted) return;
-      results = choices;
-      status = choices.length ? 'idle' : 'none';
-    } catch {
-      if (!controller.signal.aborted) status = 'error';
-    }
-  }
-  function choose(place: WeatherCity | null) {
-    dialog.close();
-    const location = place ? encodeCity(place) : '';
-    if (onCityChange) onCityChange(location);
-    else void appStore.updateDashboardWidget(widget.id, { target: location });
-  }
-  onDestroy(() => search?.abort());
 </script>
 
 <div class="weather" data-no-i18n style:--bank={colors[0]} style:--paper={colors[6]} style:--past={colors[4]} style:--future={colors[2]}
@@ -116,23 +97,43 @@
       <WeatherGrip {floating} {en} />
     {/if}
     <div class="caption">
-      <button type="button" disabled={editing} onclick={openCity}
+      <button type="button" disabled={editing} onclick={() => picker.open()}
         title={city ? `${city.name} · ${city.region}` : t('选择城市', 'Choose city')}
-        aria-label={city || widget.customTitle ? `${name} · ${t('选择城市', 'Choose city')}` : name}>
-        <span class="truncate">{name}</span><ChevronDown size="0.8em" class="shrink-0" />
+        aria-label={city ? `${city.name} · ${city.region} · ${t('切换城市', 'Switch city')}` : t('选择城市', 'Choose city')}>
+        <span class="truncate">{name}</span>
+        {#if !widget.customTitle && city?.region.includes(' · ') && region !== name && region}
+          <span class="region truncate">{region}</span>
+        {/if}
+        <ChevronDown size="0.8em" class="shrink-0" />
       </button>
       {#if day}
         <div class="condition">
           {#if !city}{t('示例', 'Demo')}{' · '}{:else if widget.customTitle}<span class="block truncate">{city.name}</span>{/if}{condition}
+          {#if now?.apparent != null}<span class="feels">{t('体感', 'Feels like')} {Math.round(now.apparent)}°</span>{/if}
         </div>
         {#if city}
-          <a href="https://open-meteo.com/" target="_blank" rel="noreferrer noopener" class="credit">Open-Meteo</a>
+          <a href="https://open-meteo.com/" target="_blank" rel="noreferrer noopener" class="credit">Open-Meteo{now ? t(' · 模型估算', ' · Model') : ''}</a>
         {/if}
       {/if}
     </div>
+    {#if city && !editing}
+      <div class="city-switch">
+        {#if saved.cities.length > 1}
+          {@const prevCity = saved.cities[nextIndex(-1)]}
+          {@const nextCity = saved.cities[nextIndex(1)]}
+          {@const prev = `${t('上一城市', 'Previous city')} · ${prevCity.name} · ${prevCity.region}`}
+          {@const next = `${t('下一城市', 'Next city')} · ${nextCity.name} · ${nextCity.region}`}
+          <button type="button" aria-label={prev} title={prev} onclick={() => stepCity(-1)}><ChevronLeft size={15} /></button>
+          <button type="button" aria-label={t('切换城市', 'Switch city')} title={t('切换城市', 'Switch city')} onclick={() => picker.open()}>{saved.active + 1} / {saved.cities.length}</button>
+          <button type="button" aria-label={next} title={next} onclick={() => stepCity(1)}><ChevronRight size={15} /></button>
+        {:else}
+          <button type="button" class="add" onclick={() => picker.open()}><Plus size={13} />{t('添加城市', 'Add city')}</button>
+        {/if}
+      </div>
+    {/if}
     <WeatherClock {en} />
     {#if day && temperature !== null}
-      <div class="temperature" title="{temperature} °C" role="img" aria-label="{temperature} °C">
+      <div class="temperature" title={details} role="img" aria-label={details}>
         <PixelDigits value={temperature} />
       </div>
       <div class="timeline">
@@ -146,7 +147,7 @@
           </button>
         {/if}
         <div class="chart" style:--position={`${(hour + 0.5) * 100 / 24}%`}>
-          <div class="time" class:english={en}>{t('预报', 'Forecast')} {clock}</div>
+          <div class="time" class:english={en}>{mode} {clock}</div>
           <div class="bars" aria-hidden="true">
             {#each bars as v, i}
               <div class="column" class:past={i < hour} class:chosen={i === hour} class:adjacent={Math.abs(i - hour) === 1}>
@@ -170,7 +171,7 @@
           </div>
           <input type="range" min="0" max="23" step="1" disabled={editing} value={hour}
             aria-label={t('逐小时气温，使用方向键选择时间', 'Hourly weather, use arrow keys to select a time')}
-            aria-valuetext="{clock} · {temperature} °C · {condition}"
+            aria-valuetext="{mode} {clock} · {details} · {condition}"
             onpointermove={inspect} onpointerdown={inspect}
             onpointerleave={() => hover = null} onpointercancel={() => hover = null}
             oninput={(event) => { pinned = event.currentTarget.valueAsNumber; hover = null; }}
@@ -189,46 +190,7 @@
     {/if}
   </div>
 
-  <dialog bind:this={dialog} onclose={resetSearch} aria-label={t('选择城市', 'Choose city')}
-    class="m-auto w-[min(392px,92vw)] max-h-[86vh] overflow-auto rounded-2xl border border-border-strong bg-panel p-5 text-ink shadow-2xl backdrop:bg-black/45 backdrop:backdrop-blur-sm">
-    <div class="flex items-center justify-between gap-2">
-      <h3 class="text-[16px] font-semibold">{t('选择城市', 'Choose city')}</h3>
-      <button type="button" class="rounded-lg p-1 text-ink-muted hover:bg-panel-alt" onclick={() => dialog.close()} aria-label={t('关闭', 'Close')}><X size={18} /></button>
-    </div>
-    <p class="mt-2 text-[12px] leading-relaxed text-ink-muted">
-      {t('输入城市名或拼音。仅将搜索词和所选城市的坐标发给 Open-Meteo，不读取设备定位。',
-        'Search by city name. Only your query and the selected city’s coordinates are sent to Open-Meteo. Device location is never requested.')}
-    </p>
-    <form class="mt-4 flex gap-2" onsubmit={submit}>
-      <input type="search" bind:this={input} bind:value={query} oninput={resetSearch} maxlength="64" minlength="2" required
-        class="min-w-0 flex-1 rounded-lg border border-border bg-panel-alt px-3 py-2 text-[13px] outline-none"
-        placeholder={t('例如 杭州、Chengdu', 'e.g. London, Chengdu')} aria-label={t('城市名', 'City name')} />
-      <button type="submit" disabled={query.trim().length < 2 || status === 'pending'}
-        class="wd-btn-glass-pri inline-flex items-center gap-1.5 rounded-lg px-3 text-[13px] disabled:opacity-45">
-        {#if status === 'pending'}<LoaderCircle class="motion-safe:animate-spin" size={14} />{:else}<Search size={14} />{/if}{t('搜索', 'Search')}
-      </button>
-    </form>
-    <div aria-live="polite" class="my-3 space-y-1 text-[12px] text-ink-muted">
-      {#if status === 'none'}{t('没有找到这个城市，试试拼音或英文名。', 'No matches. Try another spelling.')}
-      {:else if status === 'error'}{t('搜索失败，请检查网络后重试。', 'Search failed. Check your connection and retry.')}
-      {:else if status === 'pending'}{t('搜索中…', 'Searching…')}
-      {:else if !query && city}
-        <div class="flex items-center justify-between gap-2 rounded-lg bg-panel-alt p-2.5">
-          <span>{city.name} · {city.region}</span>
-          <button type="button" class="shrink-0 text-accent" disabled={live?.pending} onclick={() => { dialog.close(); retry(); }}>{t('刷新天气', 'Refresh')}</button>
-        </div>
-      {/if}
-      {#each results as place}
-        <button type="button" class="flex w-full items-center justify-between gap-2 rounded-lg bg-panel-alt p-2.5 text-left hover:bg-accent-soft" onclick={() => choose(place)}>
-          <span class="text-[13px] font-semibold text-ink">{place.name}</span><span class="text-right">{place.region}</span>
-        </button>
-      {/each}
-    </div>
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-ink-muted">
-      <span><a class="hover:underline" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> · <a class="hover:underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> · °C</span>
-      <button type="button" class="text-accent hover:underline" onclick={() => choose(null)}>{city ? t('清除城市，使用示例', 'Clear city & use demo') : t('体验离线示例', 'Try offline demo')}</button>
-    </div>
-  </dialog>
+  <WeatherCityPicker bind:this={picker} {saved} {en} pending={!!live?.pending} onChange={saveCities} onRefresh={retry} />
 </div>
 
 <style>
@@ -294,9 +256,35 @@
   }
   .caption button:hover:not(:disabled), .credit:hover { text-decoration: underline; text-underline-offset: 3px; }
   .caption button:focus-visible { outline-color: currentColor; }
+  .region { font-size: .6em; margin: .22em 0 0 .18em; opacity: .9; }
   .condition { margin-top: .32em; font-size: clamp(11px, 3.5cqw, 16px); font-weight: 500; }
+  .feels { display: inline-block; margin-left: .55em; font-size: .9em; }
   .credit { display: block; width: fit-content; margin-top: .3em; font-size: clamp(9px, 2.35cqw, 11px); font-weight: 500; }
-  .temperature { right: var(--gutter); pointer-events: none; }
+  .city-switch {
+    position: absolute;
+    z-index: 2;
+    right: var(--gutter);
+    bottom: calc(var(--footer) + 8px);
+    display: flex;
+    border: 1px solid color-mix(in srgb, var(--paper) 30%, transparent);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--bank) 86%, transparent);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .city-switch button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 24px;
+    min-width: 26px;
+    border-radius: 5px;
+  }
+  .city-switch button.add { padding: 0 8px; }
+  .city-switch button:hover, .city-switch button:focus-visible { background: var(--paper); color: var(--bank); }
+  .temperature { right: var(--gutter); }
   .condition { pointer-events: none; }
   .timeline, .waiting {
     position: absolute;
@@ -325,6 +313,7 @@
     color: var(--paper);
     box-shadow: 0 0 0 1px #ffffff2b;
   }
+  .city-switch ~ .timeline .restore { bottom: calc(100% + var(--clock) + 40px); }
   .chart { position: absolute; inset: 0 var(--gutter); }
   .chart input[type='range'] {
     position: absolute;

@@ -263,7 +263,14 @@ Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select 
 - **Close the floating window** with the × at the bottom left. The dashboard card keeps your chosen city. If the window is open when you quit WinDeck, it reopens in its last position on the next launch.
 - **Read the clock and forecast** separately. The pixel clock, weekday, Gregorian date and Chinese lunar date use the PC’s local time. The chart uses the city’s time. Hover to preview, click or drag to hold an hour, use the arrow keys to step through the day, or press Esc to return.
 
-The widget starts with an offline demo. Select **Choose city** in the top left to search for a place and see today’s hourly forecast in its local time. Select the city name to change locations or **Clear city & use demo** to stop requests. WinDeck never requests device location.
+**City switching and current conditions in the source build** (unavailable in v0.1.28)
+
+- Select **Choose city** at the top left. Type `泰安`, `山东省泰安市` or `taian` to find **Tai'an in Shandong, China**. Typing searches locally. Select **Search** to look up more places online. Check the region when names match.
+- Select **Add city** or the city name to save up to eight locations. The arrows at the bottom right of the lake switch between cities. Select the counter or the city name to pick or remove a city or refresh the weather. The dashboard and floating window share the list and selection.
+- **Now** shows the city-local time of the model estimate. The large digits show air temperature, with **Feels like** listed separately. Hover over the digits for decimal values. Visible widgets normally refresh every 15 minutes. If current data is unavailable, the widget labels hourly values **Forecast** and flags cached data after a failed refresh. Estimates can differ from nearby station observations.
+- The widget starts with an offline demo. Selecting **Search** sends the query to Open-Meteo. Only the selected city’s coordinates are used for weather requests. WinDeck never requests device location. Select **Clear cities & use demo** to stop weather requests.
+
+The local city index uses names and coordinates from [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) (CC0). Coordinates for Huai'an come from [GeoNames](https://www.geonames.org/1797873/) via [Open-Meteo](https://open-meteo.com/en/licence).
 
 Weather data by [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The widget rounds temperatures to whole degrees Celsius and illustrates the forecast with pixel art. The free API is for non-commercial use under the [service terms](https://open-meteo.com/en/terms).
 

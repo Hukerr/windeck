@@ -335,6 +335,14 @@ mod tests {
         assert_eq!(updated.target, target);
         saved.widgets[0] = updated;
         assert_eq!(get_dashboard_layout(&store), saved);
+        let cities: Vec<_> = (0..8)
+            .map(|i| serde_json::json!([format!("城市{i}"), 36.2, 117.0 + i as f64, "山东 · 中国"]))
+            .collect();
+        let target = serde_json::json!({"cities": cities, "active": 6}).to_string();
+        assert!(target.chars().count() > 160);
+        saved.widgets[0] = update_city(&store, "w", target.clone()).unwrap();
+        assert_eq!(saved.widgets[0].target, target);
+        assert_eq!(get_dashboard_layout(&store), saved);
         assert!(update_city(&store, "n", String::new()).is_err());
         saved.widgets.remove(0);
         save_dashboard_layout(&store, saved).unwrap();
