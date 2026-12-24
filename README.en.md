@@ -268,6 +268,11 @@ Under **Home → Customize → Live Widgets**, add **Pixel Weather** and select 
 - The chart shows today's sunrise on the left and sunset on the right, in the selected city's time zone. The live scene updates each minute. The sky brightens before sunrise, stays warm after sunset and hides the sun in overcast or wet weather. When either event is unavailable, the scene uses the provider's day/night flag and hides both times.
 - Look for an angler, a rower, a boatman in a straw cape or someone with an umbrella on the jetty. Try **07:00, 12:00, 14:00 and 16:00** in the offline demo. The same city, date and hour keep the same details unless the weather changes.
 
+**Lake animation** (v0.1.31 and later)
+
+- The lake follows the Windows **Animation effects** setting by default. If animations are off, select **▶ Play** at the bottom right of the lake to animate just the weather. Small cards show only the icon. Select it again to pause. The dashboard and floating window share your choice on this PC.
+- Gentle ripples keep the water moving even on a quiet overcast day. Minimizing the window or scrolling the scene off screen suspends playback until the lake is visible again.
+
 **City switching and current conditions** (v0.1.29 and later)
 
 - Select **Choose city** at the top left. Type `泰安`, `山东省泰安市` or `taian` to find **Tai'an in Shandong, China**. Typing searches locally. Select **Search** to look up more places online. Check the region when names match.

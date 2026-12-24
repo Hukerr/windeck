@@ -251,11 +251,20 @@ mod tests {
             .on_page_load(|webview, payload| {
                 if payload.event() == PageLoadEvent::Finished {
                     let _ = webview.eval(r#"(() => {
-                      const timer = setInterval(() => {
+                      const timer = setInterval(async () => {
                         if (!document.querySelector('time') && !document.body.innerText.trim()) return;
                         clearInterval(timer);
                         const root = document.querySelector('.weather');
+                        const motion = root?.querySelector('button.motion');
+                        const label = () => motion?.getAttribute('aria-label');
+                        const initial = label();
+                        motion?.click();
+                        await Promise.resolve();
+                        const toggled = label();
+                        motion?.click();
+                        await Promise.resolve();
                         const result = JSON.stringify({text:document.body.innerText, time:root?.querySelector('time')?.dateTime,
+                          motion:[initial, toggled, label()],
                           bars:root?.querySelectorAll('.column').length, drag:!!root?.querySelector('.handle'),
                           close:!!root?.querySelector('.close'), shell:!!document.querySelector('.wd-shell')});
                         window.__TAURI_INTERNALS__.invoke('weather_probe',{result});
@@ -288,6 +297,10 @@ mod tests {
         app.cleanup_before_exit();
         let result: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(result["bars"], 24);
+        let motion = &result["motion"];
+        assert_eq!(motion[0], motion[2]);
+        assert_ne!(motion[0], motion[1]);
+        assert!(motion[0].as_str().is_some_and(|s| s.contains("天气动画")));
         assert_eq!(result["drag"], true);
         assert_eq!(result["close"], true);
         assert_eq!(result["shell"], false);

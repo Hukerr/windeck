@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { ChevronDown, ChevronLeft, ChevronRight, LoaderCircle, LocateFixed, Plus, RefreshCw } from 'lucide-svelte';
+  import { onMount } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { ChevronDown, ChevronLeft, ChevronRight, LoaderCircle, LocateFixed, Pause, Play, Plus, RefreshCw } from 'lucide-svelte';
   import { appStore } from '../../lib/stores/app.svelte';
   import type { DashboardWidgetItem } from '../../lib/types';
   import {
@@ -21,6 +23,39 @@
   } = $props();
   const en = $derived(appStore.settings.language === 'en-US');
   const t = (zh: string, english: string) => en ? english : zh;
+  // The dashboard and floating WebView share this device preference. It is
+  // independent of the city list, so changing it never starts a forecast request.
+  const motionKey = 'windeck_weather_motion';
+  function readMotion() {
+    try {
+      const value = localStorage.getItem(motionKey);
+      return value === 'play' ? true : value === 'pause' ? false : null;
+    } catch { return null; }
+  }
+  let override = $state(readMotion());
+  const motion = $derived(override ?? !prefersReducedMotion.current);
+  const motionLabel = $derived(motion ? t('暂停天气动画', 'Pause weather animation') : t('播放天气动画', 'Play weather animation'));
+  const motionHint = $derived(override === null && !motion
+    ? t('已跟随系统暂停。点击只播放天气动画。', 'Paused by your system settings. Play weather animation only.')
+    : motionLabel);
+
+  function toggleMotion() {
+    const next = !motion;
+    // Returning to the system default also restores live OS preference changes.
+    override = next === !prefersReducedMotion.current ? null : next;
+    try {
+      if (override === null) localStorage.removeItem(motionKey);
+      else localStorage.setItem(motionKey, override ? 'play' : 'pause');
+    } catch { /* Storage may be blocked. The current window still works. */ }
+  }
+  onMount(() => {
+    function sync(event: StorageEvent) {
+      if (event.key === motionKey || event.key === null) override = readMotion();
+    }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  });
+
   const target = $derived(widget.target);
   const saved = $derived(decodeCities(target));
   const city = $derived(saved.cities[saved.active]);
@@ -97,7 +132,7 @@
 <div class="weather" data-no-i18n style:--bank={colors[0]} style:--paper={colors[6]} style:--past={colors[4]} style:--future={colors[2]}
   style:--tint={widget.accent === 'auto' ? colors[6] : accent}>
   <div class="postcard" class:floating>
-    <canvas use:weatherArt={scene} aria-hidden="true"></canvas>
+    <canvas use:weatherArt={{ ...scene, motion }} aria-hidden="true"></canvas>
     {#if !editing && (appStore.inTauri || floating)}
       <WeatherGrip {floating} {en} />
     {/if}
@@ -124,18 +159,29 @@
         {/if}
       {/if}
     </div>
-    {#if city && !editing}
-      <div class="city-switch">
-        {#if saved.cities.length > 1}
-          {@const prevCity = saved.cities[nextIndex(-1)]}
-          {@const nextCity = saved.cities[nextIndex(1)]}
-          {@const prev = `${t('上一城市', 'Previous city')} · ${prevCity.name} · ${prevCity.region}`}
-          {@const next = `${t('下一城市', 'Next city')} · ${nextCity.name} · ${nextCity.region}`}
-          <button type="button" aria-label={prev} title={prev} onclick={() => stepCity(-1)}><ChevronLeft size={15} /></button>
-          <button type="button" aria-label={t('切换城市', 'Switch city')} title={t('切换城市', 'Switch city')} onclick={() => picker.open()}>{saved.active + 1} / {saved.cities.length}</button>
-          <button type="button" aria-label={next} title={next} onclick={() => stepCity(1)}><ChevronRight size={15} /></button>
-        {:else}
-          <button type="button" class="add" onclick={() => picker.open()}><Plus size={13} />{t('添加城市', 'Add city')}</button>
+    {#if !editing}
+      <div class="lake-controls">
+        <button type="button" class="motion" title={motionHint} aria-label={motionLabel} onclick={toggleMotion}>
+          {#if motion}
+            <Pause size={13} fill="currentColor" />
+          {:else}
+            <Play size={13} fill="currentColor" /><span>{t('播放动画', 'Play')}</span>
+          {/if}
+        </button>
+        {#if city}
+          <div class="city-switch">
+            {#if saved.cities.length > 1}
+              {@const prevCity = saved.cities[nextIndex(-1)]}
+              {@const nextCity = saved.cities[nextIndex(1)]}
+              {@const prev = `${t('上一城市', 'Previous city')} · ${prevCity.name} · ${prevCity.region}`}
+              {@const next = `${t('下一城市', 'Next city')} · ${nextCity.name} · ${nextCity.region}`}
+              <button type="button" aria-label={prev} title={prev} onclick={() => stepCity(-1)}><ChevronLeft size={15} /></button>
+              <button type="button" aria-label={t('切换城市', 'Switch city')} title={t('切换城市', 'Switch city')} onclick={() => picker.open()}>{saved.active + 1} / {saved.cities.length}</button>
+              <button type="button" aria-label={next} title={next} onclick={() => stepCity(1)}><ChevronRight size={15} /></button>
+            {:else}
+              <button type="button" class="add" onclick={() => picker.open()}><Plus size={13} />{t('添加城市', 'Add city')}</button>
+            {/if}
+          </div>
         {/if}
       </div>
     {/if}
@@ -286,11 +332,15 @@
   .condition { margin-top: .32em; font-size: clamp(11px, 3.5cqw, 16px); font-weight: 500; }
   .feels { display: inline-block; margin-left: .55em; font-size: .9em; }
   .credit { display: block; width: fit-content; margin-top: .3em; font-size: clamp(9px, 2.35cqw, 11px); font-weight: 500; }
-  .city-switch {
+  .lake-controls {
     position: absolute;
     z-index: 2;
     right: var(--gutter);
     bottom: calc(var(--footer) + 8px);
+    display: flex;
+    gap: 5px;
+  }
+  .city-switch, .lake-controls .motion {
     display: flex;
     border: 1px solid color-mix(in srgb, var(--paper) 30%, transparent);
     border-radius: 6px;
@@ -299,7 +349,7 @@
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
-  .city-switch button {
+  .lake-controls button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -308,8 +358,12 @@
     min-width: 26px;
     border-radius: 5px;
   }
+  .lake-controls button.motion { min-width: 28px; height: 26px; padding: 0 6px; }
   .city-switch button.add { padding: 0 8px; }
-  .city-switch button:hover, .city-switch button:focus-visible { background: var(--paper); color: var(--bank); }
+  .lake-controls button:hover, .lake-controls button:focus-visible { background: var(--paper); color: var(--bank); }
+  @container (max-width: 309px) {
+    .motion span { display: none; }
+  }
   .temperature { right: var(--gutter); }
   .condition { pointer-events: none; }
   .timeline, .waiting {
@@ -329,7 +383,7 @@
   .waiting button, .restore { display: inline-flex; align-items: center; gap: 4px; }
   .restore {
     position: absolute;
-    bottom: calc(100% + var(--clock) + 8px);
+    bottom: calc(100% + var(--clock) + 40px);
     z-index: 2;
     right: var(--gutter);
     padding: 4px 8px;
@@ -339,7 +393,6 @@
     color: var(--paper);
     box-shadow: 0 0 0 1px #ffffff2b;
   }
-  .city-switch ~ .timeline .restore { bottom: calc(100% + var(--clock) + 40px); }
   .chart { position: absolute; inset: 0 var(--gutter); }
   .chart input[type='range'] {
     position: absolute;

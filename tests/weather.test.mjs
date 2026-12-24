@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getClockCalendar } from '../src/lib/calendar.ts';
 import { cityIndex } from '../src/lib/weather-cities.ts';
+import { weatherArt } from '../src/lib/weather-art.ts';
 import { animateLife, drawJetty, lakeLife } from '../src/lib/weather-life.ts';
 import {
   CITY_LIMIT, cityClock, conditionAt, currentAt, decodeCities, decodeCity, encodeCities, encodeCity,
@@ -389,6 +390,82 @@ test('lakeside sprites stay on the pixel grid and respect weather, darkness and 
     }
   }
   assert.deepEqual(activities, new Set(['fishing', 'rowing', 'cape', 'umbrella', 'snowman', 'ducks', 'lamp', 'quiet']));
+});
+
+test('a quiet overcast lake ripples, pauses and resumes without changing the forecast', t => {
+  const scene = {
+    ...hourScene(exampleDay, 14, { code: 3, daylight: true, temperature: 4 }),
+    place: '36.2001,117.0809/2026-12-24', motion: false,
+  };
+  const life = lakeLife(scene);
+  assert.equal(life.activity, 'quiet');
+  assert.ok(!life.birds && !life.smoke && !life.afloat);
+
+  // Record the moving pixels drawn over the cached background in each frame.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const frames = [];
+  const ctx = {
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData() {},
+    drawImage() { frames.push([]); },
+    fillRect(...rect) { frames.at(-1).push(rect); },
+  };
+  const canvas = Object.assign(new EventTarget(), {
+    clientWidth: 250, clientHeight: 186, getContext: () => ctx,
+  });
+  const doc = Object.assign(new EventTarget(), { hidden: false, createElement: () => ({ getContext: () => ctx }) });
+  let intersect;
+  Object.assign(globalThis, {
+    window: { setTimeout, clearTimeout }, document: doc,
+    IntersectionObserver: class {
+      constructor(callback) { intersect = (...states) => callback(states.map(isIntersecting => ({ isIntersecting }))); }
+      observe() { intersect(true); }
+      disconnect() {}
+      takeRecords() { return []; }
+    },
+    ResizeObserver: class {
+      constructor(callback) { this.observe = callback; }
+      disconnect() {}
+    },
+  });
+  const expectMotion = enabled => {
+    const count = frames.length;
+    t.mock.timers.tick(500);
+    if (enabled) {
+      assert.ok(frames.length > count);
+      assert.notDeepEqual(frames.at(-1), frames[count - 1]);
+      assert.ok(frames.at(-1).every(([, y]) => y > 122));
+    } else assert.equal(frames.length, count);
+  };
+  let art;
+  try {
+    art = weatherArt(canvas, scene);
+    assert.equal(frames.length, 1);
+    expectMotion(false);
+    art.update({ ...scene, motion: true });
+    expectMotion(true);
+    intersect(false);
+    expectMotion(false);
+    intersect(false, true);
+    expectMotion(true);
+    for (const hidden of [true, false]) {
+      doc.hidden = hidden;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      expectMotion(!hidden);
+    }
+    art.update(scene);
+    canvas.dispatchEvent(new Event('contextrestored'));
+    expectMotion(false);
+    art.update({ ...scene, motion: true });
+    expectMotion(true);
+  } finally {
+    art?.destroy();
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.IntersectionObserver;
+    delete globalThis.ResizeObserver;
+  }
+  expectMotion(false);
 });
 
 test('partial responses cannot turn missing hours or temperatures into clear 0 °C', () => {

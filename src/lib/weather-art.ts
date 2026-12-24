@@ -1,4 +1,6 @@
-import { animateLife, drawJetty, lakeLife, seeded, type LakeScene as Scene } from './weather-life';
+import { animateLife, drawJetty, lakeLife, seeded, type LakeScene as Scene } from './weather-life.ts';
+
+type Frame = Scene & { motion: boolean };
 
 // Dark bank, shadows, midtones, low sky, highlights, paper, upper sky.
 const palettes = {
@@ -326,6 +328,17 @@ function animate(ctx: CanvasRenderingContext2D, scene: Scene, lake: ReturnType<t
         if ((tick + i * 5) % 32 < 5) ctx.fillRect(x, y, 1, 1);
       }
     }
+  } else if (scene.sky !== 'rain' && scene.sky !== 'storm' && scene.sky !== 'snow') {
+    // Under cloud or at twilight there may be no sun, people or smoke to animate.
+    // Keep a few ripples moving across the open water, below the reflected shore.
+    ctx.fillStyle = colors[scene.light < 0.5 ? 3 : 4];
+    for (let i = 0; i < width / 14; i++) {
+      const x = Math.floor(width * (0.12 + random() * 0.76));
+      const y = horizon + 14 + Math.floor(random() * 27);
+      const phase = tick * 0.32 + i * 2.4;
+      const length = Math.round(4 + 3 * Math.sin(phase));
+      ctx.fillRect(x + Math.round(3 * Math.cos(phase)), y, length, 1);
+    }
   }
   animateLife((x, y, w, h, color) => {
     ctx.fillStyle = colors[color];
@@ -364,9 +377,8 @@ function animate(ctx: CanvasRenderingContext2D, scene: Scene, lake: ReturnType<t
 }
 
 /** Keep the expensive still layers out of the animation loop. */
-export function weatherArt(canvas: HTMLCanvasElement, initial: Scene) {
+export function weatherArt(canvas: HTMLCanvasElement, initial: Frame) {
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let scene = initial;
   let lake: ReturnType<typeof landscape> | undefined;
   let visible = false;
@@ -379,7 +391,7 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Scene) {
     if (!lake) return;
     // Even a hidden or motion-reduced WebView needs one complete frame on
     // resize or restore. Only visible, animated scenes schedule another tick.
-    const playing = visible && !document.hidden && !motion.matches;
+    const playing = visible && !document.hidden && scene.motion;
     if (!playing) transition = undefined;
     const progress = transition ? (performance.now() - transition.start) / 270 : 1;
     if (transition && progress < 1) {
@@ -393,12 +405,14 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Scene) {
       ctx.putImageData(frame, 0, 0);
     } else {
       transition = undefined;
-      animate(ctx, scene, lake, playing ? ++tick : 0);
+      if (playing) tick++;
+      animate(ctx, scene, lake, tick);
     }
+    if (!playing) return;
     const { life } = lake;
-    const animated = lake.orb || life.afloat || life.birds || life.smoke || life.activity === 'ducks' ||
+    const active = lake.orb || life.afloat || life.birds || life.smoke || life.activity === 'ducks' ||
       scene.sky === 'rain' || scene.sky === 'storm' || scene.sky === 'snow';
-    if (playing && (transition || animated)) timer = window.setTimeout(render, transition ? 32 : 110);
+    timer = window.setTimeout(render, transition ? 32 : active ? 110 : 280);
   }
 
   function resize() {
@@ -415,19 +429,28 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Scene) {
     resize();
   }
   canvas.addEventListener('contextrestored', restore);
-  const viewport = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; render(); });
+  const viewport = new IntersectionObserver(entries => {
+    // Fast scrolling can queue both an exit and a return in one callback.
+    visible = entries[entries.length - 1].isIntersecting;
+    render();
+  });
   const bounds = new ResizeObserver(resize);
   viewport.observe(canvas);
   bounds.observe(canvas);
-  motion.addEventListener('change', render);
   document.addEventListener('visibilitychange', render);
   return {
-    update(next: Scene) {
+    update(next: Frame) {
       if (scene.hour === next.hour && scene.place === next.place && scene.sky === next.sky &&
           scene.cold === next.cold && scene.heavy === next.heavy && scene.phase === next.phase &&
           scene.sunUp === next.sunUp && scene.progress === next.progress &&
-          scene.light === next.light && scene.warmth === next.warmth) return;
-      if (lake && !motion.matches && visible && (next.phase !== scene.phase || next.sky !== scene.sky)) {
+          scene.light === next.light && scene.warmth === next.warmth) {
+        if (next.motion !== scene.motion) {
+          scene = next;
+          render();
+        }
+        return;
+      }
+      if (lake && next.motion && visible && (next.phase !== scene.phase || next.sky !== scene.sky)) {
         transition = { from: lake.rgba, frame: ctx.createImageData(canvas.width, height), start: performance.now() };
       } else transition = undefined;
       scene = next;
@@ -438,8 +461,8 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Scene) {
       window.clearTimeout(timer);
       bounds.disconnect();
       viewport.disconnect();
+      viewport.takeRecords();
       canvas.removeEventListener('contextrestored', restore);
-      motion.removeEventListener('change', render);
       document.removeEventListener('visibilitychange', render);
     },
   };
