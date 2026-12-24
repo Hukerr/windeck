@@ -22,6 +22,9 @@
     "windows": {
       "nsis": {
         "languages": ["SimpChinese"],
+        "customLanguageFiles": {
+          "SimpChinese": "installer/SimpChinese.nsh"
+        },
         "displayLanguageSelector": false
       }
     },
