@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, ChevronDown, Star } from 'lucide-svelte';
+  import { ChevronDown, Star } from 'lucide-svelte';
   import { getHubAllFeatures } from '../lib/navigation';
   import { prefetchView } from '../lib/routes';
   import { appStore } from '../lib/stores/app.svelte';
@@ -32,56 +32,18 @@
 </script>
 
 {#if hub || advanced}
-  <div class="mx-auto mb-3.5 {isSimple ? 'max-w-5xl' : 'max-w-6xl'}">
+  <div class="mx-auto mb-4 {isSimple ? 'max-w-5xl' : 'max-w-6xl'}">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <!-- Left: Back to parent Hub + Current feature title -->
-      <div class="flex min-w-0 items-center gap-2">
-        {#if hub}
-          <button
-            type="button"
-            onclick={() => appStore.openHub(hub.id)}
-            title="返回分类目录（快捷键 Alt + ←）"
-            class="inline-flex items-center gap-1.5 rounded-full border border-border bg-panel/85 px-3 py-1 text-[12px] font-medium text-ink-muted transition-colors hover:border-border-strong hover:text-ink cursor-pointer"
-          >
-            <ArrowLeft size={13} class="shrink-0" />
-            <span>{hub.label}</span>
-          </button>
-        {:else}
-          <button
-            type="button"
-            onclick={() => appStore.navigate('overview')}
-            title="返回首页工作台"
-            class="inline-flex items-center gap-1.5 rounded-full border border-border bg-panel/85 px-3 py-1 text-[12px] font-medium text-ink-muted transition-colors hover:border-border-strong hover:text-ink cursor-pointer"
-          >
-            <ArrowLeft size={13} class="shrink-0" />
-            <span>首页工作台</span>
-          </button>
-        {/if}
-
-        <span class="text-ink-subtle/45 select-none">/</span>
-
-        <div class="flex min-w-0 items-center gap-2">
-          {#if feature}
-            <span
-              class="wd-mac-badge flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-white"
-              style="background: {feature.iconBg};"
-              aria-hidden="true"
-            >
-              <FeatureIcon name={feature.icon} size={11.5} />
-            </span>
-            <span class="truncate text-[13px] font-semibold text-ink">{feature.title}</span>
-          {:else if advanced}
-            <span
-              class="wd-mac-badge flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-white"
-              style="background: {advanced.iconBg};"
-              aria-hidden="true"
-            >
-              <FeatureIcon name={advanced.icon} size={11.5} />
-            </span>
-            <span class="truncate text-[13px] font-semibold text-ink">{advanced.label}</span>
-          {/if}
+      {#if feature || advanced}
+        {@const entry = feature ?? advanced!}
+        <div class="flex min-w-0 items-center gap-3">
+          <span class="wd-mac-badge flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-white"
+            style="background: {entry.iconBg};" aria-hidden="true">
+            <FeatureIcon name={entry.icon} size={17} />
+          </span>
+          <h1 class="text-[22px] leading-tight font-semibold tracking-tight text-ink">{favLabel}</h1>
         </div>
-      </div>
+      {/if}
 
       <!-- Right: Sibling quick-switcher + Star to Home -->
       <div class="flex shrink-0 items-center gap-1.5">
@@ -89,6 +51,7 @@
           <div class="relative">
             <button
               type="button"
+              aria-expanded={menuOpen}
               onclick={() => (menuOpen = !menuOpen)}
               class="inline-flex items-center gap-1 rounded-full border border-border bg-panel/85 px-2.5 py-1 text-[11.5px] font-medium text-ink-muted hover:border-border-strong hover:text-ink cursor-pointer"
             >

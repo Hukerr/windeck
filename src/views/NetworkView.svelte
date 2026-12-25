@@ -33,18 +33,19 @@
   let netData = $state<NetworkSnapshot | null>(null);
   let loading = $state(false);
   let activeTab = $state<'basic' | 'ip' | 'wifi' | 'diag' | 'ping' | 'traffic' | 'codex' | 'remote' | 'hosts' | 'ports'>('basic');
+  let diagnostic = $state<'speed' | 'diag-dns' | 'diag-ip' | 'diag-repair'>('speed');
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
 
   $effect(() => {
     void appStore.tabRequestNonce;
     const req = appStore.consumeTabFor('network');
-    if (req === 'speed') {
+    if (req === 'speed' || req === 'diag' || req === 'diag-dns' || req === 'diag-ip' || req === 'diag-repair') {
+      diagnostic = req === 'diag' ? 'speed' : req;
       activeTab = 'diag';
     } else if (
       req === 'basic' ||
       req === 'ip' ||
       req === 'wifi' ||
-      req === 'diag' ||
       req === 'ping' ||
       req === 'traffic' ||
       req === 'codex' ||
@@ -532,6 +533,7 @@
   {:else if activeTab === 'diag'}
     <NetworkExtraPanels
       mode="diag"
+      bind:diagnostic
       adapters={netData?.adapters ?? []}
       onApplyDns={async (alias, servers) => {
         const found = netData?.adapters.find((x) => x.name === alias);
@@ -974,9 +976,9 @@
     </section>
   {/if}
 
-  {#if isSimple && activeTab !== 'codex'}
+  {#if isSimple && ['basic', 'hosts', 'ports', 'remote'].includes(activeTab)}
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-surface/50 px-4 py-3 text-[12px] text-ink-subtle">
-      <span>已自动隐藏闲置虚拟网卡、MAC/ifIndex、ProxyOverride、Hosts 纯文本源码、系统底层监听端口与网卡 WOL 寄存器开关。</span>
+      <span>专业模式可查看网络参数和更多配置。</span>
       <button type="button" onclick={() => void appStore.setUiMode('expert')} class="shrink-0 font-medium text-accent hover:underline cursor-pointer">
         需要时点此切换到专业模式 →
       </button>

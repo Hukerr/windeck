@@ -278,9 +278,9 @@
   let btDevices = $derived((appStore.btTick?.devices ?? []).slice(0, 4));
 </script>
 
-<div class="mx-auto max-w-4xl space-y-5 pb-4">
+<div class="mx-auto max-w-[1200px] space-y-6 pb-4">
   <!-- Clean macOS-Settings-Style Hub Header -->
-  <header class="flex flex-wrap items-center justify-between gap-3 px-1 pt-0.5">
+  <header class="flex flex-wrap items-center justify-between gap-3">
     <div class="flex min-w-0 items-center gap-3.5">
       <span
         class="wd-mac-badge flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px] text-white"
@@ -290,7 +290,7 @@
         <FeatureIcon name={hub.icon} size={21} />
       </span>
       <div class="min-w-0">
-        <h2 class="text-[20px] font-semibold tracking-tight text-ink leading-tight">
+        <h2 class="text-[26px] font-semibold tracking-tight text-ink leading-tight">
           {hub.label}
         </h2>
         <p class="mt-0.5 text-[12.5px] text-ink-subtle">
@@ -471,7 +471,7 @@
         </button>
       {:else}
         <div class="flex items-center justify-between px-1">
-          <h3 class="text-[12px] font-semibold tracking-wide text-ink-muted">
+          <h3 class="text-[15px] font-semibold tracking-tight text-ink">
             {section.title}
           </h3>
           {#if section.collapsibleInSimple && isSimple}
@@ -486,7 +486,7 @@
           {/if}
         </div>
 
-        <div class="wd-glass-card overflow-hidden rounded-2xl divide-y divide-border">
+        <div class="feature-list wd-glass-card overflow-hidden rounded-2xl">
           {#each section.items as item (item.id)}
             {@const live = liveStatusPill(item)}
             {@const hasToggle = Boolean(item.inlineToggle)}
@@ -498,12 +498,12 @@
               onfocus={() => prefetchView(item.route)}
               onclick={() => appStore.navigate(item.route, item.tab, item.title, hub.id)}
               onkeydown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (e.currentTarget === e.target && (e.key === 'Enter' || e.key === ' ')) {
                   e.preventDefault();
                   appStore.navigate(item.route, item.tab, item.title, hub.id);
                 }
               }}
-              class="group flex items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-panel-alt/65 cursor-pointer outline-none focus-visible:bg-panel-alt/75"
+              class="group flex min-w-0 items-center gap-4 px-5 py-4 transition-colors hover:bg-panel-alt/65 cursor-pointer outline-none focus-visible:bg-panel-alt/75"
             >
               <span
                 class="wd-mac-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-white"
@@ -528,7 +528,7 @@
                     </span>
                   {/if}
                 </div>
-                <p class="truncate text-[12px] text-ink-subtle" title={item.desc}>
+                <p class="text-pretty text-[12px] text-ink-subtle" title={item.desc}>
                   {item.desc}
                 </p>
               </div>
@@ -568,3 +568,20 @@
     </section>
   {/each}
 </div>
+
+<style>
+  .feature-list {
+    display: grid;
+    gap: 1px;
+  }
+  .feature-list > div {
+    outline: 1px solid color-mix(in srgb, var(--line-border) 55%, transparent);
+  }
+  .feature-list > div:focus-visible { outline: 2px solid var(--accent-main); outline-offset: -3px; }
+  @container (min-width: 1020px) {
+    .feature-list:has(> div:nth-child(4)) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .feature-list > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  }
+</style>

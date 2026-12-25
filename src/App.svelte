@@ -18,6 +18,7 @@
   let renderedRoute = $state<RouteId>(appStore.activeRoute);
   let loadError = $state<string | null>(null);
   let mainEl = $state<HTMLElement | null>(null);
+  let scrolled = $state(false);
   let loadSeq = 0;
 
   $effect(() => {
@@ -98,10 +99,10 @@
 </script>
 
 <div class="wd-shell flex h-screen w-screen flex-col overflow-hidden text-ink">
-  <div class="flex min-h-0 flex-1 gap-2.5 overflow-hidden p-2.5">
+  <div class="flex min-h-0 flex-1 overflow-hidden">
     <Sidebar />
 
-    <div class="wd-main-glass flex min-w-0 flex-1 flex-col overflow-hidden rounded-[15px]">
+    <div class:has-scroll={scrolled} class="wd-main-glass flex min-w-0 flex-1 flex-col overflow-hidden">
       <Topbar />
 
       <UpdateBanner />
@@ -165,7 +166,8 @@
 
       <main
         bind:this={mainEl}
-        class="app-canvas flex-1 overflow-y-auto px-6 py-5"
+        onscroll={(event) => (scrolled = event.currentTarget.scrollTop > 2)}
+        class="app-canvas flex-1 overflow-y-auto"
       >
         {#if appStore.activeHub}
           {#key appStore.activeHub}

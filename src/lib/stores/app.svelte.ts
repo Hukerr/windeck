@@ -314,6 +314,8 @@ class AppStore {
     for (const s of raw?.sectionOrder ?? []) {
       if (known.includes(s) && !order.includes(s)) order.push(s);
     }
+    if (order.length === known.length - 1 && !raw?.hiddenSections?.length &&
+        order.every((item, i) => item === known[i + 1])) order.unshift(known[0]);
     for (const s of known) {
       if (!order.includes(s)) order.push(s);
     }
@@ -1233,6 +1235,7 @@ class AppStore {
         this.refreshAudits(),
       ]);
       this.pushToast('ok', res.message);
+      return true;
     } catch (err) {
       await Promise.all([this.refreshElevation(), this.refreshAudits()]);
       this.pushToast('error', `回滚失败：${formatApiError(err)}`);

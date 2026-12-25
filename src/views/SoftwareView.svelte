@@ -654,7 +654,7 @@
         <div class="py-10 text-center text-[13px] text-ink-subtle">正在读取已安装软件列表…</div>
       {:else}
         <div class="max-h-96 overflow-y-auto divide-y divide-border rounded-lg border border-border">
-          {#each filteredApps.slice(0, 150) as a (a.registrationId)}
+          {#each filteredApps as a (a.registrationId)}
             <div class="flex items-center justify-between gap-3 px-3.5 py-2 hover:bg-surface/60">
               <div class="min-w-0 flex-1">
                 <div class="truncate text-[13px] font-medium text-ink">{a.name}</div>
@@ -678,10 +678,8 @@
             </div>
           {/each}
         </div>
-        {#if filteredApps.length > 150}
-          <p class="text-[11.5px] text-ink-subtle">
-            已显示前 150 条（共 {filteredApps.length} 条），输入关键词可精确定位。
-          </p>
+        {#if filteredApps.length === 0}
+          <p class="py-4 text-center text-[13px] text-ink-subtle">没有匹配的应用</p>
         {/if}
       {/if}
     </div>

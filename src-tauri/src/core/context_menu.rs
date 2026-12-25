@@ -903,7 +903,7 @@ fn resolve_shellnew_display_name(
 
 // ==================== Main Unified Scanner ====================
 
-pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
+pub fn list_context_menu_items(store: &Store) -> AppResult<Vec<ContextMenuItem>> {
     let mut items = Vec::new();
     let mut exe_cache: HashMap<String, (String, String)> = HashMap::new();
 
@@ -1004,6 +1004,7 @@ pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
                     recommended_hide,
                     is_custom,
                     locked,
+                    restore_mode: None,
                 });
             }
         }
@@ -1141,6 +1142,7 @@ pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
             recommended_hide,
             is_custom: false,
             locked,
+            restore_mode: None,
         });
     }
 
@@ -1268,6 +1270,7 @@ pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
                 recommended_hide,
                 is_custom,
                 locked: false,
+                restore_mode: None,
             });
         }
     }
@@ -1311,6 +1314,7 @@ pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
                         recommended_hide: false,
                         is_custom: false,
                         locked: false,
+                        restore_mode: None,
                     });
                 }
             }
@@ -1369,11 +1373,16 @@ pub fn list_context_menu_items() -> AppResult<Vec<ContextMenuItem>> {
                     recommended_hide: false,
                     is_custom: false,
                     locked: false,
+                    restore_mode: None,
                 });
             }
         }
     }
 
+    let managed = load_managed_hidden_map(store);
+    for item in &mut items {
+        item.restore_mode = restoration_mode(item, &managed);
+    }
     items.sort_by(|a, b| {
         b.is_custom
             .cmp(&a.is_custom)
@@ -1418,6 +1427,19 @@ fn move_file_replace(src: &Path, dst: &Path) -> std::io::Result<()> {
         }
         std::fs::rename(src, dst)
     }
+}
+
+// The list and batch preview must agree, including verbs normally shown only with Shift.
+fn restoration_mode(item: &ContextMenuItem, managed: &BTreeMap<String, String>) -> Option<String> {
+    if item.enabled || item.locked {
+        return None;
+    }
+    let previous = managed.get(&item.id.to_ascii_lowercase())?;
+    Some(if item.supports_shift && previous == "shift" {
+        "shift".into()
+    } else {
+        "visible".into()
+    })
 }
 
 fn load_managed_hidden_map(store: &Store) -> BTreeMap<String, String> {
@@ -2622,7 +2644,7 @@ impl ActionHandler for ContextMenuBatchPresetAction {
             .get("preset")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::InvalidInput("缺少 preset 参数".into()))?;
-        let all = list_context_menu_items()?;
+        let all = list_context_menu_items(ctx.store)?;
         let mut ops: Vec<Value> = Vec::new();
         let mut needs_elev = false;
 
@@ -2645,26 +2667,15 @@ impl ActionHandler for ContextMenuBatchPresetAction {
             "restore_all_hidden" => {
                 // Only restore items previously hidden by WinDeck (tracked in kv_store) so we
                 // NEVER strip Windows-default LegacyDisable/Extended verbs or Group Policy COM blocks.
-                let managed = load_managed_hidden_map(ctx.store);
                 for item in all {
-                    if !item.enabled && !item.locked {
-                        let key_lower = item.id.to_ascii_lowercase();
-                        if let Some(restore_mode) = managed.get(&key_lower) {
-                            if id_requires_elevation(&item.id) {
-                                needs_elev = true;
-                            }
-                            let target_mode = if item.supports_shift && restore_mode == "shift" {
-                                "shift"
-                            } else {
-                                "visible"
-                            };
-                            ops.push(json!({
-                                "id": item.id,
-                                "label": item.label,
-                                "prevMode": item.mode,
-                                "targetMode": target_mode,
-                            }));
-                        }
+                    if let Some(target_mode) = item.restore_mode {
+                        needs_elev |= id_requires_elevation(&item.id);
+                        ops.push(json!({
+                            "id": item.id,
+                            "label": item.label,
+                            "prevMode": item.mode,
+                            "targetMode": target_mode,
+                        }));
                     }
                 }
             }
@@ -2941,10 +2952,25 @@ mod tests {
     #[test]
     fn scan_context_menu_live_smoke_read_only() {
         let t0 = std::time::Instant::now();
-        let items = list_context_menu_items().expect("read-only scan should succeed");
+        let store = Store::open_in_memory().unwrap();
+        let items = list_context_menu_items(&store).expect("read-only scan should succeed");
         let elapsed_ms = t0.elapsed().as_millis();
         assert!(elapsed_ms < 5000, "scan took too long: {elapsed_ms} ms");
         assert!(!items.is_empty(), "should discover at least some context menu entries");
+        assert!(items.iter().all(|item| item.restore_mode.is_none()));
+        let mut item = items[0].clone();
+        item.enabled = false;
+        item.locked = false;
+        item.supports_shift = true;
+        let managed = BTreeMap::from([(item.id.to_ascii_lowercase(), "shift".to_owned())]);
+        assert_eq!(restoration_mode(&item, &managed).as_deref(), Some("shift"));
+        item.supports_shift = false;
+        assert_eq!(restoration_mode(&item, &managed).as_deref(), Some("visible"));
+        item.locked = true;
+        assert!(restoration_mode(&item, &managed).is_none());
+        item.locked = false;
+        item.enabled = true;
+        assert!(restoration_mode(&item, &managed).is_none());
         let shellex = items.iter().filter(|i| i.kind == "shellex").count();
         let shellnew = items.iter().filter(|i| i.kind == "shellnew").count();
         eprintln!(

@@ -31,25 +31,26 @@
   }
 </script>
 
-<aside class="wd-sidebar-glass flex h-full w-[224px] shrink-0 flex-col overflow-hidden rounded-[15px] select-none">
+<aside class="wd-sidebar-glass flex shrink-0 flex-col overflow-hidden select-none">
   <!-- Brand (draggable frameless region) -->
-  <div data-tauri-drag-region class="flex h-12 shrink-0 items-center gap-2.5 px-3.5">
-    <WinDeckLogo size={16} variant="badge" />
-    <div class="flex min-w-0 items-baseline gap-1.5 pointer-events-none">
-      <span class="truncate text-[13.5px] font-semibold tracking-tight text-ink">WinDeck</span>
+  <div data-tauri-drag-region class="flex h-16 shrink-0 items-center gap-2.5 px-3.5">
+    <WinDeckLogo size={20} variant="badge" />
+    <div class="flex min-w-0 flex-col items-start leading-tight min-[1190px]:flex-row min-[1190px]:items-baseline min-[1190px]:gap-1.5 pointer-events-none">
+      <span class="text-[17px] font-semibold tracking-tight text-ink">WinDeck</span>
       <span class="font-mono text-[11px] text-ink-subtle">
-        v{appStore.overview?.appVersion ?? '0.1.34'}
+        v{appStore.overview?.appVersion ?? '0.2.0'}
       </span>
     </div>
   </div>
 
   <!-- 7 Clean Intent-Based Primary Destinations + Collapsible Advanced Drawer -->
-  <nav class="flex-1 overflow-y-auto px-2 pb-2" aria-label="主导航">
-    <div class="space-y-1">
+  <nav class="flex-1 overflow-y-auto px-2.5 pb-2" aria-label="主导航">
+    <div class="space-y-1.5">
       <!-- 1. Home Workbench -->
       <button
         type="button"
         onmouseenter={() => prefetchView('overview')}
+        aria-current={isHomeActive ? 'page' : undefined}
         onfocus={() => prefetchView('overview')}
         onclick={() => appStore.navigate('overview')}
         class="group relative flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-[7px] text-left text-[13px] cursor-pointer {isHomeActive
@@ -61,7 +62,7 @@
           style="background: linear-gradient(180deg, #3b9eff 0%, #0071e3 100%);"
           aria-hidden="true"
         >
-          <LayoutDashboard size={12.5} />
+          <LayoutDashboard size={15} />
         </span>
         <span class="flex-1 truncate">首页工作台</span>
       </button>
@@ -72,6 +73,7 @@
         <button
           type="button"
           onmouseenter={() => prefetchHub(hub.id)}
+          aria-current={active ? 'page' : undefined}
           onfocus={() => prefetchHub(hub.id)}
           onclick={() => appStore.openHub(hub.id)}
           class="group relative flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-[7px] text-left text-[13px] cursor-pointer {active
@@ -83,7 +85,7 @@
             style="background: {hub.gradient};"
             aria-hidden="true"
           >
-            <FeatureIcon name={hub.icon} size={12.5} />
+            <FeatureIcon name={hub.icon} size={15} />
           </span>
           <span class="flex-1 truncate">{hub.label}</span>
 
@@ -108,7 +110,7 @@
         type="button"
         onclick={() => (appStore.advancedExpanded = !appStore.advancedExpanded)}
         aria-expanded={appStore.advancedExpanded}
-        class="flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[11.5px] font-medium text-ink-subtle transition-colors hover:bg-panel-alt/60 hover:text-ink cursor-pointer"
+        class="flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[12px] font-medium text-ink-muted transition-colors hover:bg-panel-alt/60 hover:text-ink cursor-pointer"
       >
         <span class="flex items-center gap-1.5">
           {#if appStore.advancedExpanded}
@@ -167,7 +169,7 @@
         style="background: linear-gradient(180deg, #9ca3af 0%, #6b7280 100%);"
         aria-hidden="true"
       >
-        <Settings size={11.5} />
+        <Settings size={13.5} />
       </span>
       <span class="flex-1 truncate">软件设置</span>
 

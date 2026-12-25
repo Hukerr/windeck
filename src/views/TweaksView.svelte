@@ -370,7 +370,7 @@
   );
 
   $effect(() => {
-    if (activeTab !== 'ime' && !twData) {
+    if (!['ime', 'repair', 'context'].includes(activeTab) && !twData) {
       untrack(() => {
         if (!loading) void refresh();
       });
@@ -911,9 +911,9 @@
     <TweaksExtraPanels mode="env" />
   {/if}
 
-  {#if isSimple && activeTab !== 'ime'}
+  {#if isSimple && ['appearance', 'storage', 'wsl'].includes(activeTab)}
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-surface/50 px-4 py-3 text-[12px] text-ink-subtle">
-      <span>已自动隐藏应用/任务栏独立深浅色项、磁盘真实路径、WSL2 镜像网络/稀疏磁盘与 UAC 标记。</span>
+      <span>{activeTab === 'appearance' ? '专业模式可分别设置应用和任务栏的外观。' : activeTab === 'storage' ? '专业模式可查看磁盘路径。' : '专业模式可配置 WSL2 镜像网络与稀疏磁盘。'}</span>
       <button type="button" onclick={() => void appStore.setUiMode('expert')} class="shrink-0 font-medium text-accent hover:underline cursor-pointer">
         需要时点此切换到专业模式 →
       </button>

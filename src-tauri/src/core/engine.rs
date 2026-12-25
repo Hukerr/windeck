@@ -519,7 +519,7 @@ impl ActionEngine {
     }
 
     pub fn list_context_menu_items(&self) -> AppResult<Vec<crate::core::types::ContextMenuItem>> {
-        crate::core::tweaks_extra::list_context_menu_items()
+        crate::core::tweaks_extra::list_context_menu_items(&self.store)
     }
 
     pub fn list_disallowed_certs(&self) -> AppResult<Vec<crate::core::types::DisallowedCertInfo>> {

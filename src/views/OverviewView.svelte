@@ -14,6 +14,10 @@
     ExternalLink,
     Gamepad2,
     Gauge,
+    AppWindow,
+    Brush,
+    MousePointer2,
+    Activity,
     Globe,
     History,
     Layers,
@@ -56,6 +60,14 @@
     NativeToolId,
     SceneProfile,
   } from '../lib/types';
+
+  const shortcuts = [
+    { title: '网络测速', route: 'network', tab: 'speed', icon: Gauge, tone: '#278aff' },
+    { title: '缓存清理', route: 'hardware', tab: 'caches', icon: Brush, tone: '#16b89a' },
+    { title: '显示与声音', route: 'display', tab: 'main', icon: Monitor, tone: '#9371ff' },
+    { title: '应用管理', route: 'software', tab: 'cleanup', icon: AppWindow, tone: '#f38b3b' },
+    { title: '右键菜单', route: 'system', tab: 'context', icon: MousePointer2, tone: '#459bc9' },
+  ] as const;
 
   let extra = $state<DashboardExtra | null>(null);
   let loadingExtra = $state(false);
@@ -573,19 +585,18 @@
   });
 </script>
 
-<div class="mx-auto max-w-[1060px] space-y-4.5">
-  <!-- Clean Editorial Header (zero redundant greetings / double mode toggle / sparkles) -->
-  <div class="flex flex-wrap items-end justify-between gap-4 pt-0.5">
+<div class="mx-auto max-w-[1200px] space-y-6">
+  <div class="flex flex-wrap items-center justify-between gap-4">
     <div class="min-w-0">
-      <h2 class="text-[25px] font-semibold leading-tight tracking-[-0.025em] text-ink">
+      <h2 class="text-[29px] font-semibold leading-tight tracking-[-0.025em] text-ink">
         总览与场景
       </h2>
       <div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-muted">
-        <span class="inline-flex h-1.5 w-1.5 rounded-full bg-ok"></span>
+        <span class="inline-flex h-2 w-2 rounded-full {ov ? 'bg-ok' : 'bg-ink-subtle'}"></span>
         {#if ov}
           {#if isSimple}
             <span class="font-mono text-ink/90">{ov.computerName}</span>
-            <span>运行正常 · 已开机 {formatUptime(ov.uptimeSecs)}</span>
+            <span>已开机 {formatUptime(ov.uptimeSecs)}</span>
             {#if appStore.elevation.isSelfElevated}
               <span>· 管理员权限</span>
             {/if}
@@ -600,7 +611,7 @@
       </div>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2 shrink-0">
+    <div class="dash-actions flex flex-wrap items-center gap-2">
       {#if !isSimple}
         <button
           type="button"
@@ -617,7 +628,7 @@
         onclick={() => void refreshAll(true)}
         disabled={loadingExtra || !appStore.inTauri}
         title="手动刷新一次硬件状态（平时零后台轮询）"
-        class="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border-strong bg-panel-alt text-ink-muted hover:bg-panel hover:text-ink disabled:opacity-45 cursor-pointer"
+        class="refresh-icon inline-flex h-8 w-8 items-center justify-center rounded-full border border-border-strong bg-panel-alt text-ink-muted hover:bg-panel hover:text-ink disabled:opacity-45 cursor-pointer"
       >
         <RefreshCw size={13} class={loadingExtra ? 'animate-spin text-accent' : ''} />
       </button>
@@ -639,18 +650,11 @@
       </button>
       <button
         type="button"
-        onclick={() => appStore.navigate('network', 'speed', '一键宽带测速')}
-        class="inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong bg-panel-alt px-3.5 text-[12px] font-medium text-ink hover:bg-panel cursor-pointer"
-      >
-        <Gauge size={13} />
-        <span>网络测速</span>
-      </button>
-      <button
-        type="button"
         onclick={() => (taskStore.healthOpen = !taskStore.healthOpen)}
         disabled={!appStore.inTauri}
         class="wd-btn-glass-pri inline-flex h-8 items-center gap-1.5 rounded-full px-4 text-[12.5px] font-medium hover:opacity-92 disabled:opacity-45 cursor-pointer"
       >
+        <Activity size={15} />
         {#if taskStore.healthStatus.running}
           <span class="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-white"></span>
           <span>
@@ -678,8 +682,7 @@
   {/if}
 
   {#snippet secTelemetry()}
-  <!-- Row 1: Asymmetric 12-Col Liquid Glass Bento (Performance + Dual IP + Storage) -->
-  <div class="grid grid-cols-1 gap-3 lg:grid-cols-12">
+  <div class="telemetry grid gap-4">
     <!-- Left 6 cols: Performance & Memory Waveform -->
     <div class="wd-glass-card rounded-2xl p-4 sm:px-[18px] sm:pt-4 sm:pb-3.5 lg:col-span-6 flex flex-col justify-between">
       <div>
@@ -934,16 +937,16 @@
 
   {#snippet secGuards()}
   <!-- Row 2: 4 Tactile Control Center Live Guard Tiles -->
-  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+  <div class="guards wd-glass-card grid rounded-2xl p-1">
     <!-- IP Guard Tile -->
-    <div class="wd-glass-card flex items-center justify-between gap-3 rounded-2xl px-3.5 py-3">
+    <div class="flex min-w-0 items-center justify-between gap-2 rounded-xl px-3.5 py-3">
       <button
         type="button"
         onclick={() => appStore.navigate('network', 'ip', 'IP 变更监控')}
         class="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
       >
         <span
-          class="wd-mac-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] transition-colors {ipEnabled ? 'text-white' : 'text-ink-subtle'}"
+          class="guard-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] transition-colors {ipEnabled ? 'text-white' : 'text-ink-subtle'}"
           style="background:{ipEnabled ? 'linear-gradient(180deg, #4cd964 0%, #249b41 100%)' : 'var(--bg-track)'};"
         >
           <Globe size={16} />
@@ -951,7 +954,7 @@
         <div class="min-w-0">
           <div class="truncate text-[13px] font-semibold text-ink">IP 变更监控</div>
           <div class="truncate text-[11.5px] text-ink-muted">
-            {ipEnabled ? '双通道隔离 · 零跨区回退' : '已暂停 · 零外网请求'}
+            {ipEnabled ? '双通道隔离 · 零跨区回退' : '已暂停'}
           </div>
         </div>
       </button>
@@ -971,14 +974,14 @@
     </div>
 
     <!-- Memory Guard Tile -->
-    <div class="wd-glass-card flex items-center justify-between gap-3 rounded-2xl px-3.5 py-3">
+    <div class="flex min-w-0 items-center justify-between gap-2 rounded-xl px-3.5 py-3">
       <button
         type="button"
         onclick={() => appStore.navigate('hardware', 'memory', '连续内存守护')}
         class="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
       >
         <span
-          class="wd-mac-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] transition-colors {memEnabled ? 'text-white' : 'text-ink-subtle'}"
+          class="guard-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] transition-colors {memEnabled ? 'text-white' : 'text-ink-subtle'}"
           style="background:{memEnabled ? 'linear-gradient(180deg, #3b9eff 0%, #0071e3 100%)' : 'var(--bg-track)'};"
         >
           <MemoryStick size={16} />
@@ -988,7 +991,7 @@
           <div class="truncate text-[11.5px] text-ink-muted">
             {memEnabled
               ? `>${memThreshold}% 自动释放工作集`
-              : '已暂停 · 点击配置阈值'}
+              : '已暂停'}
           </div>
         </div>
       </button>
@@ -1008,14 +1011,14 @@
     </div>
 
     <!-- Smart CPU Anti-Stutter Guard Tile -->
-    <div class="wd-glass-card flex items-center justify-between gap-3 rounded-2xl px-3.5 py-3">
+    <div class="flex min-w-0 items-center justify-between gap-2 rounded-xl px-3.5 py-3">
       <button
         type="button"
         onclick={() => appStore.navigate('hardware', 'cpu', 'CPU 防卡顿')}
         class="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
       >
         <span
-          class="wd-mac-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] transition-colors {cpuEnabled ? 'text-white' : 'text-ink-subtle'}"
+          class="guard-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] transition-colors {cpuEnabled ? 'text-white' : 'text-ink-subtle'}"
           style="background:{cpuEngaged
             ? 'linear-gradient(180deg, #ff6b6b 0%, #dc2626 100%)'
             : cpuEnabled
@@ -1031,7 +1034,7 @@
               ? `介入中 · 限流 ${appStore.cpuTick?.activeThrottledPids ?? 0} 个`
               : cpuEnabled
                 ? `≥${cpuTrigger}% 自动留 ${cpuReserve} 核`
-                : '已暂停 · 点击抓卡顿真凶'}
+                : '已暂停'}
           </div>
         </div>
       </button>
@@ -1051,14 +1054,14 @@
     </div>
 
     <!-- Floating Ball Tile -->
-    <div class="wd-glass-card flex items-center justify-between gap-3 rounded-2xl px-3.5 py-3">
+    <div class="flex min-w-0 items-center justify-between gap-2 rounded-xl px-3.5 py-3">
       <button
         type="button"
         onclick={() => appStore.navigate('settings')}
         class="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
       >
         <span
-          class="wd-mac-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] transition-colors {ballEnabled ? 'text-white' : 'text-ink-subtle'}"
+          class="guard-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] transition-colors {ballEnabled ? 'text-white' : 'text-ink-subtle'}"
           style="background:{ballEnabled ? 'linear-gradient(180deg, #a78bfa 0%, #6d5dfc 100%)' : 'var(--bg-track)'};"
         >
           <Orbit size={16} />
@@ -1068,7 +1071,7 @@
           <div class="truncate text-[11.5px] text-ink-muted">
             {ballEnabled
               ? `${ballStatus?.config.autoScale ? '自动适配' : '手动缩放'} ${ballEffScale}`
-              : '原生 Win32 分层窗 · 未显示'}
+              : '已关闭'}
           </div>
         </div>
       </button>
@@ -1094,8 +1097,8 @@
   <div>
     <div class="mb-2 flex items-center justify-between gap-2 px-0.5">
       <div class="flex flex-wrap items-baseline gap-2">
-        <h3 class="text-[12.5px] font-semibold text-ink-muted">工作场景</h3>
-        <span class="text-[11.5px] text-ink-subtle">点击卡片直接切换，自动写入快照支持撤销</span>
+        <h3 class="text-[16px] font-semibold text-ink">工作场景</h3>
+        <span class="text-[11.5px] text-ink-subtle">切换后可在操作记录中撤销</span>
       </div>
       <button
         type="button"
@@ -1109,7 +1112,7 @@
     </div>
 
     {#if extra}
-      <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+      <div class="scenes grid gap-3">
         {#each extra.profiles as p (p.id)}
           {@const active = extra.lastAppliedProfileId === p.id}
           {@const pal = sceneColor(p.icon)}
@@ -1130,9 +1133,7 @@
                   class="flex h-8 w-8 items-center justify-center rounded-[10px] transition-colors {active ? 'text-white shadow-sm' : ''}"
                   style={active
                     ? `background:${pal.solid};color:#ffffff;`
-                    : isDark
-                      ? 'background:rgba(255,255,255,0.08);color:#d8dce6;'
-                      : `background:${pal.soft};color:${pal.solid};`}
+                    : `background:${pal.soft};color:color-mix(in srgb, ${pal.solid} 72%, var(--text-ink));`}
                 >
                   {#if p.icon === 'briefcase'}
                     <Briefcase size={15} />
@@ -1279,7 +1280,20 @@
 
   <!-- User-ordered Overview Sections -->
   {#each visibleSections as secId (secId)}
-    {#if secId === 'telemetry'}
+    {#if secId === 'shortcuts'}
+      <nav class="shortcuts wd-glass-card rounded-2xl" aria-label="常用操作">
+        {#each shortcuts as link (link.tab)}
+          <button
+            type="button"
+            style:--tone={link.tone}
+            onclick={() => appStore.navigate(link.route, link.tab, link.title)}
+          >
+            <span><link.icon size={18} strokeWidth={1.8} /></span>
+            {link.title}
+          </button>
+        {/each}
+      </nav>
+    {:else if secId === 'telemetry'}
       {@render secTelemetry()}
     {:else if secId === 'guards'}
       {@render secGuards()}
@@ -1689,3 +1703,75 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .dash-actions button {
+    height: 34px;
+    padding-inline: var(--space-lg);
+    border-radius: 12px;
+    font-size: 13px;
+  }
+  .dash-actions .refresh-icon { width: 34px; padding: 0; }
+  .shortcuts {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: var(--space-xs);
+  }
+  .shortcuts button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-md);
+    font-size: 14px;
+    font-weight: 500;
+    padding: var(--space-md) var(--space-xs);
+    border-radius: 13px;
+    cursor: pointer;
+    position: relative;
+  }
+  .shortcuts button:hover { background: var(--sidebar-hover-bg); }
+  .shortcuts button + button::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    height: 26px;
+    border-left: 1px solid var(--line-border);
+  }
+  .shortcuts span {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+    background: color-mix(in srgb, var(--tone) 14%, transparent);
+    color: color-mix(in srgb, var(--tone) 66%, var(--text-ink));
+    border-radius: 11px;
+  }
+  .telemetry { grid-template-columns: minmax(0, 1.85fr) repeat(2, minmax(0, 1fr)); }
+  .telemetry > div { min-width: 0; padding: var(--panel-inset); grid-column: auto; }
+  .telemetry > div:first-child {
+    background-image: radial-gradient(ellipse 80% 135% at 0% 0%, var(--accent-soft), transparent), var(--glass-card-sheen);
+  }
+  .telemetry .wd-sub-tile { border: 0; padding: var(--space-sm) var(--space-md); border-radius: 12px; }
+  .guards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .guards > div:hover { background: var(--sidebar-hover-bg); }
+  .scenes { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .scenes > div, .scenes button > div { min-width: 0; max-width: 100%; }
+  .scenes > div { padding: var(--space-lg); }
+  @container (max-width: 1000px) {
+    .guards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .scenes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @container (max-width: 855px) {
+    .telemetry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .telemetry > div:first-child { grid-column: 1 / -1; }
+    .shortcuts button { font-size: 13px; gap: var(--space-sm); padding-block: var(--space-sm); }
+  }
+  @container (max-width: 720px) {
+    .shortcuts button { flex-direction: column; font-size: 12px; gap: var(--space-xs); }
+  }
+  @container (max-width: 560px) {
+    .scenes, .guards, .telemetry { grid-template-columns: minmax(0, 1fr); }
+    .shortcuts { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+  }
+</style>

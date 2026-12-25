@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import {
+    ArrowLeft,
     ArrowUpCircle,
     Coffee,
     Copy,
@@ -159,27 +160,24 @@
 <header
   data-tauri-drag-region
   ondblclick={onHeaderDblClick}
-  class="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border pl-5 pr-1.5 select-none"
+  class="wd-toolbar flex shrink-0 items-center justify-between gap-3 select-none"
 >
   <!-- Left: Breadcrumb + favorite/pin + dark Liquid Glass 3-tint quick dots -->
   <div data-tauri-drag-region class="flex min-w-0 items-center gap-1.5">
     <div class="flex min-w-0 items-center gap-1.5 text-[12.5px]">
-      <span class="pointer-events-none hidden text-ink-subtle sm:inline">WinDeck</span>
-      <span class="pointer-events-none hidden text-ink-subtle/40 sm:inline">/</span>
-      {#if !activeHubObj && currentLoc.hub}
-        <button
-          type="button"
-          onclick={() => appStore.openHub(currentLoc.hub!.id)}
-          class="hidden shrink-0 text-ink-muted hover:text-ink cursor-pointer md:inline"
-        >
-          {currentLoc.hub.label}
+      {#if currentLoc.hub || currentLoc.advanced}
+        <button type="button" onclick={() => appStore.returnToParentHub()}
+          title={currentLoc.hub ? '返回分类目录（快捷键 Alt + ←）' : '返回首页工作台'}
+          class="inline-flex min-w-0 items-center gap-2 rounded-full py-1.5 font-medium text-ink-muted hover:text-ink cursor-pointer">
+          <ArrowLeft size={16} class="shrink-0" />
+          <span class="truncate">{currentLoc.hub?.label ?? '首页工作台'}</span>
         </button>
-        <span class="pointer-events-none hidden text-ink-subtle/40 md:inline">/</span>
+      {:else}
+        <h1 class="pointer-events-none truncate font-semibold tracking-tight text-ink">{activeTitle}</h1>
       {/if}
-      <h1 class="pointer-events-none truncate font-semibold tracking-tight text-ink">{activeTitle}</h1>
     </div>
 
-    {#if !activeHubObj && appStore.activeRoute !== 'overview' && appStore.activeRoute !== 'settings'}
+    {#if !currentLoc.hub && !currentLoc.advanced && !activeHubObj && appStore.activeRoute !== 'overview' && appStore.activeRoute !== 'settings'}
       <button
         type="button"
         onclick={() =>
@@ -196,6 +194,8 @@
       >
         <Star size={13.5} fill={isFav ? 'currentColor' : 'none'} />
       </button>
+    {/if}
+    {#if !activeHubObj && appStore.activeRoute !== 'overview' && appStore.activeRoute !== 'settings'}
       <button
         type="button"
         onclick={() => void appStore.createDesktopShortcut(activeFavRoute, activeFavTab, activeTitle)}
@@ -209,7 +209,7 @@
 
     {#if isGlassDark}
       <div
-        class="ml-1.5 hidden items-center gap-1.5 border-l border-border pl-2.5 lg:flex"
+        class="wd-tints ml-2 hidden items-center gap-2.5 border-l border-border pl-3 lg:flex"
         role="group"
         aria-label="暗玻璃底光"
         title="切换暗色液态玻璃底光"
@@ -222,7 +222,7 @@
             title={`底光：${opt.label}`}
             aria-label={`底光：${opt.label}`}
             aria-pressed={selected}
-            class="h-3.5 w-3.5 rounded-full transition-transform hover:scale-115 cursor-pointer {selected
+            class="h-[12px] w-[12px] rounded-full transition-transform hover:scale-115 cursor-pointer {selected
               ? 'ring-2 ring-white/85 ring-offset-1 ring-offset-black/40'
               : 'ring-1 ring-white/28 opacity-80 hover:opacity-100'}"
             style="background: {opt.bg};"
@@ -236,10 +236,10 @@
   <button
     type="button"
     onclick={() => (appStore.paletteOpen = true)}
-    class="group flex h-[30px] w-76 max-w-[34vw] items-center justify-between gap-2 rounded-[9px] border border-border bg-panel-alt px-2.5 text-[12px] text-ink-subtle hover:border-border-strong hover:text-ink-muted cursor-pointer"
+    class="wd-search group flex min-w-9 items-center justify-between gap-2 rounded-full border border-border px-3.5 text-[12px] text-ink-subtle hover:border-border-strong hover:text-ink-muted cursor-pointer"
   >
     <span class="flex items-center gap-2 truncate">
-      <Search size={13} class="shrink-0 group-hover:text-ink" />
+      <Search size={15} class="shrink-0 group-hover:text-ink" />
       <span class="truncate">搜索功能、设置或工具…</span>
     </span>
     <kbd class="hidden shrink-0 rounded-[5px] border border-border bg-panel/70 px-1.5 py-0.5 font-mono text-[10px] text-ink-subtle sm:inline">
@@ -251,7 +251,7 @@
   <div class="flex shrink-0 items-center gap-1.5">
     <!-- Single Global Simple / Expert Switch -->
     <div
-      class="wd-seg flex items-center rounded-[8px] p-0.5 text-[11.5px]"
+      class="wd-seg flex items-center rounded-[10px] p-[3px] text-[11.5px]"
       role="group"
       aria-label="界面复杂度模式"
       title="全局切换「简单模式 / 专业模式」"

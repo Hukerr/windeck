@@ -168,7 +168,7 @@ class TaskStore {
         id: 'dns-bench',
         label: 'DNS 延迟测速中',
         route: 'network',
-        tab: 'diag',
+        tab: 'diag-dns',
         navLabel: '网络诊断与 DNS',
       });
     }

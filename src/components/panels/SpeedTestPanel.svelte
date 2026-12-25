@@ -31,8 +31,10 @@
   let selectedNode = $derived(taskStore.speedSelectedNode);
   let durationSecs = $derived(taskStore.speedDurationSecs);
   let running = $derived(taskStore.speedRunning);
-  let latest = $derived(taskStore.speedLatest);
   let history = $derived(taskStore.speedHistory);
+  let selectedId = $state<string | null>(null);
+  let latest = $derived(history.find(item => item.id === selectedId) ?? taskStore.speedLatest);
+  let viewingHistory = $derived(latest && latest.id !== taskStore.speedLatest?.id);
 
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
   let currentNodeMeta = $derived(nodes.find((n) => n.id === selectedNode) ?? null);
@@ -83,6 +85,7 @@
 
   async function startTest() {
     if (!appStore.inTauri || taskStore.speedRunning) return;
+    selectedId = null;
     void refreshRoute();
     await taskStore.startSpeedTest();
   }
@@ -92,6 +95,8 @@
     try {
       await api.clearSpeedtestHistory();
       taskStore.speedHistory = [];
+      selectedId = null;
+      taskStore.speedLatest = null;
       appStore.pushToast('ok', '已清空测速历史记录');
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
@@ -118,7 +123,7 @@
       <div class="flex flex-wrap items-center gap-2">
         <Gauge class="h-4.5 w-4.5 text-accent" />
         <h3 class="text-[15px] font-semibold text-ink">
-          {isSimple ? '一键宽带测速（测当前网线 / Wi-Fi 网速）' : '一键宽带测速 · 4 路并发 HTTPS 流式探测'}
+          {isSimple ? '测试当前网络连接' : '宽带测速 · 4 路并发 HTTPS 流式探测'}
         </h3>
         <span class="rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-medium text-accent">
           仅手动触发
@@ -134,7 +139,7 @@
       </div>
       <p class="text-[12px] text-ink-subtle">
         {#if isSimple}
-          测的就是你当前连的网线/Wi-Fi 上网速度；不点按钮绝不联网，数据只在内存流过即丢弃、零落盘。
+          点击开始后会消耗网络流量，测试数据不会保存到磁盘。
         {:else}
           向白名单镜像/CDN 发起 4 路并发流式 GET（单次硬上限 600 MB，零落盘），自动遵循系统代理设置。
         {/if}
@@ -152,7 +157,7 @@
         <span>正在测速（约 {durationSecs + 2} 秒）…</span>
       {:else}
         <Play class="h-4 w-4" />
-        <span>开始一键测速</span>
+        <span>开始测速</span>
       {/if}
     </button>
   </div>
@@ -327,6 +332,13 @@
       <p class="text-[11.5px] text-ink-subtle">请稍等数秒，测速期间建议暂不进行大文件下载以获得准确结果</p>
     </div>
   {:else if latest}
+    <div class="mt-4 flex flex-wrap items-center gap-3 text-xs text-ink-muted">
+      <span class="font-medium text-ink">{viewingHistory ? '历史结果' : '最近一次测速'}</span>
+      <time>{latest.testedAt.slice(0, 16).replace('T',' ')}</time>
+      {#if viewingHistory}
+        <button type="button" class="cursor-pointer text-accent hover:underline" onclick={() => (selectedId = null)}>返回最新结果</button>
+      {/if}
+    </div>
     <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
       <div class="rounded-xl border border-accent/30 bg-accent-soft/40 px-4 py-3">
         <div class="flex items-center gap-1.5 text-[11px] text-ink-subtle">
@@ -421,7 +433,7 @@
   {/if}
 
   <!-- Recent History -->
-  {#if history.length > 1}
+  {#if history.length > 0}
     <div class="mt-4 border-t border-border pt-3">
       <div class="mb-2 flex items-center justify-between">
         <span class="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-subtle">
@@ -430,7 +442,7 @@
         </span>
         <button
           type="button"
-          onclick={clearHist}
+          onclick={clearHist} disabled={running}
           class="inline-flex items-center gap-1 text-[11.5px] text-ink-subtle hover:text-danger cursor-pointer"
         >
           <Trash2 class="h-3 w-3" />
@@ -438,11 +450,13 @@
         </button>
       </div>
       <div class="grid gap-1.5 sm:grid-cols-2">
-        {#each history.slice(0, 6) as h (h.id)}
+        {#each history.slice(0, 10) as h (h.id)}
           {@const ctag = connBadgeText(h.connectionKind)}
           <button
             type="button"
-            onclick={() => (latest = h)}
+            disabled={running}
+            aria-pressed={latest?.id === h.id}
+            onclick={() => (selectedId = h.id)}
             class="flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-[11.5px] transition cursor-pointer {latest?.id === h.id
               ? 'border-accent/50 bg-accent-soft/40'
               : 'border-border bg-surface/40 hover:bg-surface'}"

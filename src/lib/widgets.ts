@@ -8,6 +8,7 @@ import type {
 } from './types';
 
 export const DEFAULT_DASHBOARD_SECTION_ORDER: DashboardSectionId[] = [
+  'shortcuts',
   'telemetry',
   'guards',
   'widgets',
@@ -31,6 +32,7 @@ export interface DashboardSectionMeta {
 }
 
 export const DASHBOARD_SECTIONS: DashboardSectionMeta[] = [
+  { id: 'shortcuts', label: '常用操作', desc: '网络测速、缓存清理、显示与声音、应用管理和右键菜单' },
   { id: 'telemetry', label: '性能与遥测三卡', desc: '内存 / CPU 曲线、双通道网络与系统盘容量' },
   { id: 'guards', label: '后台守护开关', desc: 'IP 监控、内存守护、CPU 防卡顿与桌面悬浮球' },
   { id: 'widgets', label: '我的自定义组件', desc: '你固定到首页的绿色工具、实时信息与功能直达卡片' },

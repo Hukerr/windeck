@@ -346,7 +346,7 @@ export const SUB_TOOL_SHORTCUTS: SubToolShortcut[] = [
   { id: 'sub:ecoqos', route: 'power', tab: 'ecoqos', label: '后台自动节流（效率模式）', desc: '自动将后台进程切至 Win11 EcoQoS 省电降温，前台满血', keywords: ['ecoqos', '节流', '效率模式', 'energystar', '省电', '大小核'] },
   { id: 'sub:ntp', route: 'schedule', tab: 'ntp', label: 'NTP 时间同步与校时', desc: '切换阿里云/腾讯云/国家授时中心，测延迟与一键校时', keywords: ['ntp', '时间', '同步', '校时', 'w32time', '时钟'] },
   { id: 'sub:wifi', route: 'network', tab: 'wifi', label: '已存 Wi-Fi 密码查看', desc: '一键查看本机连过的 Wi-Fi 名称与明文密码', keywords: ['wifi', '密码', '无线', 'wlan', '热点'] },
-  { id: 'sub:diag', route: 'network', tab: 'diag', label: 'DNS 测速与断网修复', desc: '并发测常用 DNS 延迟、查公网 IP、DHCP 续约与重置网络', keywords: ['dns', '测速', '公网ip', 'ip', 'winsock', 'dhcp', '断网修复'] },
+  { id: 'sub:diag', route: 'network', tab: 'diag-dns', label: 'DNS 测速与断网修复', desc: '并发测常用 DNS 延迟、查公网 IP、DHCP 续约与重置网络', keywords: ['dns', '测速', '公网ip', 'ip', 'winsock', 'dhcp', '断网修复'] },
   { id: 'sub:traffic', route: 'network', tab: 'traffic', label: '梯子流量统计与软件排行', desc: '实时记录走梯子/TUN/代理的消耗速率、各软件流量排行与日/周/月 SQLite 历史统计', keywords: ['梯子', '代理流量', '流量统计', '流量排行', '消耗', '哪个软件', 'tun', 'v2rayn', 'sing-box', 'clash', 'mihomo', 'etw', '流量', '网速', '监控', '连接', 'tcp'] },
   { id: 'sub:codex', route: 'network', tab: 'codex', label: 'Codex 断联诊断', desc: '统计响应流重试，对照网页断联时间、代理链路和 OpenAI 服务状态', keywords: ['codex', 'chatgpt', 'openai', '断联', '掉线', '重试', '代理', '梯子', 'websocket'] },
   { id: 'sub:ping', route: 'network', tab: 'ping', label: '连续 Ping 与路由抖动图', desc: '原生 ICMP 实时延迟/抖动/丢包曲线与逐跳 Traceroute（仅开页手动触发）', keywords: ['ping', 'icmp', '抖动', 'jitter', '丢包', '路由追踪', 'traceroute', 'tracert', '延迟', '跳ping'] },

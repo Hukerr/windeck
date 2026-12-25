@@ -51,14 +51,10 @@
   let cacheChecked = $state<Record<string, boolean>>({});
   let cleaning = $derived(taskStore.cacheCleaning);
 
-  let selectedCacheIds = $derived(
-    caches.filter((c) => c.canClean && cacheChecked[c.id]).map((c) => c.id),
-  );
-  let selectedCacheBytes = $derived(
-    caches
-      .filter((c) => c.canClean && cacheChecked[c.id])
-      .reduce((acc, c) => acc + c.sizeBytes, 0),
-  );
+  let scanned = $state(false);
+  let cacheReview = $state<HTMLDialogElement>();
+  let selectedCaches = $derived(caches.filter(c => c.canClean && cacheChecked[c.id]));
+  let selectedCacheBytes = $derived(selectedCaches.reduce((sum, c) => sum + c.sizeBytes, 0));
 
   function syncRequestedTab() {
     const req = appStore.consumeTabFor('hardware');
@@ -82,7 +78,7 @@
   $effect(() => {
     if (!appStore.inTauri) return;
     if (tab === 'smart' && !diskSnap && !diskLoading) void loadDiskHealth();
-    if (tab === 'caches' && caches.length === 0 && !cacheLoading) void loadCaches();
+    if (tab === 'caches' && !scanned && !cacheLoading) void loadCaches();
   });
 
   onMount(() => {
@@ -160,16 +156,15 @@
   }
 
   async function loadCaches() {
+    if (cacheLoading) return;
     cacheLoading = true;
+    scanned = true;
+    cacheChecked = {};
     try {
-      caches = await api.scanAppCaches();
-      const next: Record<string, boolean> = {};
-      for (const c of caches) {
-        if (c.canClean && c.safeDefault) next[c.id] = true;
-      }
-      cacheChecked = next;
+      caches = await api.scanAppCaches(true);
     } catch (err) {
       appStore.pushToast('error', `扫描缓存失败：${formatApiError(err)}`);
+      caches = [];
     } finally {
       cacheLoading = false;
     }
@@ -178,16 +173,16 @@
   function selectSafeCaches() {
     const next: Record<string, boolean> = {};
     for (const c of caches) {
-      if (c.canClean && c.safeDefault) next[c.id] = true;
+      if (c.canClean && c.safeDefault && c.id !== 'recycle_bin') next[c.id] = true;
     }
     cacheChecked = next;
   }
 
   async function cleanSelectedCaches() {
-    if (selectedCacheIds.length === 0) return;
-    await taskStore.cleanSelectedCaches(selectedCacheIds, async () => {
-      await loadCaches();
-    });
+    if (!cacheReview?.open || !selectedCaches.length || cleaning || cacheLoading) return;
+    const ids = selectedCaches.map(c => c.id);
+    cacheReview.close();
+    await taskStore.cleanSelectedCaches(ids, loadCaches);
   }
 
   const cacheCategoryBadge = (cat: string): { label: string; cls: string } | null => {
@@ -655,13 +650,14 @@
         <div>
           <h3 class="text-[14px] font-semibold text-ink">应用与系统缓存扫描</h3>
           <p class="text-[12px] text-ink-subtle">
-            已勾选 <strong>{selectedCacheIds.length}</strong> 项，预计释放
+            已勾选 <strong>{selectedCaches.length}</strong> 项，预计释放
             <strong class="text-accent">{formatBytes(selectedCacheBytes)}</strong>（正在被占用的文件会自动跳过）。
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            disabled={cacheLoading || cleaning}
             onclick={selectSafeCaches}
             class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[12px] text-ink-muted hover:text-ink cursor-pointer"
           >
@@ -670,7 +666,7 @@
           <button
             type="button"
             onclick={loadCaches}
-            disabled={cacheLoading}
+            disabled={cacheLoading || cleaning}
             class="flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[12px] text-ink-muted hover:text-ink cursor-pointer"
           >
             <RefreshCw size={13} class={cacheLoading ? 'animate-spin' : ''} />
@@ -678,18 +674,46 @@
           </button>
           <button
             type="button"
-            onclick={cleanSelectedCaches}
-            disabled={cleaning || selectedCacheIds.length === 0}
+            onclick={() => cacheReview?.showModal()}
+            disabled={cleaning || cacheLoading || selectedCaches.length === 0}
             class="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
             <Trash2 size={13.5} />
-            <span>{cleaning ? '清理中…' : `一键清理 (${formatBytes(selectedCacheBytes)})`}</span>
+            <span>{cleaning ? '清理中…' : '查看清理清单'}</span>
           </button>
         </div>
       </div>
 
+      <dialog bind:this={cacheReview} aria-labelledby="cache-review-heading"
+        class="m-auto w-[min(540px,90vw)] rounded-2xl border border-border bg-panel p-6 text-ink shadow-xl backdrop:bg-black/50 backdrop:backdrop-blur-sm"
+        style="background: var(--bg-solid)">
+        <h3 id="cache-review-heading" class="text-lg font-semibold">确认清理范围</h3>
+        <p class="mt-2 text-[13px] text-ink-muted">预计释放 <strong>{formatBytes(selectedCacheBytes)}</strong>。已占用的文件会跳过，删除后无法撤销。</p>
+        <ul class="my-4 max-h-[40vh] divide-y divide-border overflow-y-auto">
+          {#each selectedCaches as c (c.id)}
+            <li class="space-y-1 py-3 text-[13px]">
+              <div class="flex justify-between gap-3 font-medium">
+                <span>{c.label}</span><span class="shrink-0 tabular-nums">{formatBytes(c.sizeBytes)}</span>
+              </div>
+              {#if c.id === 'recycle_bin'}
+                <p class="text-danger">将永久删除回收站中的全部内容。</p>
+              {:else}
+                <p class="break-all text-xs text-ink-muted">{c.path}</p>
+              {/if}
+              {#if c.needsElevation}<span class="text-xs text-warn">需管理员</span>{/if}
+            </li>
+          {/each}
+        </ul>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="cursor-pointer rounded-xl bg-surface px-4 py-2" onclick={() => cacheReview?.close()}>取消</button>
+          <button type="button" class="cursor-pointer rounded-xl bg-danger px-4 py-2 font-medium text-white disabled:opacity-50"
+            disabled={cleaning || cacheLoading || !selectedCaches.length} onclick={cleanSelectedCaches}>确认清理</button>
+        </div>
+      </dialog>
       {#if cacheLoading && caches.length === 0}
         <div class="py-10 text-center text-[13px] text-ink-subtle">正在计算各应用与系统缓存体积…</div>
+      {:else if !caches.length}
+        <p class="py-6 text-center text-[13px] text-ink-muted">暂无扫描结果，可重新扫描。</p>
       {:else}
         <div class="divide-y divide-border overflow-hidden rounded-lg border border-border">
           {#each caches as c (c.id)}
@@ -698,6 +722,7 @@
                 {#if c.canClean}
                   <input
                     type="checkbox"
+                    disabled={cacheLoading || cleaning}
                     checked={!!cacheChecked[c.id]}
                     onchange={(e) => {
                       cacheChecked = { ...cacheChecked, [c.id]: e.currentTarget.checked };
@@ -714,7 +739,7 @@
                       {@const cb = cacheCategoryBadge(c.category)!}
                       <span class="rounded-full px-2 py-0.5 text-[10px] font-medium {cb.cls}">{cb.label}</span>
                     {/if}
-                    {#if c.safeDefault && c.canClean}
+                    {#if c.safeDefault && c.canClean && c.id !== 'recycle_bin'}
                       <span class="rounded-full bg-ok/15 px-2 py-0.5 text-[10.5px] text-ok">推荐</span>
                     {/if}
                     {#if c.needsElevation}

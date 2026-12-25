@@ -991,6 +991,7 @@ export interface ContextMenuItem {
   recommendedHide: boolean;
   isCustom: boolean;
   locked: boolean;
+  restoreMode: 'visible' | 'shift' | null;
 }
 
 // ==================== Module G+: Cert Blocker ====================
@@ -1301,6 +1302,7 @@ export interface HistoryItem {
 }
 
 export type DashboardSectionId =
+  | 'shortcuts'
   | 'telemetry'
   | 'guards'
   | 'widgets'

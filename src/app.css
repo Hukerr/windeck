@@ -1,9 +1,11 @@
 @import "tailwindcss";
 
 @theme {
+  /* Shared 8px rhythm with half and quarter steps for dense controls. */
+  --spacing: 4px;
   --font-sans:
-    "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "HarmonyOS Sans SC", "MiSans",
-    "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "MiSans", "HarmonyOS Sans SC",
+    "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
 
   --color-surface: var(--bg-surface);
@@ -26,10 +28,18 @@
 /* ==================== Liquid Glass · Light (Default :root) ==================== */
 
 :root {
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --space-2xl: 32px;
+  --page-inset: var(--space-2xl);
+  --panel-inset: 20px;
   --bg-solid: #f4f6fa;
   --bg-surface: #eff2f7;
   --bg-sidebar: rgba(255, 255, 255, 0.62);
-  --bg-panel: rgba(255, 255, 255, 0.90);
+  --bg-panel: rgba(255, 255, 255, 0.76);
   --bg-panel-alt: #f3f5f9;
   --bg-sub-tile: #f4f6fa;
   --bg-track: #e4e7ee;
@@ -37,8 +47,8 @@
   --line-border-strong: rgba(15, 23, 42, 0.14);
   --text-ink: #1d1d1f;
   --text-muted: #555861;
-  --text-subtle: #7f838e;
-  --accent-main: #0071e3;
+  --text-subtle: #606775;
+  --accent-main: #0063cb;
   --accent-soft: rgba(0, 113, 227, 0.10);
   --accent-glow: rgba(0, 113, 227, 0.28);
   --accent-ink: #ffffff;
@@ -49,7 +59,7 @@
     0 1px 2px rgba(15, 23, 42, 0.04),
     0 8px 24px -12px rgba(15, 23, 42, 0.08);
   --panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.96);
-  --glass-card-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 100%);
+  --glass-card-sheen: linear-gradient(135deg, rgb(255 255 255 / 42%), transparent 75%);
   --glass-btn-pri: linear-gradient(180deg, #1b88ff 0%, #0071e3 100%);
   --glass-btn-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.36),
@@ -78,9 +88,8 @@
   --sidebar-active-shadow:
     0 1px 4px rgba(15, 23, 42, 0.08),
     0 0 0 0.5px rgba(15, 23, 42, 0.05);
-  --main-glass-bg: rgba(247, 248, 251, 0.88);
-  --main-glass-border: rgba(255, 255, 255, 0.86);
-  --main-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --main-glass-bg: rgba(247, 248, 251, 0.56);
+  --toolbar-fill: rgba(255, 255, 255, 0.52);
   --seg-bg: rgba(118, 118, 128, 0.11);
   --seg-active-bg: #ffffff;
   --seg-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
@@ -103,38 +112,35 @@
   --bg-solid: #16181f;
   --bg-surface: #12141a;
   --bg-sidebar: rgba(34, 38, 48, 0.54);
-  --bg-panel: rgba(30, 33, 42, 0.72);
+  --bg-panel: rgb(36 40 49 / 60%);
   --bg-panel-alt: rgba(255, 255, 255, 0.048);
-  --bg-sub-tile: rgba(0, 0, 0, 0.28);
+  --bg-sub-tile: rgb(0 6 18 / 13%);
   --bg-track: rgba(255, 255, 255, 0.11);
   --line-border: rgba(255, 255, 255, 0.09);
   --line-border-strong: rgba(255, 255, 255, 0.17);
   --text-ink: #f5f5f7;
-  --text-muted: #b0b3be;
-  --text-subtle: #787c89;
-  --accent-main: #3898ff;
+  --text-muted: #c5cbd6;
+  --text-subtle: #abb3c2;
+  --accent-main: #6ab5ff;
   --accent-soft: rgba(10, 132, 255, 0.18);
   --accent-glow: rgba(10, 132, 255, 0.40);
   --accent-ink: #ffffff;
   --status-ok: #30d158;
   --status-warn: #f5b938;
   --status-danger: #ff564e;
-  --panel-shadow:
-    inset 0 -0.5px 0 rgba(0, 0, 0, 0.36),
-    0 10px 28px -14px rgba(0, 0, 0, 0.62);
-  --panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --glass-card-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.0) 100%);
-  --glass-btn-pri: linear-gradient(180deg, #2e9bff 0%, #0a7aff 100%);
+  --panel-shadow: 0 2px 3px rgb(0 0 0 / 6%), 0 12px 28px -14px rgb(0 0 0 / 26%);
+  --panel-highlight: inset 0 1px 0 rgb(255 255 255 / 5%);
+  --glass-card-sheen: linear-gradient(138deg, rgb(255 255 255 / 5.8%), rgb(255 255 255 / 1.5%) 65%);
+  --glass-btn-pri: linear-gradient(165deg, #2686ef, #0661db);
   --glass-btn-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.34),
     0 6px 18px -6px rgba(10, 132, 255, 0.58);
   /* Default dark tint: dusk (深空暮蓝) */
   --shell-bg-opaque:
-    radial-gradient(ellipse 62% 54% at 12% 16%, rgba(72, 128, 206, 0.36) 0%, transparent 58%),
-    radial-gradient(ellipse 52% 48% at 86% 18%, rgba(108, 118, 192, 0.25) 0%, transparent 58%),
-    radial-gradient(ellipse 58% 52% at 16% 88%, rgba(56, 138, 148, 0.24) 0%, transparent 58%),
-    radial-gradient(ellipse 52% 48% at 84% 84%, rgba(138, 102, 134, 0.16) 0%, transparent 58%),
-    linear-gradient(155deg, #0d121d 0%, #0a0d15 56%, #080a10 100%);
+    radial-gradient(ellipse 64% 76% at 24% -16%, #375887, transparent 76%),
+    radial-gradient(ellipse 58% 65% at 98% 8%, #3d375f, transparent 70%),
+    radial-gradient(ellipse 44% 74% at -8% 108%, #164756, transparent 76%),
+    linear-gradient(150deg, #182130, #0d1017 60%, #161520);
   --shell-bg-acrylic:
     radial-gradient(ellipse 62% 54% at 12% 14%, rgba(72, 128, 206, 0.26) 0%, transparent 58%),
     radial-gradient(ellipse 56% 50% at 18% 88%, rgba(56, 138, 148, 0.18) 0%, transparent 58%),
@@ -146,20 +152,14 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
     inset 1px 0 0 rgba(255, 255, 255, 0.07),
     inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  --sidebar-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.095) 0%, rgba(255, 255, 255, 0.042) 100%);
-  --sidebar-glass-border: rgba(255, 255, 255, 0.15);
-  --sidebar-glass-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 1px 0 0 rgba(255, 255, 255, 0.08),
-    0 12px 32px -12px rgba(0, 0, 0, 0.45);
+  --sidebar-glass-bg: linear-gradient(156deg, rgb(255 255 255 / 6%), rgb(255 255 255 / 1%)), rgb(22 26 34 / 50%);
+  --sidebar-glass-border: rgb(255 255 255 / 10%);
+  --sidebar-glass-shadow: inset 0 1px 0 rgb(255 255 255 / 9%), 0 12px 36px -12px rgb(0 0 0 / 20%);
   --sidebar-hover-bg: rgba(255, 255, 255, 0.078);
-  --sidebar-active-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.11) 100%);
-  --sidebar-active-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 2px 10px -2px rgba(0, 0, 0, 0.36);
-  --main-glass-bg: rgba(18, 20, 26, 0.78);
-  --main-glass-border: rgba(255, 255, 255, 0.11);
-  --main-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13);
+  --sidebar-active-bg: rgb(255 255 255 / 13%);
+  --sidebar-active-shadow: inset 0 1px 0 rgb(255 255 255 / 9%), 0 2px 5px rgb(0 0 0 / 8%);
+  --main-glass-bg: rgb(13 16 23 / 46%);
+  --toolbar-fill: rgb(255 255 255 / 6%);
   --seg-bg: rgba(255, 255, 255, 0.075);
   --seg-active-bg: rgba(255, 255, 255, 0.18);
   --seg-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 6px rgba(0, 0, 0, 0.30);
@@ -192,7 +192,7 @@
   --shell-bg-mica:
     radial-gradient(ellipse 56% 48% at 14% 14%, rgba(176, 182, 194, 0.10) 0%, transparent 58%),
     rgba(16, 17, 20, 0.45);
-  --main-glass-bg: rgba(20, 21, 24, 0.80);
+  --main-glass-bg: rgb(20 21 24 / 42%);
 }
 
 /* Tint 3: warm (暖夜曜石 · Claude 暖珀暗玻璃) */
@@ -201,7 +201,7 @@
   --bg-surface: #161413;
   --bg-panel: rgba(41, 36, 34, 0.74);
   --text-muted: #b8aea7;
-  --text-subtle: #827871;
+  --text-subtle: #b5aaa3;
   --accent-main: #e8926a;
   --accent-soft: rgba(232, 146, 106, 0.20);
   --accent-glow: rgba(218, 124, 82, 0.42);
@@ -220,8 +220,8 @@
   --shell-bg-mica:
     radial-gradient(ellipse 56% 48% at 14% 14%, rgba(196, 134, 96, 0.13) 0%, transparent 58%),
     rgba(20, 17, 16, 0.45);
-  --sidebar-glass-bg: linear-gradient(180deg, rgba(255, 244, 236, 0.095) 0%, rgba(255, 244, 236, 0.04) 100%);
-  --main-glass-bg: rgba(23, 20, 19, 0.80);
+  --sidebar-glass-bg: linear-gradient(165deg, rgb(255 235 214 / 7%), rgb(25 20 18 / 26%));
+  --main-glass-bg: rgb(23 20 19 / 45%);
 }
 
 /* ==================== Shell & Floating Liquid Glass Layers ==================== */
@@ -234,14 +234,15 @@ body,
   margin: 0;
   background: transparent;
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.48;
+  font-size: 14px;
+  line-height: 1.5;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 }
 
 .wd-shell {
   background: var(--shell-bg-opaque);
+  isolation: isolate;
   box-shadow: var(--shell-rim);
   transition: background 240ms ease;
 }
@@ -259,8 +260,10 @@ body,
   background: var(--sidebar-glass-bg);
   border: 1px solid var(--sidebar-glass-border);
   box-shadow: var(--sidebar-glass-shadow);
-  backdrop-filter: blur(26px) saturate(165%);
-  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  backdrop-filter: blur(32px) saturate(115%);
+  width: clamp(192px, 17vw, 244px);
+  margin: 12px 0 12px 12px;
+  border-radius: 20px;
 }
 
 .wd-sidebar-item:hover {
@@ -273,9 +276,67 @@ body,
 }
 
 .wd-main-glass {
-  background: var(--main-glass-bg);
-  border: 1px solid var(--main-glass-border);
-  box-shadow: var(--main-glass-shadow);
+  background: linear-gradient(to right, transparent 0, var(--main-glass-bg) 65%);
+  container-type: inline-size;
+}
+
+:root[data-backdrop-native="1"] .wd-shell {
+  background-color: color-mix(in srgb, var(--bg-solid) 50%, transparent);
+}
+
+.wd-toolbar {
+  min-height: 64px;
+  padding-inline: max(var(--page-inset), (100cqi - 1200px) / 2) var(--space-lg);
+  position: relative;
+}
+.wd-toolbar::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 0 var(--page-inset);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line-border) 5% 95%, transparent);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  opacity: 0;
+  transition: opacity 140ms ease;
+  pointer-events: none;
+}
+.has-scroll .wd-toolbar::after { opacity: 1; }
+@container (max-width: 1000px) {
+  .app-canvas, .wd-toolbar { --page-inset: var(--space-xl); --panel-inset: var(--space-lg); }
+}
+@container (max-width: 760px) {
+  .app-canvas, .wd-toolbar { --page-inset: var(--space-lg); }
+}
+
+.wd-search {
+  width: clamp(190px, 30cqi, 370px);
+  height: 34px;
+  background: var(--toolbar-fill);
+  box-shadow: inset 0 1px 1px rgb(0 0 0 / 3%);
+}
+
+@container (max-width: 820px) {
+  .wd-toolbar { min-height: 54px; }
+  .wd-toolbar .wd-tints,
+  .wd-search kbd { display: none; }
+  .wd-search { width: 170px; }
+}
+
+.wd-sidebar-glass nav > div:first-child button {
+  padding: var(--space-sm) var(--space-md);
+  gap: var(--space-md);
+  font-size: 14px;
+  border-radius: 12px;
+}
+.wd-sidebar-glass nav > div:first-child .wd-mac-badge {
+  width: 25px;
+  height: 25px;
+  border-radius: 7px;
+}
+@media (max-width: 1040px), (max-height: 700px) {
+  .wd-sidebar-glass { width: 184px; margin: 8px 0 8px 8px; border-radius: 16px; }
+  .wd-sidebar-glass nav > div:first-child button { padding: 6px var(--space-sm); gap: var(--space-sm); font-size: 13px; }
 }
 
 .wd-logo-badge {
@@ -338,7 +399,7 @@ select option {
 
 main section.rounded-xl.bg-panel,
 main div.rounded-xl.bg-panel {
-  border-radius: 16px;
+  border-radius: 18px;
   background-image: var(--glass-card-sheen);
   box-shadow: var(--panel-highlight), var(--panel-shadow);
 }
@@ -359,11 +420,26 @@ main section.rounded-xl.bg-panel {
 
 /* Subtle ambient canvas depth */
 .app-canvas {
+  padding: var(--space-lg) var(--page-inset) var(--space-2xl);
   background-color: transparent;
   background-image: var(--canvas-glow);
   background-attachment: local;
   scroll-behavior: smooth;
   overscroll-behavior: contain;
+}
+
+/* Scope type changes to the main UI. The floating weather window has its own scale. */
+.app-canvas > .view-enter > .mx-auto:is(.max-w-5xl, .max-w-6xl) { max-width: 1200px; }
+.wd-main-glass :where(.text-\[11px\], .text-\[11\.5px\]) { font-size: 12px; }
+.wd-main-glass :where(.text-\[12px\], .text-\[12\.5px\]) { font-size: 13px; }
+.wd-main-glass :where(.text-\[13px\], .text-\[13\.5px\]) { font-size: 14px; }
+.wd-main-glass :where(h2.text-\[18px\], h2.text-\[20px\]) { font-size: 23px; }
+.wd-main-glass :where(.wd-glass-card.rounded-2xl) { border-radius: 18px; }
+.wd-main-glass :where(button.wd-glass-card:hover) { border-color: var(--line-border-strong); }
+
+@media (prefers-reduced-transparency: reduce) {
+  .wd-shell, .wd-main-glass, .wd-sidebar-glass { background: var(--bg-solid) !important; }
+  .wd-sidebar-glass { backdrop-filter: none; }
 }
 
 /* ==================== Tables, Controls & Scrollbars ==================== */
@@ -465,8 +541,7 @@ input[type="range"] {
 }
 
 .view-enter {
-  animation: view-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: opacity, transform;
+  animation: view-enter 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes dialog-in {
@@ -540,6 +615,7 @@ input[type="range"] {
   .busy-bar {
     animation: none !important;
   }
+  .wd-toolbar::after { transition: none; }
   .app-canvas {
     scroll-behavior: auto;
   }

@@ -24,13 +24,20 @@
     WifiProfileSecret,
   } from '../../lib/types';
 
+  const tools = [
+    { id: 'speed', label: '宽带测速' },
+    { id: 'diag-dns', label: 'DNS 延迟' },
+    { id: 'diag-ip', label: '公网 IP' },
+    { id: 'diag-repair', label: '断网修复' },
+  ] as const;
   interface Props {
+    diagnostic?: (typeof tools)[number]['id'];
     mode: 'wifi' | 'diag' | 'traffic';
     adapters?: NetAdapterInfo[];
     onApplyDns?: (alias: string, servers: string[]) => Promise<void>;
   }
 
-  let { mode, adapters = [], onApplyDns }: Props = $props();
+  let { mode, diagnostic = $bindable('speed'), adapters = [], onApplyDns }: Props = $props();
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
 
   // Wi-Fi passwords
@@ -288,10 +295,19 @@
 
 {:else if mode === 'diag'}
   <div class="space-y-4">
-    <!-- One-Click Broadband Speed Test (Strictly Opt-in) -->
-    <SpeedTestPanel />
-
-    <!-- DNS Benchmark -->
+    <div role="group" aria-label="网络诊断" class="inline-flex max-w-full flex-wrap gap-1 rounded-2xl border border-border bg-panel p-1">
+      {#each tools as tool (tool.id)}
+        <button type="button" aria-pressed={diagnostic === tool.id}
+          onclick={() => { diagnostic = tool.id; appStore.syncCurrentTab('network', diagnostic); }}
+          class="cursor-pointer rounded-xl px-4 py-2 text-[13px] font-medium transition-colors {diagnostic === tool.id ? 'bg-accent-soft text-accent' : 'text-ink-muted hover:bg-surface hover:text-ink'}"
+        >
+          {tool.label}
+        </button>
+      {/each}
+    </div>
+    {#if diagnostic === 'speed'}
+      <SpeedTestPanel />
+    {:else if diagnostic === 'diag-dns'}
     <div class="rounded-xl border border-border bg-panel p-4 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -321,7 +337,7 @@
             class="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
             <Gauge size={13.5} />
-            <span>{dnsBenching ? '并发测速中…' : '开始测速'}</span>
+            <span>{dnsBenching ? '正在测试…' : '测试 DNS 延迟'}</span>
           </button>
         </div>
       </div>
@@ -366,8 +382,7 @@
       {/if}
     </div>
 
-    <!-- Opt-in Public IP + One-click repair -->
-    <div class="grid gap-4 md:grid-cols-2">
+    {:else if diagnostic === 'diag-ip'}
       <div class="rounded-xl border border-border bg-panel p-4 space-y-3">
         <div class="flex items-center justify-between">
           <div>
@@ -404,7 +419,7 @@
           </div>
         {/if}
       </div>
-
+    {:else}
       <div class="rounded-xl border border-border bg-panel p-4 space-y-3">
         <div>
           <h3 class="flex items-center gap-2 text-[14px] font-semibold text-ink">
@@ -442,7 +457,7 @@
           </button>
         </div>
       </div>
-    </div>
+    {/if}
   </div>
 
 {:else}

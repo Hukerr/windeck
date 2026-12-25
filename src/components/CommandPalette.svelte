@@ -1,5 +1,7 @@
 <script lang="ts">
   import { ChevronRight, ExternalLink, Search, Sparkles, X } from 'lucide-svelte';
+  import { tick } from 'svelte';
+  import { searchCommands } from '../lib/command-search';
   import { PALETTE_ITEMS, type PaletteItem } from '../lib/catalog';
   import {
     ADVANCED_NAV_ITEMS,
@@ -94,6 +96,17 @@
     },
   ];
 
+  const diagnostics = featureItems.find(item => item.id === 'feat:net-diag');
+  if (diagnostics) {
+    featureItems.push(...[
+      ['dns', 'DNS 延迟测试', '对比常用 DNS 服务的响应时间'],
+      ['ip', '公网 IP 查询', '按需查询当前网络出口地址'],
+      ['repair', '断网修复', '重新获取 IP 或重置网络协议栈'],
+    ].map(([id, title, subtitle]) => ({
+      ...diagnostics, id: 'feat:diag-' + id, tab: 'diag-' + id, title, subtitle, keywords: [title],
+    })));
+  }
+
   const actionAndNativeItems: RichPaletteItem[] = PALETTE_ITEMS.filter(
     (p) => p.category === '快捷操作' || p.category === '系统原生工具',
   ).map((p) => ({
@@ -123,15 +136,12 @@
     ];
   });
 
-  let filtered = $derived.by(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return allItems;
-    const tokens = q.split(/\s+/);
-    return allItems.filter((item) => {
-      const hay = `${item.title} ${item.subtitle} ${item.category} ${item.keywords.join(' ')}`.toLowerCase();
-      return tokens.every((t) => hay.includes(t));
-    });
-  });
+  let filtered = $derived(searchCommands(allItems, query));
+  let results = $state<HTMLElement>();
+  function resetResults() {
+    selectedIdx = 0;
+    if (results) results.scrollTop = 0;
+  }
 
   $effect(() => {
     if (appStore.paletteOpen) {
@@ -203,6 +213,10 @@
   }
 
   function onKeydown(e: KeyboardEvent) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      void tick().then(() => results?.querySelector('[data-selected="true"]')?.scrollIntoView({block: 'nearest'}));
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       appStore.paletteOpen = false;
@@ -212,7 +226,7 @@
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (filtered.length > 0) selectedIdx = (selectedIdx - 1 + filtered.length) % filtered.length;
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && e.target === inputEl) {
       e.preventDefault();
       const target = filtered[selectedIdx];
       if (target) void runItem(target);
@@ -241,6 +255,7 @@
         <input
           bind:this={inputEl}
           bind:value={query}
+          oninput={resetResults}
           type="text"
           placeholder="搜索功能、设置或工具：右键菜单、梯子流量、外设电量、C盘清理…"
           class="flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-subtle"
@@ -255,7 +270,7 @@
         </button>
       </div>
 
-      <div class="flex-1 overflow-y-auto p-2">
+      <div bind:this={results} class="flex-1 overflow-y-auto p-2">
         {#if !query.trim()}
           <!-- High-Frequency Direct Feature Shortcuts -->
           <div class="mb-2 px-1 pt-1">
@@ -298,7 +313,7 @@
           </div>
         {:else}
           {#each filtered as item, idx (item.id)}
-            {@const showHeader = idx === 0 || filtered[idx - 1].category !== item.category}
+            {@const showHeader = !query.trim() && (idx === 0 || filtered[idx - 1].category !== item.category)}
             {#if showHeader}
               <div class="px-2.5 pt-2.5 pb-1 text-[10.5px] font-semibold tracking-wider text-ink-subtle uppercase first:pt-1">
                 {item.category}
@@ -307,7 +322,8 @@
             {@const active = idx === selectedIdx}
             <button
               type="button"
-              onmouseenter={() => (selectedIdx = idx)}
+              data-selected={active}
+              onmousemove={() => (selectedIdx = idx)}
               onclick={() => void runItem(item)}
               class="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer {active
                 ? 'bg-accent-soft text-ink'

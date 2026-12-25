@@ -23,7 +23,7 @@
   import { api, formatApiError } from '../../lib/api';
   import { appStore } from '../../lib/stores/app.svelte';
   import { portal } from '../../lib/widgets';
-  import type { ContextMenuItem, ContextMenuMode } from '../../lib/types';
+  import type { ActionResult, ContextMenuItem, ContextMenuMode } from '../../lib/types';
 
   let items = $state<ContextMenuItem[]>([]);
   let loading = $state(false);
@@ -109,6 +109,25 @@
   let shellnewCount = $derived(items.filter((i) => i.kind === 'shellnew').length);
   let customCount = $derived(items.filter((i) => i.isCustom).length);
   let hiddenCount = $derived(items.filter((i) => !i.enabled).length);
+  let restorableCount = $derived(items.filter(item => item.restoreMode).length);
+  let lastChange = $state<ActionResult | null>(null);
+
+  function reportChange(res: ActionResult) {
+    lastChange = res.rollbackAvailable ? res : null;
+    if (!lastChange) appStore.pushToast('ok', res.message);
+  }
+
+  async function undoChange() {
+    if (!lastChange || batchBusy || busyId || loading) return;
+    batchBusy = true;
+    try {
+      if (await appStore.rollback(lastChange.auditId)) lastChange = null;
+      await loadItems();
+    } finally {
+      batchBusy = false;
+    }
+  }
+
   let recommendedActive = $derived(items.filter((i) => i.recommendedHide && i.enabled && !i.locked));
 
   let catCounts = $derived({
@@ -191,7 +210,7 @@
   async function loadItems() {
     loading = true;
     try {
-      items = await api.listContextMenuItems();
+      items = await api.listContextMenuItems(true);
     } catch (err) {
       appStore.pushToast('error', formatApiError(err));
     } finally {
@@ -209,7 +228,7 @@
         label: item.label,
         mode,
       });
-      appStore.pushToast('ok', res.message);
+      reportChange(res);
       await Promise.all([loadItems(), appStore.refreshElevation(), appStore.refreshAudits()]);
     } catch (err) {
       appStore.pushToast('error', formatApiError(err));
@@ -226,7 +245,7 @@
         id: item.id,
         label: item.label,
       });
-      appStore.pushToast('ok', res.message);
+      reportChange(res);
       await Promise.all([loadItems(), appStore.refreshAudits()]);
     } catch (err) {
       appStore.pushToast('error', formatApiError(err));
@@ -240,7 +259,7 @@
     batchBusy = true;
     try {
       const res = await api.executeAction('tweaks.context_menu.batch_preset', { preset });
-      appStore.pushToast('ok', res.message);
+      reportChange(res);
       await Promise.all([loadItems(), appStore.refreshElevation(), appStore.refreshAudits()]);
     } catch (err) {
       appStore.pushToast('error', formatApiError(err));
@@ -256,7 +275,7 @@
       const res = await api.executeAction('tweaks.context_menu.custom_add', {
         presetTemplate: tplId,
       });
-      appStore.pushToast('ok', res.message);
+      reportChange(res);
       addModalOpen = false;
       await Promise.all([loadItems(), appStore.refreshAudits()]);
     } catch (err) {
@@ -292,7 +311,7 @@
         targets,
         shiftOnly: customShiftOnly,
       });
-      appStore.pushToast('ok', res.message);
+      reportChange(res);
       addModalOpen = false;
       customLabel = '';
       customExe = '';
@@ -348,25 +367,25 @@
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="space-y-1">
         <div class="flex flex-wrap items-center gap-2">
-          <span
-            class="wd-mac-badge flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-white"
-            style="background: linear-gradient(180deg, #818cf8 0%, #4f46e5 100%);"
-          >
-            <MousePointer2 size={15} />
-          </span>
-          <h2 class="text-[16px] font-semibold tracking-tight text-ink">完整右键菜单管家</h2>
+          {#if !appStore.isFocusedDetail}
+            <span
+              class="wd-mac-badge flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-white"
+              style="background: linear-gradient(180deg, #818cf8 0%, #4f46e5 100%);"
+            >
+              <MousePointer2 size={15} />
+            </span>
+            <h2 class="text-[16px] font-semibold tracking-tight text-ink">完整右键菜单管家</h2>
+          {/if}
           <span class="rounded-full bg-surface px-2.5 py-0.5 font-mono text-[11px] text-ink-muted ring-1 ring-border">
             共 {items.length} 项
           </span>
           {#if hiddenCount > 0}
             <span class="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
-              已精简 {hiddenCount} 项
+              已隐藏 {hiddenCount} 项
             </span>
           {/if}
         </div>
-        <p class="text-[12px] text-ink-subtle">
-          全面接管第三方与系统 COM 扩展插件、「新建」文件模板、常规右键命令、发送到与 Win+X；所有隐藏均无损可逆，支持收进 Shift+右键与自定义添加。
-        </p>
+        <p class="text-[12px] text-ink-muted">不常用的菜单可设为仅按住 Shift 时显示。隐藏后可随时恢复。</p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -413,15 +432,23 @@
       </div>
     </div>
 
-    <!-- One-Click Smart Cleanup & Restore Banner -->
-    {#if recommendedActive.length > 0 || hiddenCount > 0}
+    {#if lastChange}
+      <div role="status" class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-accent-soft px-4 py-3 text-[13px]">
+        <span class="min-w-0 flex-1 text-ink">{lastChange.message}</span>
+        <button type="button" class="inline-flex items-center gap-2 rounded-lg bg-panel px-3 py-1.5 font-medium text-accent cursor-pointer disabled:opacity-50"
+          disabled={batchBusy || !!busyId || loading} onclick={undoChange}>
+          <RotateCcw size={14} />撤销上次调整
+        </button>
+      </div>
+    {/if}
+    {#if recommendedActive.length > 0 || restorableCount > 0}
       <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/25 bg-accent-soft/45 px-3.5 py-2.5 text-[12px]">
         <div class="flex min-w-0 flex-1 items-start gap-2">
           <Sparkles size={15} class="mt-0.5 shrink-0 text-accent" />
           <div class="min-w-0">
             {#if recommendedActive.length > 0}
               <span class="font-medium text-ink">
-                检测到 {recommendedActive.length} 项日常很少用的系统/模板多余项：
+                建议精简 {recommendedActive.length} 项
               </span>
               <span class="text-ink-muted">
                 {recommendedActive
@@ -431,7 +458,7 @@
               </span>
             {:else}
               <span class="font-medium text-ink">
-                常见系统多余右键项已全部精简完毕（当前共隐藏 {hiddenCount} 项，随时可一键还原）。
+                可恢复之前由 WinDeck 隐藏的菜单项。
               </span>
             {/if}
           </div>
@@ -445,10 +472,10 @@
               class="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1 text-[11.5px] font-medium text-accent-ink hover:opacity-90 disabled:opacity-45 cursor-pointer"
             >
               <Wand2 size={12} />
-              <span>一键隐藏这 {recommendedActive.length} 项</span>
+              <span>隐藏建议项 ({recommendedActive.length})</span>
             </button>
           {/if}
-          {#if hiddenCount > 0}
+          {#if restorableCount > 0}
             <button
               type="button"
               onclick={() => void runBatchPreset('restore_all_hidden')}
@@ -457,7 +484,7 @@
               class="inline-flex items-center gap-1 rounded-lg border border-border bg-panel px-2.5 py-1 text-[11.5px] font-medium text-ink-muted hover:text-ink disabled:opacity-45 cursor-pointer"
             >
               <RotateCcw size={11.5} />
-              <span>恢复全部 ({hiddenCount})</span>
+              <span>恢复 WinDeck 隐藏项 ({restorableCount})</span>
             </button>
           {/if}
         </div>

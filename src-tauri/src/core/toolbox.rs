@@ -1484,6 +1484,10 @@ fn normalize_dashboard_layout(mut cfg: DashboardLayoutConfig) -> DashboardLayout
             order.push(s.to_string());
         }
     }
+    // Only upgrade the old factory order in place. Keep custom layouts first.
+    if order == known[1..] && cfg.hidden_sections.is_empty() {
+        order.insert(0, known[0].clone());
+    }
     for k in &known {
         if !order.iter().any(|o| o == k) {
             order.push(k.clone());
@@ -1967,6 +1971,13 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let def = get_dashboard_layout(&store);
         assert_eq!(def.section_order, default_dashboard_section_order());
+        let mut previous = def.clone();
+        previous.section_order.retain(|s| s != "shortcuts");
+        assert_eq!(normalize_dashboard_layout(previous.clone()).section_order, def.section_order);
+        previous.section_order.swap(0, 1);
+        let custom = normalize_dashboard_layout(previous);
+        assert_eq!(custom.section_order.first().unwrap(), "guards");
+        assert_eq!(custom.section_order.last().unwrap(), "shortcuts");
         assert!(def.hidden_sections.is_empty());
         assert!(def.widgets.is_empty());
 

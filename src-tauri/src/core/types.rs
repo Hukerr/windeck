@@ -1668,6 +1668,8 @@ pub struct ContextMenuItem {
     pub is_custom: bool,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default)]
+    pub restore_mode: Option<String>,
 }
 
 // ==================== Module G+: Untrusted Cert Blocker ====================
@@ -2038,6 +2040,7 @@ fn default_dashboard_widget_accent() -> String {
 
 pub fn default_dashboard_section_order() -> Vec<String> {
     vec![
+        "shortcuts".into(),
         "telemetry".into(),
         "guards".into(),
         "widgets".into(),
