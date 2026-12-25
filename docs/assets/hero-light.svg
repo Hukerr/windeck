@@ -1,115 +1,94 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="390" viewBox="0 0 1200 390" fill="none" role="img" aria-label="WinDeck — The Native Command Deck for Windows 11">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="282" viewBox="0 0 1280 282" role="img" aria-labelledby="title">
+  <title id="title">WinDeck · Windows 11 x64</title>
   <defs>
-    <clipPath id="hl-clip">
-      <rect x="2" y="2" width="1196" height="386" rx="26"/>
-    </clipPath>
-    <linearGradient id="hl-bg" x1="0" y1="0" x2="1200" y2="390" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#f7f9fc"/>
-      <stop offset="52%" stop-color="#eff4fb"/>
-      <stop offset="100%" stop-color="#f5f7fb"/>
+    <clipPath id="bounds"><rect width="1280" height="282" rx="30"/></clipPath>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#89cefa"/>
+      <stop offset=".43" stop-color="#c1e7ff"/>
+      <stop offset=".73" stop-color="#ffedca"/>
     </linearGradient>
-    <radialGradient id="hl-orb1" cx="0.20" cy="0.10" r="0.56">
-      <stop offset="0%" stop-color="#0071e3" stop-opacity="0.14"/>
-      <stop offset="60%" stop-color="#38bdf8" stop-opacity="0.04"/>
-      <stop offset="100%" stop-color="#f7f9fc" stop-opacity="0"/>
+    <radialGradient id="air">
+      <stop stop-color="#fffcef" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#fff2cc" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="hl-orb2" cx="0.82" cy="0.18" r="0.50">
-      <stop offset="0%" stop-color="#6d5dfc" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#f7f9fc" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="hl-orb3" cx="0.50" cy="0.96" r="0.46">
-      <stop offset="0%" stop-color="#22a055" stop-opacity="0.07"/>
-      <stop offset="100%" stop-color="#f7f9fc" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="hl-border" x1="0" y1="0" x2="1200" y2="390" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0f172a" stop-opacity="0.11"/>
-      <stop offset="50%" stop-color="#0071e3" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.09"/>
+    <linearGradient id="shade">
+      <stop stop-color="#f1f7ff"/>
+      <stop offset=".36" stop-color="#edf6ff" stop-opacity=".97"/>
+      <stop offset=".53" stop-color="#ebf6ff" stop-opacity=".84"/>
+      <stop offset=".73" stop-color="#e0f3ff" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="hl-sq-bg" x1="0" y1="0" x2="104" y2="104" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1e2636"/>
-      <stop offset="100%" stop-color="#0b0f17"/>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#89c9de"/>
+      <stop offset="1" stop-color="#408fb8"/>
     </linearGradient>
-    <linearGradient id="hl-mark" x1="0" y1="2" x2="0" y2="30" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#dde8f7"/>
+    <linearGradient id="glass" x2=".8" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".52" stop-color="#eaf5ff"/>
+      <stop offset="1" stop-color="#cae2f8"/>
     </linearGradient>
-    <pattern id="hl-grid" width="48" height="48" patternUnits="userSpaceOnUse">
-      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#0f172a" stroke-opacity="0.04" stroke-width="1"/>
-    </pattern>
-    <filter id="hl-shadow" x="-30%" y="-30%" width="160%" height="180%">
-      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#0f172a" flood-opacity="0.18"/>
-    </filter>
-    <filter id="hl-card-sh" x="-10%" y="-15%" width="120%" height="145%">
-      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.05"/>
-    </filter>
+    <linearGradient id="edge" x2=".35" y2="1">
+      <stop stop-color="#fff" stop-opacity=".92"/>
+      <stop offset="1" stop-color="#8bb6e0" stop-opacity=".38"/>
+    </linearGradient>
+    <path id="pine" d="M0-58 6-38 3-39 10-26 6-27 14-13 9-15 18 0H-18L-9-15-14-13-6-27-10-26-3-39-6-38Z"/>
+    <path id="star" d="M0-7 1.3-1.3 7 0 1.3 1.3 0 7-1.3 1.3-7 0-1.3-1.3Z"/>
+    <g id="bank" fill="#266982">
+      <path d="M942 222Q990 212 1035 208T1140 187L1280 132V222Z"/>
+      <use xlink:href="#pine" transform="translate(1012 215) scale(.45 .56)"/>
+      <use xlink:href="#pine" transform="translate(1035 213) scale(.8 1.08)"/>
+      <use xlink:href="#pine" transform="translate(1054 210) scale(.52 .72)"/>
+      <use xlink:href="#pine" transform="translate(1156 199) scale(.74 1.12)"/>
+      <use xlink:href="#pine" transform="translate(1176 198) scale(.55 .9)"/>
+      <use xlink:href="#pine" transform="translate(1200 192) scale(1.3 1.76)"/>
+      <use xlink:href="#pine" transform="translate(1227 183) scale(.86 1.25)"/>
+      <use xlink:href="#pine" transform="translate(1250 176) scale(1.4 2.12)"/>
+      <use xlink:href="#pine" transform="translate(1273 176) scale(.84 1.58)"/>
+    </g>
   </defs>
-
-  <g clip-path="url(#hl-clip)">
-    <rect width="1200" height="390" fill="url(#hl-bg)"/>
-    <rect width="1200" height="390" fill="url(#hl-grid)"/>
-    <rect width="1200" height="390" fill="url(#hl-orb1)"/>
-    <rect width="1200" height="390" fill="url(#hl-orb2)"/>
-    <rect width="1200" height="390" fill="url(#hl-orb3)"/>
-    <ellipse cx="600" cy="-120" rx="680" ry="260" fill="#ffffff" fill-opacity="0.55"/>
-
-    <!-- Corner micro metadata -->
-    <g font-family="'Cascadia Code', 'JetBrains Mono', Consolas, monospace" font-size="11" fill="#5b6b82" letter-spacing="1.2">
-      <circle cx="42" cy="34" r="3.5" fill="#16a34a"/>
-      <text x="54" y="38">NATIVE WIN32 · ZERO TELEMETRY</text>
-      <text x="1158" y="38" text-anchor="end">WINDOWS 11 x64 · TAURI v2 / RUST</text>
+  <g clip-path="url(#bounds)">
+    <path fill="url(#sky)" d="M0 0H1280V282H0Z"/>
+    <circle cx="944" cy="84" r="168" fill="url(#air)" opacity=".62"/>
+    <circle cx="944" cy="84" r="38" fill="#fff5cc"/>
+    <path fill="#fff" opacity=".6" d="M606 82q27-6 46-4 21-20 48-11 25-34 66 2 28-2 46 13ZM1052 49q28-11 47-7 27-31 62-9 26-7 43 9 24 1 34 7Z"/>
+    <path fill="none" stroke="#407794" stroke-width="2.7" stroke-linecap="round" d="M1004 87q8-2 13 5 5-9 14-10M1044 72q6-1 10 4 4-6 10-7M1068 89q5-1 9 3 4-5 8-5"/>
+    <path fill="#9dc5da" d="M0 192 633 112 739 158 861 134 939 161 1054 91 1081 111 1100 99 1173 151 1280 103V210H420Z"/>
+    <path fill="#72a8c7" d="M0 183 615 101 683 137 728 117 761 126 834 73 878 110 891 107 1032 198H490Z"/>
+    <path fill="#5893b8" d="M834 73 817 118 852 146 838 151 895 198H1032L891 107 878 110Z"/>
+    <path fill="#f6fbff" d="M760 127 834 73 878 110 891 107 926 130 891 118 882 124 862 110 864 118 835 90 827 109 817 104 796 124 796 115ZM1013 116 1054 91 1081 111 1100 99 1131 121 1100 109 1079 121 1057 103 1047 114 1041 108Z"/>
+    <path fill="#4687a9" d="M0 203H360Q533 80 719 141T1006 158T1280 91V206H360Z"/>
+    <path fill="#5f9cb2" d="M815 200Q886 190 957 161T1099 142T1280 75V208H815Z"/>
+    <path fill="url(#lake)" d="M0 201H1280V282H0Z"/>
+    <path fill="#347d93" d="M0 159H500Q670 110 924 209L774 214 905 215 500 230H0Z"/>
+    <path d="M728 228h109m-44 8h52m-108 12h93m66-30h26m8-12h48m6 5h44M785 267h102m-57-12h34m121 4h55" fill="none" stroke="#bde7fc" stroke-opacity=".4" stroke-width="2"/>
+    <path d="M941 204h16m-29 4h30m-22 5h33m-42 5h17m5 0h9m-36 6h36m-22 5h28m-45 5h33m6 0h12m-41 7h30m-49 6h26m8 0h21m-42 9h28m-35 12h43" fill="none" stroke="#fff0c0" stroke-opacity=".8" stroke-linecap="round" stroke-width="2.2"/>
+    <use xlink:href="#bank" transform="translate(0 365) scale(1 -.64)" opacity=".42"/>
+    <use xlink:href="#bank"/>
+    <g transform="translate(1068 161)">
+      <path d="M0 16 18 0H58L74 16V42H0Z" fill="#194661"/>
+      <path d="M0 16 18 0 36 16V42H0ZM49 1V-10H56V1" fill="#386884"/>
+      <path d="M-5 17 17-3H59L80 17H37L18 1-1 19Z" fill="#f4a66e"/>
+      <path d="M8 21h8v10H8ZM20 21h8v10h-8ZM44 21h8v10h-8ZM59 21h8v10h-8Z" fill="#ffda82"/>
+      <path d="M53-17q-8-9 7-17t5-22" fill="none" stroke="white" stroke-opacity=".56" stroke-linecap="round" stroke-width="3"/>
     </g>
-
-    <!-- Center Hero Lockup -->
-    <g transform="translate(362 66)">
-      <g filter="url(#hl-shadow)">
-        <rect x="0" y="0" width="104" height="104" rx="26" fill="url(#hl-sq-bg)"/>
-        <path d="M 26 2 H 78 C 91 2 102 13 102 26 V 45 C 80 54 44 56 2 45 V 26 C 2 13 13 2 26 2 Z" fill="#ffffff" fill-opacity="0.08"/>
-        <rect x="0.75" y="0.75" width="102.5" height="102.5" rx="25.25" stroke="#ffffff" stroke-opacity="0.32" stroke-width="1.5"/>
-        <g transform="translate(20 20) scale(2)">
-          <rect x="5.6" y="3.6" width="9.8" height="9.8" rx="0.6" fill="url(#hl-mark)"/>
-          <rect x="16.6" y="3.6" width="9.8" height="9.8" rx="0.6" fill="url(#hl-mark)"/>
-          <rect x="5.6" y="14.6" width="9.8" height="9.8" rx="0.6" fill="url(#hl-mark)"/>
-          <path fill="url(#hl-mark)" fill-rule="evenodd" d="M 17.2 14.6 H 25.8 A 0.6 0.6 0 0 1 26.4 15.2 V 23.8 A 0.6 0.6 0 0 1 25.8 24.4 H 17.2 A 0.6 0.6 0 0 1 16.6 23.8 V 15.2 A 0.6 0.6 0 0 1 17.2 14.6 Z M 19.85 17.7 H 23.25 A 1.75 1.75 0 0 1 23.25 21.2 H 19.85 A 1.75 1.75 0 0 1 19.85 17.7 Z M 23.25 18.23 A 1.22 1.22 0 1 0 23.25 20.67 A 1.22 1.22 0 1 0 23.25 18.23 Z"/>
-          <rect x="2.6" y="26.5" width="26.8" height="2.3" rx="0.5" fill="url(#hl-mark)"/>
-        </g>
+    <path fill="#165572" d="M987 227Q1097 189 1170 201T1280 174V231Z"/>
+    <path d="M1002 237h163m-116 6h71m-51 7h18m16 0h40m-138 9h73m-15 12h54" stroke="#267593" stroke-width="3"/>
+    <path d="M1073 233h20m14 0h19m-51 8h10m20 0h14m-45 6h10" stroke="#ffd884" stroke-opacity=".7" stroke-width="2"/>
+    <path fill="url(#shade)" d="M0 0H1280V282H0Z"/>
+    <g transform="translate(84 76)">
+      <rect width="130" height="130" rx="32" fill="url(#glass)" stroke="url(#edge)" stroke-width="2"/>
+      <path d="M2 32Q2 2 32 2H98Q128 2 128 32V51Q64 74 2 51Z" fill="#fff" opacity=".09"/>
+      <g transform="translate(20 20) scale(2.8)" fill="#173b63">
+        <rect x="5.6" y="3.6" width="9.8" height="9.8" rx=".6"/>
+        <rect x="16.6" y="3.6" width="9.8" height="9.8" rx=".6"/>
+        <rect x="5.6" y="14.6" width="9.8" height="9.8" rx=".6"/>
+        <path fill-rule="evenodd" d="M17.2 14.6h8.6q.6 0 .6.6v8.6q0 .6-.6.6h-8.6q-.6 0-.6-.6v-8.6q0-.6.6-.6ZM19.85 17.7a1.75 1.75 0 0 0 0 3.5h3.4a1.75 1.75 0 0 0 0-3.5ZM23.25 18.23a1.22 1.22 0 1 0 0 2.44 1.22 1.22 0 1 0 0-2.44Z"/>
+        <rect x="2.6" y="26.5" width="26.8" height="2.3" rx=".5"/>
       </g>
-
-      <text x="132" y="61" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="58" font-weight="700" letter-spacing="8" fill="#0f172a">WINDECK</text>
-      <g transform="translate(134 73)">
-        <rect x="0" y="0" width="74" height="22" rx="11" fill="#0071e3" fill-opacity="0.10" stroke="#0071e3" stroke-opacity="0.32" stroke-width="1"/>
-        <text x="37" y="15" text-anchor="middle" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" font-weight="600" fill="#005ec4">v0.1.22</text>
-        <text x="86" y="15" font-family="'Segoe UI', -apple-system, sans-serif" font-size="12.5" font-weight="600" letter-spacing="2.4" fill="#475569">LIQUID GLASS EDITION</text>
-      </g>
     </g>
-
-    <!-- Tagline -->
-    <text x="600" y="216" text-anchor="middle" font-family="'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', sans-serif" font-size="22" font-weight="600" fill="#0f172a" letter-spacing="0.8">
-      Windows 11 一体化本地系统控制中心
-    </text>
-    <text x="600" y="246" text-anchor="middle" font-family="'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', sans-serif" font-size="14" fill="#475569" letter-spacing="0.4">
-      原生 Win32 / ETW / COM 热路径 · 液态玻璃透底 · 梯子流量 / CPU 防卡顿 / 外设电量守护 · SQLite WAL 全量可回滚
-    </text>
-
-    <!-- 4 Frosted Telemetry Capsules -->
-    <g transform="translate(84 282)" filter="url(#hl-card-sh)">
-      <rect x="0" y="0" width="242" height="68" rx="15" fill="#ffffff" fill-opacity="0.78" stroke="#0f172a" stroke-opacity="0.09" stroke-width="1"/>
-      <text x="20" y="30" font-family="'Cascadia Code', Consolas, monospace" font-size="20" font-weight="700" fill="#0071e3">~0.95 MB</text>
-      <text x="20" y="51" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#475569">纯 Rust 托盘常驻 · 关窗销毁 WebView2</text>
-
-      <rect x="264" y="0" width="242" height="68" rx="15" fill="#ffffff" fill-opacity="0.78" stroke="#0f172a" stroke-opacity="0.09" stroke-width="1"/>
-      <text x="284" y="30" font-family="'Cascadia Code', Consolas, monospace" font-size="20" font-weight="700" fill="#15803d">-99.6%</text>
-      <text x="284" y="51" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#475569">体检子进程内存 · 零 PowerShell</text>
-
-      <rect x="528" y="0" width="242" height="68" rx="15" fill="#ffffff" fill-opacity="0.78" stroke="#0f172a" stroke-opacity="0.09" stroke-width="1"/>
-      <text x="548" y="30" font-family="'Cascadia Code', Consolas, monospace" font-size="20" font-weight="700" fill="#c25e00">ProBalance</text>
-      <text x="548" y="51" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#475569">智能 CPU 防卡顿 · 自动降权留核</text>
-
-      <rect x="792" y="0" width="242" height="68" rx="15" fill="#ffffff" fill-opacity="0.78" stroke="#0f172a" stroke-opacity="0.09" stroke-width="1"/>
-      <text x="812" y="30" font-family="'Cascadia Code', Consolas, monospace" font-size="20" font-weight="700" fill="#5b46e8">14 · 70+</text>
-      <text x="812" y="51" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="12" fill="#475569">懒加载模块 · 91 项可撤销白名单动作</text>
+    <g font-family="'Segoe UI', system-ui, sans-serif">
+      <text x="246" y="152" font-size="94" font-weight="700" letter-spacing="-4" fill="#10294b">WinDeck</text>
+      <text x="254" y="198" font-size="26" font-weight="600" letter-spacing="5" fill="#335b7d">WINDOWS 11 · x64</text>
     </g>
+    <rect x="1" y="1" width="1278" height="280" rx="29" fill="none" stroke="#5480a8" stroke-opacity=".29" stroke-width="2"/>
   </g>
-
-  <rect x="2" y="2" width="1196" height="386" rx="26" stroke="url(#hl-border)" stroke-width="1.5"/>
 </svg>

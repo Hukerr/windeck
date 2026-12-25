@@ -1,352 +1,240 @@
 <div align="center">
-
-<a href="https://github.com/Hukerr/windeck/releases/latest">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.svg" />
-    <img src="./docs/assets/hero-dark.svg" alt="WinDeck — The Native Command Deck for Windows 11" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.svg">
+    <img src="./docs/assets/hero-dark.svg" alt="WinDeck · Windows 11 x64" width="100%">
   </picture>
-</a>
-
-<br /><br />
-
-<p>
-  <a href="https://github.com/Hukerr/windeck/releases/latest"><img src="https://img.shields.io/github/v/release/Hukerr/windeck?style=flat-square&label=RELEASE&color=0071e3&labelColor=0f1624" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/WIN11-x64-16a34a?style=flat-square&labelColor=0f1624" alt="Windows 11 x64" />
-  <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
-  <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
-  <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-205%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="205 Unit Tests Passed" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-3b82f6?style=flat-square&labelColor=0f1624" alt="MIT License" /></a>
-  <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
-</p>
-
-<p>
-  <strong>🌐 语言 / Language：</strong>
-  <strong>简体中文</strong>
-  &nbsp;&nbsp;|&nbsp;&nbsp;
-  <a href="./README.en.md">English</a>
-</p>
-
-<p>
-  <strong>
-    <a href="#下载与快速上手">立即下载</a>
-    &nbsp;&nbsp;·&nbsp;&nbsp;
-    <a href="#界面实拍与核心场景">界面实拍</a>
-    &nbsp;&nbsp;·&nbsp;&nbsp;
-    <a href="#核心亮点">核心亮点</a>
-    &nbsp;&nbsp;·&nbsp;&nbsp;
-    <a href="#实测性能">实测性能</a>
-    &nbsp;&nbsp;·&nbsp;&nbsp;
-    <a href="#14-大模块全景">全部模块</a>
-    &nbsp;&nbsp;·&nbsp;&nbsp;
-    <a href="#安全架构与边界">安全架构</a>
-    &nbsp;&nbsp;·&nbsp;&nbsp;
-    <a href="#从源码构建">从源码构建</a>
-  </strong>
-</p>
-
+  <p>
+    <strong>简体中文</strong> &nbsp;·&nbsp; <a href="./README.en.md">English</a>
+    &nbsp;│&nbsp; <a href="https://github.com/Hukerr/windeck/releases/latest">最新发布</a>
+    &nbsp;·&nbsp; <a href="#功能速览">功能速览</a>
+    &nbsp;·&nbsp; <a href="#磁盘空间与缓存清理">磁盘清理</a>
+    &nbsp;·&nbsp; <a href="#像素天气与日历">像素天气</a>
+    &nbsp;·&nbsp; <a href="#从源码构建">从源码构建</a>
+    &nbsp;·&nbsp; <a href="./LICENSE">MIT</a>
+  </p>
 </div>
 
-<br />
+# WinDeck · Windows 11 系统控制中心
 
-> **把秩序还给 Windows 11。**  
-> 将分散在「设置、控制面板、任务管理器、服务、计划任务、注册表、设备管理器与命令行」中的高频控制与守护能力，收束进一块 **原生 Win32 驱动、液态玻璃质感、托盘仅 `~0.95 MB`、全量可审计回滚** 的本地控制中心。
+在一个工作台里看 CPU 和内存、查磁盘占用、测网速、切换音频设备。按 **Ctrl + K** 输入「C 盘满了」「网慢」或「没声音」，就能打开对应工具。可以把常用操作放到首页，把像素天气留在桌面。
 
-<br />
+## 下载与更新
 
-<div align="center">
-  <a href="#界面实拍与核心场景">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/screenshots/overview-dark.png" />
-      <source media="(prefers-color-scheme: light)" srcset="./docs/assets/screenshots/overview-light.png" />
-      <img src="./docs/assets/screenshots/overview-dark.png" alt="WinDeck 总览与场景 — 12 列 Bento 仪表盘与自定义组件" width="100%" />
-    </picture>
-  </a>
-  <p><sub><strong>总览与场景 · 12 列 Bento 液态玻璃仪表盘</strong> — 上图自动随 GitHub 深/浅色切换，内置 3 套暗色氛围调性（<code>Dusk</code> · <code>Titanium</code> · <code>Warm</code>）与原生 DWM <code>Acrylic / Mica</code> 透底，支持自定义首页组件、绿色工具直启、4 大后台守护开关与一键场景切换。</sub></p>
-</div>
+[**WinDeck v0.2.3**](https://github.com/Hukerr/windeck/releases/tag/v0.2.3) 适用于 **Windows 11 x64**，需要 WebView2 运行时。首次使用建议下载 **安装版**。升级时请沿用已有的安装版或便携版。
 
----
+| 下载 | 适用场景 | 大小 |
+| --- | --- | ---: |
+| [`WinDeck-0.2.3-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.3/WinDeck-0.2.3-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.68 MiB` |
+| [`WinDeck-0.2.3-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.3/WinDeck-0.2.3-x64-portable.exe) | 单文件便携版，无需安装 | `10.68 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.3/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `191 B` |
 
-## 界面实拍与核心场景
-
-### 梯子 / 代理分软件实时流量统计与历史排行
-
-不再盲猜“到底是谁偷偷跑掉了几十 GB 节点流量”。原生挂载 **Windows Kernel-Network ETW** + 内置 **离线 APNIC 中国 IPv4/IPv6 分流表**（并支持对接本机 **Clash / Mihomo / sing-box API** 细化到节点链路），自动剔除代理内核双计，按小时 / 天 / 月持久写入本地 SQLite，支持日/月配额提醒与 CSV 导出。
-
-<div align="center">
-  <img src="./docs/assets/screenshots/proxy-traffic.png" alt="WinDeck 梯子/代理分软件实时流量统计与历史排行" width="100%" />
-</div>
-
-<br />
-
-### 智能 CPU 防卡顿守护（ProBalance）与卡顿真凶诊断
-
-全核编译 Rust / C++ 或转码视频时鼠标动不了？纯 Rust 后台按 **进程名分组** 精准捕获 `24× rustc.exe` 等高并发集群，自动降权 / 开启 `EcoQoS` 并 **预留前 N 个高速核心给桌面与鼠标**，回落或退出时按 `create_time` 防 PID 复用安全还原；另支持单次 `NtQuerySystemInformation(5)` **免提权透视 PPL `MsMpEng.exe` 与 `Memory Compression`**。
-
-<div align="center">
-  <img src="./docs/assets/screenshots/cpu-guard.png" alt="WinDeck 智能 CPU 防卡顿守护 ProBalance 与实时曲线" width="100%" />
-</div>
-
-<br />
-
-### 更多高频实战场景
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="./docs/assets/screenshots/wireless-battery.png">
-        <img src="./docs/assets/screenshots/wireless-battery.png" alt="蓝牙与 2.4G 多品牌无线外设电量中心" width="100%" />
-      </a>
-      <p><strong>🔋 蓝牙 &amp; 2.4G 无线外设电量（免装全家桶）</strong><br />
-      <sub>原生 CfgMgr32 + 14 种只读 HID 协议自动识别罗技 HID++、雷蛇、华硕 ROG OMNI、赛睿、HyperX、海盗船、迈从、Xbox XInput、Switch 与 BLE 设备；支持热插拔自动刷新、低电量气泡提醒与鼠标休眠缓存。</sub></p>
-    </td>
-    <td width="50%" valign="top">
-      <a href="./docs/assets/screenshots/display-layout.png">
-        <img src="./docs/assets/screenshots/display-layout.png" alt="多屏 CCD 2D 拓扑图与布局存档切换" width="100%" />
-      </a>
-      <p><strong>🖥️ 多屏 CCD 拓扑存档 &amp; 单应用音频路由</strong><br />
-      <sub>等比例 2D 多屏布局图 + 原生大号屏幕编号浮层；按硬件路径精准保存/切换多屏存档（带 <strong>15 秒防黑屏自动还原</strong>），同页集成并行 DDC/CI 硬件亮度与 WASAPI 单软件独立音频输出路由。</sub></p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="./docs/assets/screenshots/memory-floatball.png">
-        <img src="./docs/assets/screenshots/memory-floatball.png" alt="连续内存守护与纯 Rust 原生毛玻璃桌面悬浮球" width="100%" />
-      </a>
-      <p><strong>🧠 连续内存守护 &amp; 纯 Rust 桌面悬浮球</strong><br />
-      <sub>实时内存曲线 + 防抖冷却静默深度释放（高提交防换页提醒）。内置 <code>PER_MONITOR_AWARE_V2</code> 纯 Rust Win32 分层毛玻璃胶囊 / 发光圆球，关闭主窗口彻底销毁 WebView2 后依然轻量驻留桌面。</sub></p>
-    </td>
-    <td width="50%" valign="top">
-      <a href="./docs/assets/screenshots/ping-monitor.png">
-        <img src="./docs/assets/screenshots/ping-monitor.png" alt="原生 ICMP 连续 Ping 与逐跳路由抖动图" width="100%" />
-      </a>
-      <p><strong>📈 原生 ICMP 连续 Ping 与逐跳路由抖动图</strong><br />
-      <sub>零子进程调用 <code>IcmpSendEcho</code> 实时绘制延迟曲线、均值虚线与红柱丢包标线；一键发起逐跳 Traceroute，一眼定位是路由器、运营商骨干网还是跨境出口在抖动或丢包。</sub></p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="./docs/assets/screenshots/tweaks-26h2.png">
-        <img src="./docs/assets/screenshots/tweaks-26h2.png" alt="Win11 26H2 双引擎经典右键菜单与系统偏好" width="100%" />
-      </a>
-      <p><strong>🖱️ Win11 26H2 双引擎经典右键 &amp; 系统修复</strong><br />
-      <sub>完整兼容 Win11 21H2–26H2（Build 26300+）双右键引擎，一键找回经典完整右键与固定「在终端中打开」，兼顾 26H2 原生菜单微调、DISM / SFC 修复与安全无闪烁资源管理器刷新。</sub></p>
-    </td>
-    <td width="50%" valign="top">
-      <a href="./docs/assets/screenshots/cursor-guard.png">
-        <img src="./docs/assets/screenshots/cursor-guard.png" alt="ClipCursor 鼠标锁定抓凶与全局急救解锁" width="100%" />
-      </a>
-      <p><strong>🎯 鼠标锁定抓凶与全局热键急救 (<code>ClipCursor</code>)</strong><br />
-      <sub>专治鼠标突然被隐形窗口框死在屏幕中间的怪病：后台自动捕捉锁定坐标与嫌疑窗口，虚拟桌面红框回放定位真凶，支持自动解锁与全局紧急热键 <code>Ctrl+Alt+Shift+U</code> 秒级释放。</sub></p>
-    </td>
-  </tr>
-</table>
+> [!IMPORTANT]
+> v0.2.3 的 Windows 程序未签名，SmartScreen 可能提示发布者未知。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](./SECURITY.md#defender-report)
 
 <details>
-<summary><strong>🎨 展开对比：液态玻璃深色（Dusk） vs 晴昼浅色（Light）同屏实拍</strong></summary>
+<summary><strong>更新时反复提示「请先退出 WinDeck，以普通权限重新打开后再更新」</strong></summary>
 
-<br />
+1. 在 **软件设置 → 版本与一键更新** 查看已下载的文件。v0.2.3 起，如果显示 **切换到普通权限**，点击后在重新打开的页面确认安装即可，已验证的包可以复用。
+2. 如果仍无法自动安装，选 **定位更新包并退出 WinDeck**。在 v0.2.1 或 v0.2.2 中，先点 **打开文件夹**，再从系统托盘退出 WinDeck。若文件夹里只有更早的更新包，请下载上表中的对应文件。
+3. **安装版**双击安装包，按向导操作。**便携版**将新文件复制到原目录，替换旧程序并保留原文件名。如果目录不可写，请联系管理员或将便携版放在有写入权限的目录。
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="./docs/assets/screenshots/overview-dark.png" alt="WinDeck 液态玻璃深色模式 Dusk" width="100%" />
-      <sub><strong>Dark · 深空暮蓝 (Dusk)</strong> · 另含 <code>Titanium</code> / <code>Warm</code> 调性</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="./docs/assets/screenshots/overview-light.png" alt="WinDeck 液态玻璃浅色模式 Light" width="100%" />
-      <sub><strong>Light · 晴昼毛玻璃</strong> · 支持跟随 Windows 系统深浅色</sub>
-    </td>
-  </tr>
-</table>
+自动检查默认只提醒。后台预下载需要单独开启，下载结束后仍由你确认安装。请保留现有 Windows 安全策略。
 
 </details>
 
----
-
-## 核心亮点
-
-<table>
-  <tr>
-    <td width="33.3%" valign="top">
-      <h4>🪶 极轻托盘驻留</h4>
-      <p>关闭主窗口默认<strong>彻底销毁 WebView2</strong> 并回收 SQLite 页缓存，纯 Rust 后台常驻仅 <code>~0.95 MB WS</code>；所有后台守护关闭时均 <code>Condvar</code> 挂起零轮询。</p>
-    </td>
-    <td width="33.3%" valign="top">
-      <h4>⚡ 零 PowerShell 快路径</h4>
-      <p>综合体检全面迁移至原生 Win32 / COM / NT API，子进程内存直降 <strong><code>-99.6%</code></strong>，前 5 项非缓存体检提速 <strong><code>11.3×</code></strong>，8 类长任务切页进托盘不中断。</p>
-    </td>
-    <td width="33.3%" valign="top">
-      <h4>🧩 可定制 Bento 首页</h4>
-      <p>提供 13 类自定义卡片（梯子流量、外设电量、绿色工具直启、鼠标守护、磁盘空间、便签等），支持拖拽排序、宽窄切换、双模式（简单/专业）与 <code>Ctrl+K</code> 全局直达。</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="33.3%" valign="top">
-      <h4>🌐 双通道隔离 IP 监控</h4>
-      <p>国内直连（CN）与海外/代理出口（Global）严格隔离探测、<strong>零跨区回退</strong>；原生识别物理有线/Wi-Fi 与 <code>TUN</code> 覆盖层，联动悬浮球实时展示出口变化。</p>
-    </td>
-    <td width="33.3%" valign="top">
-      <h4>🔁 全链路审计与回滚</h4>
-      <p>每次系统变更均走 <code>read → diff → snapshot → apply → audit</code> 管线落盘 SQLite WAL，支持任意历史记录一键撤销，拒绝黑盒魔改。</p>
-    </td>
-    <td width="33.3%" valign="top">
-      <h4>🔄 静默克制的自更新</h4>
-      <p>按 24h–7 天冷却低频检查官方 GitHub Releases，可选静默后台预下载；严格经 WinHTTP 白名单 + 常量时间 SHA-256 + PE <code>MZ</code> 校验，便携版一键替换重启。</p>
-    </td>
-  </tr>
-</table>
-
----
-
-## 实测性能
-
-<div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/benchmark-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/benchmark-light.svg" />
-    <img src="./docs/assets/benchmark-dark.svg" alt="WinDeck Native Win32/COM Measured Benchmark" width="100%" />
-  </picture>
-</div>
-
 <details>
-<summary><strong>查看分项实测明细（Win11 Pro 26300 · Core Ultra 9 285K）</strong></summary>
+<summary>如何校验下载文件</summary>
 
-| 指标 | 旧版 PowerShell 并发 | WinDeck 原生 Win32 / COM | 变化幅度 |
-| --- | ---: | ---: | ---: |
-| 体检并发子进程数 | `6`（5× `powershell.exe` + `pnputil`） | **`1`**（仅 `pnputil.exe`） | `-83.3%` |
-| 子进程峰值工作集 (`WorkingSet`) | `364.8 MB` | **`5.4 MB`** | **`-98.5%`** |
-| 子进程峰值私有内存 (`PrivateRAM`) | `306.4 MB` | **`1.2 MB`** | **`-99.6%`** |
-| 含宿主进程总峰值内存 | `364.8 MB WS / 306.4 MB Priv` | **`27.3 MB WS / 6.3 MB Priv`** | **`-92.5% / -97.9%`** |
-| 前 5 项非缓存体检耗时 | `2,519 ms` | **`223 ms`** | **`~11.3×`** |
-| 完整 6 项热缓存体检耗时 | — | **`282–293 ms`** | 还原点 `0ms` · 磁盘 `1ms` · 驱动 `75ms` · 崩溃 `75ms` |
-| 活跃驱动注册表枚举校验 | `44` 项 (`1,625–1,986 ms`) | **`45` 项 (`~1–2 ms`)** | `OnlyWmi(0)` 零漏判，更保守 |
-| 关闭窗口后纯 Rust 托盘常驻 | — | **`~0.95 MB WS / ~2.46 MB Priv`** | 零子进程 · 默认 `0 Hz` 轮询 |
+把程序和 `SHA256SUMS.txt` 下载到同一文件夹，在该目录打开 PowerShell。以安装版为例，核对命令输出与清单中同名文件的 SHA-256 是否一致。
 
-> 注：以上基于 Debug 未优化构建实测；冷 NTFS 页面缓存下的首次全量应用缓存遍历受物理磁盘 I/O 制约（约 `5.2–6.8 s`），前 5 项仍会在 `0–263 ms` 内流式呈现。
+```powershell
+Get-FileHash .\WinDeck-0.2.3-x64-setup.exe -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
+```
+
+如果两者不同，请勿运行该文件，回到正式发布页重新下载。哈希一致仅说明文件与清单匹配。[本版构建记录](https://github.com/Hukerr/windeck/actions/runs/51774828839) · [发布前扫描记录](./SECURITY.md#release-checks-for-v023)
 
 </details>
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/screenshots/overview-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/screenshots/overview-light.png">
+  <img src="./docs/assets/screenshots/overview-dark.png" alt="WinDeck 首页工作台，包含常用操作、实时曲线、后台守护和工作场景" width="100%">
+</picture>
 
-## 14 大模块全景
+首页工作台使用示例数据 · [深色](./docs/assets/screenshots/overview-dark.png) / [浅色](./docs/assets/screenshots/overview-light.png)
 
-全应用划分为 **14 个按需懒加载路由（70+ 真实可用子功能）**，任意页面按 `Ctrl + K` 即可模糊搜索秒达。
+## 功能速览
 
-| 分组 | 模块 | 核心能力摘要 |
-| --- | --- | --- |
-| **核心控制** | **总览与场景** | 12 列 Bento 实时仪表盘、**13 类自定义首页组件与绿色工具直启**、4 大守护开关、场景方案一键切换、一键综合体检 |
-| | **开机自启动** | 7 大来源聚合（注册表 / 启动目录 / 计划任务 / MSIX & UWP）、`StartupApproved` 同步、软禁用回滚、延迟/管理员自启 |
-| | **电源与休眠唤醒** | 电源方案与卓越性能解锁、AC 超时 / 休眠 / 快速启动、单设备唤醒防误触、临时防休眠（咖啡因）、Win11 **EcoQoS** |
-| | **定时开关机与唤醒** | 倒计时电源动作、一键直进 UEFI BIOS、周期托管任务（进程白名单顺延）、S3/S4 定时唤醒、**NTP 校时与延迟探测** |
-| **系统管理** | **服务与计划任务** | 原生 SCM 服务枚举、微软核心服务硬锁隔离、启动类型切换快照回滚、第三方驻留更新任务集中管理 |
-| | **网络与远程连接** | **Codex 断联诊断**、**梯子/代理分软件实时流量统计与 SQLite 排行**、**双通道 IP 监控**、**4 路并发宽带测速**、**ICMP 连续 Ping / Traceroute**、DNS 测速、Hosts 分组、Wi-Fi 密码、端口查杀、RDP & WOL |
-| | **显示、声音与自检** | 2D 多屏分布图、屏幕编号浮层、**CCD 布局存档（15s 防黑屏）**、DDC/CI 硬件亮度、WASAPI **单应用混音与输出路由**、**蓝牙/2.4G 外设电量**、坏点/键盘测试 |
-| | **软件、驱动与组件** | WinGet 批量升级 / 搜索安装 / JSON 装机迁移、**Win11 预装 UWP 分级精简**、DriverStore 旧驱动清理与一键备份、运行库检测 |
-| **进阶调优** | **硬件、磁盘与清理** | **CPU 防卡顿守护 & 卡顿真凶诊断**、**Cargo 并发核数**、**连续内存守护 & 桌面悬浮球**、免管理员 NVMe SMART IOCTL & TRIM、大文件分析、缓存清理 |
-| | **实用工具箱** | 文件占用解锁（File Locksmith）、窗口置顶/透明/无边框/穿透、**鼠标锁定抓凶与解锁 (`ClipCursor` + 全局热键)**、**屏幕取色器 / 字体预览 / 剪贴板急救**、外部绿色工具收录 |
-| | **系统偏好与修复** | **Win10 经典右键菜单（兼容 21H2–26H2 双引擎）与 26H2 原生菜单微调**、右键固定「在终端中打开」、**DISM / SFC / WinSxS 修复**、环境变量 & PATH 去重、WSL2 `.wslconfig` |
-| | **安全与更新策略** | **可疑链接与文件云端查验（`urlscan.io` + `VirusTotal` 双云端防偷 IP 与实拍截图 / 文件指纹查毒）**、UAC 等级、暂停更新与防重启、**Defender 编译白名单**、AI / Copilot / Recall / 广告去噪、流氓证书拦截 |
-| **安全底座** | **审计、回滚与蓝屏** | SQLite WAL 全量操作审计与**一键回滚**、系统还原点创建、**BSOD Minidump 与事件日志中文停机码解读** |
-| | **软件设置** | **中 / EN 双语即时切换（默认中文，含托盘）**、Liquid Glass 主题与 DWM 透底材质、关窗销毁 WebView2 策略、UAC 短时授权窗（60–1800s）、低频无打扰更新与后台预下载、配置备份导入 |
+通过 **首页工作台 → 自定义** 调整区块顺序、添加组件。工作场景可以一起切换电源方案和休眠设置，临时防休眠会在退出时恢复。
 
----
+| 想做什么 | 在哪里找 |
+| --- | --- |
+| 找出占空间的文件，判断哪些缓存值得清 | **性能与清理** → [空间占用与大文件分析](#磁盘空间与缓存清理)、磁盘空间与缓存清理 |
+| 排查卡顿和内存不足 | **性能与清理** → CPU 防卡顿守护、内存监控、开机自启动、硬盘健康 |
+| 查哪个应用在走代理，排查网络问题 | **网络与流量** → 分软件流量统计、双通道公网 IP、宽带与 DNS 测速、连续 Ping |
+| 调整多屏位置，切换默认扬声器和麦克风 | **显示与外设** → 多屏显示、亮度与声音切换、无线外设电量、屏幕与键盘检测 |
+| 整理右键菜单、找出锁住鼠标的程序 | **桌面与操控** → 右键菜单管家、鼠标锁定与解锁、窗口置顶、桌面悬浮球 |
+| 清理或卸载应用、更换默认浏览器 | **应用与隐私** → [应用清理与卸载](#应用清理与卸载)、默认浏览器、WinGet、Defender 防护状态 |
+| 定时关机、查找占用文件的程序 | **工具与电源** → 定时计划、电源方案、文件占用解除、屏幕取色器 |
+| 管理服务、环境变量或查看操作记录 | **高级与系统维护** → 服务与计划任务、PATH、WSL2、审计与回滚 |
 
-## 排查提交内存耗尽
+<details>
+<summary>更多功能截图（早期版本，布局以当前版本为准）</summary>
+
+| 分应用流量 | CPU 防卡顿 |
+| --- | --- |
+| [![分应用流量](./docs/assets/screenshots/proxy-traffic.png)](./docs/assets/screenshots/proxy-traffic.png) | [![CPU 防卡顿](./docs/assets/screenshots/cpu-guard.png)](./docs/assets/screenshots/cpu-guard.png) |
+| **无线外设电量** | **多屏布局** |
+| [![无线外设电量](./docs/assets/screenshots/wireless-battery.png)](./docs/assets/screenshots/wireless-battery.png) | [![多屏布局](./docs/assets/screenshots/display-layout.png)](./docs/assets/screenshots/display-layout.png) |
+| **内存与悬浮球** | **连续 Ping 与路由** |
+| [![内存与悬浮球](./docs/assets/screenshots/memory-floatball.png)](./docs/assets/screenshots/memory-floatball.png) | [![连续 Ping 与路由](./docs/assets/screenshots/ping-monitor.png)](./docs/assets/screenshots/ping-monitor.png) |
+| **右键菜单** | **鼠标锁定与解锁** |
+| [![右键菜单](./docs/assets/screenshots/tweaks-26h2.png)](./docs/assets/screenshots/tweaks-26h2.png) | [![鼠标锁定与解锁](./docs/assets/screenshots/cursor-guard.png)](./docs/assets/screenshots/cursor-guard.png) |
+
+</details>
+
+## 磁盘空间与缓存清理
+
+**先看谁占空间，再决定清什么。** 在下方示例中，游戏库占了 155 GB，优先清理项合计约 4.4 GB。想腾出几十 GB，可以先检查游戏库，备份存档后通过游戏平台迁移游戏。
+
+| 空间去向 · 按用途查看 | 清理建议 · 逐项核对影响 |
+| --- | --- |
+| [![磁盘占用报告示例](./docs/assets/screenshots/space.png)](./docs/assets/screenshots/space.png) | [![缓存清理建议示例](./docs/assets/screenshots/cleanup.png)](./docs/assets/screenshots/cleanup.png) |
+
+1. 在 **性能与清理 → 磁盘空间与缓存清理** 选择本地固定磁盘，点 **只读分析整盘**。如果已在「空间去向」页，点 **分析整盘**。扫描时会显示已用时间和当前占用最大的五类，可随时 **停止并查看** 部分结果。
+2. 从 **按用途、按目录、大文件** 找到具体位置。报告只供查看。切到 **清理建议** 后，「优先清理」列出影响较小的项目，「先看影响」说明可能的后果，「建议保留」只读。
+3. 默认不勾选。先关闭相关应用，再核对路径和清单。**确认后会永久删除选中的内容**，清空所选盘的回收站还需要单独确认。实际释放量可能小于估算值。
+
+<details>
+<summary>为什么扫描结果与 Windows 显示的已用空间有差异</summary>
+
+整盘分析只在本机读取目录和文件元数据。Windows 支持时按分配大小统计，并在同一卷内按文件 ID 排除重复硬链接。分类根据路径、项目标志文件和扩展名推断。权限、链接、云端占位、统计上限和扫描期间的文件变化都可能影响结果。清理范围采用独立的内置规则，分类结果不会授权删除。
+
+当 Windows 确认所选卷没有寻道开销时，最多使用 6 个工作线程预读目录。机械盘或特性未知的卷使用顺序读取。
+
+</details>
+
+## 像素天气与日历
+
+在 **首页工作台 → 自定义 → 实时组件** 添加 **像素天气**。可以先选 **离线添加** 看湖景，或选 **添加并自动定位** 获取本地预报。拖动湖景或点击左下角的置顶按钮，天气就能独立悬浮在其他窗口上方。
+
+![像素天气示例，上海四季与不同城市的节日装扮](./docs/assets/screenshots/seasonal-weather.png)
+
+- **选城市**　点击城市名，输入「泰安」「山东省泰安市」或 `taian`。最多保留 8 个地点，通过箭头切换。首页和悬浮窗共用城市列表。
+- **看预报**　拖动 24 小时预报条，湖景会跟着城市的日出、日落和天气变化。按 Esc 回到当前时刻。右下角可以单独播放或暂停动画。
+- **看日历**　点击公历日期、星期或农历打开月历、年历，查看节日和 2025–2027 年中国大陆放假调休安排。点击翻牌时钟可切换跟随系统、24 小时和 12 小时制。时钟和日历使用电脑本地时间，预报条使用所选城市时间。
+- **换装扮**　进入 **软件设置 → 季节装扮**，可选「四季与节日」「仅四季」或「关闭」。春夏秋冬分别从 3 月、6 月、9 月、12 月开始。节日当天的装扮会同步到侧栏、卡片、日历、悬浮球和天气。
+
+<details>
+<summary>城市风景、定位方式与天气数据来源</summary>
+
+本地索引收录 725 个地点。55 座城市有专属地标，其他地点结合 13 种地域风格生成景观。下图是模拟天气下的上海、泰安、重庆、北京、桂林和敦煌。
+
+![城市像素风景](./docs/assets/screenshots/weather-cities.png)
+
+只有选择定位时，WinDeck 才向 IPIP 请求一次公网 IP 所在城市，必要时再查 IP.SB。代理或 VPN 可能影响结果，可手动改选。输入地名时先在本地匹配，提交在线搜索才发送关键词。选择城市后按该城市坐标请求天气，正常情况下每 15 分钟刷新。模型估算与附近观测站可能存在差异。清空城市或移除组件可停止天气请求。
+
+本地城市索引按 [2025 年行政区划代码](https://github.com/yescallop/areacodes/blob/master/data/2025.txt)（CC0）核对，采用 [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) 的城市名与坐标（CC0），淮安坐标来自 [GeoNames](https://www.geonames.org/1797873/) 经 [Open-Meteo](https://open-meteo.com/en/licence) 提供。
+
+气温和天气来自 [Open-Meteo](https://open-meteo.com/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)），温度取整为摄氏度，湖景根据预报绘制。免费接口适用于非商业用途，详见[服务条款](https://open-meteo.com/en/terms)。
+
+</details>
+
+## 应用清理与卸载
+
+打开 **应用与隐私 → 应用清理与卸载**，或运行 `windeck.exe --open software:cleanup`。
+
+- **应用清理**　展开应用查看已识别的缓存或日志目录。关闭相关应用，勾选要清理的项目，点击「预览清理」核对路径，再确认删除。大小为估算值，实际结果会列出清理量和跳过的项目数。微信仅列运行日志。
+- **应用卸载**　可按名称、发布者或版本搜索桌面应用，按大小、安装日期或名称排序。确认后 WinGet 会调用选中应用的卸载程序。受保护的组件不可在此卸载。找不到 WinGet 或无法精确匹配时，可打开 Windows「已安装的应用」。预装应用有单独的管理入口。
+
+清理和卸载需要分别确认。两项操作都有本机审计记录，均无法由 WinDeck 撤销。部分卸载程序会删除应用数据，请提前备份。
+
+### 选择默认浏览器
+
+打开 **应用与隐私 → 默认浏览器**，也可以运行 `windeck.exe --open software:browser`。选择目标浏览器，在 Windows 设置中点击「设为默认值」。返回 WinDeck 后，页面会自动读取 HTTP 和 HTTPS 的实际关联。如果两个协议使用不同的浏览器，页面会分别显示。列表中找不到目标浏览器时，可点击「所有默认应用」在 Windows 中查找。
+
+## 安全与隐私
+
+- 日常使用建议以普通权限启动。需要管理员权限的操作按提示授权。应用设置和操作记录保存在本机的 `%LOCALAPPDATA%\WinDeck\windeck.db`。支持回滚的操作会保留快照，**清理和卸载无法撤销**。
+- WinDeck 不收集使用统计。自动更新检查会连接 GitHub，可在软件设置中关闭。公网 IP 监控、天气和云端查验会按所选功能联网。查验文件时，VirusTotal 接收文件哈希。查验链接时，所选服务会收到网址。
+- Defender 面板只读。主动请求扫描时，Windows 可以按系统策略隔离文件。详见[安全与隐私政策](./SECURITY.md)和[漏洞报告方式](./SECURITY.md#reporting-a-vulnerability)。
+
+## 使用技巧与排错
+
+<details>
+<summary>从 PowerShell 直接打开指定工具</summary>
+
+在程序所在目录执行。便携版请将 `windeck.exe` 换成实际文件名。以下命令依次对应启动到托盘、空间分析、内存监控、应用流量、应用清理与卸载、更新设置。
+
+```powershell
+.\windeck.exe --minimized
+.\windeck.exe --open hardware:space
+.\windeck.exe --open hardware:memory
+.\windeck.exe --open network:traffic
+.\windeck.exe --open software:cleanup
+.\windeck.exe --open settings:update
+```
+
+</details>
+
+<details>
+<summary>内存占用不高，为什么 Windows 仍提示内存不足</summary>
 
 打开 **性能与清理 → 内存监控、泄漏诊断与释放**，或运行 `windeck.exe --open hardware:memory`。页面顶部显示已提交量、Windows 当前提交上限、剩余额度和开机峰值。物理内存占用率较低时，系统也可能接近提交上限。
 
 - **提交内存守护默认关闭**。可先点「即时查看进程」，单次查询不保存。开启后，WinDeck 在托盘运行时也会记录，完全退出后停止。该开关不启用自启动或物理内存自动释放，不结束进程，不调整分页文件。
 - **预警设置**可调整关注、警告、危险、紧急四级阈值，默认为 75%、85%、95%、98%。每秒检查系统提交量，平时每 15 秒保存进程快照，警告时每 3 秒，危险及以上每秒一次。升级时立即采样，警告及以上可发 Windows 通知。剩余额度很少或增长很快时会提前预警。
-- **进程排行与增长**按私有提交量列出前 12 个进程和前 6 个同名程序合计。实时展开可查看 PID 和启动时间。WinDeck 以低完整性级别运行时，Windows 会限制可见进程范围，排名和 CSV 会标明这一限制。连续采样满 5 或 30 分钟后显示增量，5 分钟增长至少 512 MiB 或 30 分钟至少 2 GiB 且多个时段持续上升时标记线索。新开标签页、启动子进程也可能导致增长。请结合实际操作判断。
+- **进程排行与增长**按私有提交量列出占用最高的 12 个进程，以及合并同名进程后占用最高的 6 个程序。实时展开可查看 PID 和启动时间。WinDeck 以低完整性级别运行时，Windows 会限制可见进程范围，排名和 CSV 会标明这一限制。连续采样满 5 或 30 分钟后显示增量，5 分钟增长至少 512 MiB 或 30 分钟至少 2 GiB 且多个时段持续上升时标记线索。新开标签页、启动子进程也可能导致增长。请结合实际操作判断。
 - **历史快照与导出**按本地时间回看并导出 CSV。数据保存在 `%LOCALAPPDATA%\WinDeck\memory-history.db`，普通快照最多保留 7 天，异常快照最多 30 天、200 条。数据库上限 192 MiB，空间不足时优先淘汰旧的普通快照。仅记录进程名、PID、启动时间和内存指标，不保存网页、窗口标题或命令行。清空历史不会删除已导出的文件。
 - **综合体检和崩溃日志**即使未开启守护也能读取 Windows 资源耗尽事件。1003 和 2004 可确认耗尽，1008 表示诊断失败。关联记录合并展示。可点击「查看故障前快照」核对时间和进程增长。缺失的历史排名无法事后补录。
 
-## 安全架构与边界
-
-<div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/architecture-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/architecture-light.svg" />
-    <img src="./docs/assets/architecture-dark.svg" alt="WinDeck 4-Layer Security and Rollback Architecture" width="100%" />
-  </picture>
-</div>
-
-<br />
-
-- **零监听端口 & 透明可控外联**：无内嵌后台 HTTP 服务；`ip_guard` / `proxy_traffic` / `cpu_guard` 等守护均默认关闭且 `Condvar` 零轮询挂起；低频更新仅在打开主窗口时按冷却查询官方 GitHub Releases（可一键设为仅检查或关闭）；全部外网请求严格锁定 HTTPS-443 域名白名单，Clash/sing-box 控制器仅允许回环地址（`127.0.0.1` / `localhost` / `::1`）。
-- **零任意 Shell 透传**：全部变更经由 `160` 个强类型 IPC、`94` 个 `ActionHandler`、`41` 个 `ElevatedCommand` 白名单分发，完整落盘 SQLite WAL。
-- **按需 UAC 短时提权通道**：无头 `--elevated-worker` + 受 SDDL / 父 PID 校验 / 一次性焚毁令牌 / 常量时间比较（`subtle`）保护的本地命名管道，后台守护**绝不静默弹 UAC**。
-- **多层只读与硬锁保护**：关键内核进程、微软核心服务、活动驱动、系统核心 UWP、微信/QQ 聊天记录、Ollama / LM Studio 模型权重、WSL `.vhdx` 虚拟磁盘、整盘根目录 Defender 排除均设防误删硬锁。
+</details>
 
 <details>
-<summary><strong>克制清单 — WinDeck 明确不做的事</strong></summary>
+<summary>任务栏图标变成白纸</summary>
 
-- ❌ 不集成存在内核漏洞风险的 `WinRing0` 驱动
-- ❌ 不做“自动清理注册表垃圾”与制造焦虑的虚假体检跑分
-- ❌ 不注入 Explorer 外壳 Hook、不捆绑推广或遥测埋点
-- ❌ 不堆砌与系统控制无关的本地 AI 游乐场、音视频转码、FPS 浮层、云端跑分、虚拟局域网、硬件伪造或 ISO 制作器
+先从托盘完全退出 WinDeck，再从安装目录或便携版所在目录直接运行程序。如果程序图标正常，只有桌面快捷方式显示白纸，请检查它的目标路径。桌面目录的低完整性标记也可能使 Windows 忽略快捷方式的图标。可以先从开始菜单启动，保留其他程序的权限设置。
+
+主窗口使用程序内嵌图标，置顶天气窗不会单独占用任务栏。若多个程序的图标或缩略图都异常，可在「系统健康一键修复」中选择「重建图标与缩略图缓存」。确认前请先完成文件复制或移动。操作会重启当前会话的桌面资源管理器，并检查桌面和任务栏是否都已恢复。
 
 </details>
 
----
-
-## 下载与快速上手
-
-前往 [**GitHub Releases (Latest)**](https://github.com/Hukerr/windeck/releases/latest) 获取最新正式版（**`v0.1.24`**，需 **Windows 11 x64**，复用系统内置 WebView2）：
-
-| 分发包 | 说明 | 体积 (`v0.1.24`) | 推荐人群 |
-| --- | --- | ---: | --- |
-| **`WinDeck-0.1.24-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.60 MiB` | 首次安装 / 常规桌面用户 |
-| **`WinDeck-0.1.24-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `10.60 MiB` | 便携绿软 / 固定任务栏用户 |
-| **`SHA256SUMS.txt`** | 上述构建产物的 SHA-256 校验清单 | `193 B` | 完整性校验 |
-
-### 命令行快捷启动与深链
-
-```powershell
-# 启动后直接驻留纯 Rust 托盘（不创建 WebView2 窗口）
-windeck.exe --minimized
-
-# 深链直达任意模块或子标签（支持在「实用工具箱」一键生成桌面快捷方式）
-windeck.exe --open network:traffic   # 直达梯子 / 代理分软件流量统计与排行
-windeck.exe --open network:codex     # 直达 Codex 断联诊断与近 24 小时重试记录
-windeck.exe --open hardware:cpu      # 直达 CPU 防卡顿与卡顿诊断
-windeck.exe --open hardware:memory   # 直达连续内存守护与桌面悬浮球
-windeck.exe --open display:bluetooth # 直达蓝牙 / 2.4G 外设电量与低电量提醒
-windeck.exe --open network:ping      # 直达连续 Ping 与路由抖动图
-windeck.exe --open toolbox:cursor    # 直达鼠标锁定抓凶与解锁
-windeck.exe --open toolbox:utils     # 直达屏幕取色器与字体预览
-windeck.exe --open security:inspector # 直达可疑链接与文件云端查验（防偷 IP / 判毒）
-windeck.exe --open security:defender  # 直达 Defender 编译白名单
-```
-
-> 数据目录位于 `%LOCALAPPDATA%\WinDeck\windeck.db`（SQLite WAL 模式；首次启动自动无损兼容迁移旧版 `%LOCALAPPDATA%\PCControl\pc_control.db`）。
-
----
-
 ## 从源码构建
 
-**环境要求**：Windows 11 x64 · Node.js 20+ & `pnpm` · Rust `1.82+`（MSVC 工具链，当前使用 `1.93.1`）· WebView2 Runtime（Win11 自带）
+WinDeck 使用 Tauri 2、Rust、Svelte 5 和 SQLite。下列命令检出与下载包对应的 [v0.2.3 源码](https://github.com/Hukerr/windeck/tree/v0.2.3)。默认分支的程序代码可能落后于正式版。
 
-```bash
-# 1. 安装前端依赖
-pnpm install
+建议使用 Windows 11 x64、Git、Node.js 22.13 或更高版本、pnpm 10、Rust stable MSVC 和 PowerShell 7.3 以上版本。按 [Tauri 的 Windows 环境说明](https://v2.tauri.app/start/prerequisites/#windows) 安装 C++ 构建工具、Windows SDK 和 WebView2。
 
-# 2. 启动热重载桌面开发模式
+```powershell
+git clone --depth 1 --branch v0.2.3 https://github.com/Hukerr/windeck.git
+cd windeck
+pnpm install --frozen-lockfile
 pnpm tauri dev
+```
 
-# 3. 质量门禁（类型检查 + 前端构建 + 205 项 Rust 单元测试）
+退出开发模式后，运行发布流程使用的检查。
+
+```powershell
 pnpm check
 pnpm build
-cargo test --manifest-path src-tauri/Cargo.toml
+node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+pwsh -NoProfile -File ./tests/windows-release.test.ps1
+```
 
-# 4. 打包 Release 单文件可执行程序 / NSIS 安装包
+单文件程序和 NSIS 安装包分别用以下命令构建，按需选一条。
+
+```powershell
 pnpm tauri build --no-bundle
 pnpm tauri build --bundles nsis
 ```
 
-#### 本地构建提示数据库只读
+构建结果位于 `src-tauri/target/release/`，安装包在其 `bundle/nsis/` 子目录。分发前请阅读 [Windows 发布检查](./SECURITY.md#windows-release-checks)。
+
+<details>
+<summary>本地构建提示数据库只读</summary>
 
 如果 EXE 从输出目录继承了 Windows 的[低完整性标记](https://learn.microsoft.com/zh-cn/windows/win32/secauthz/mandatory-integrity-control)，进程就无法写入普通用户目录中的数据库。可在项目根目录用 PowerShell 将构建输出放到普通用户目录，保留原数据库及其日志文件。
 
@@ -357,67 +245,6 @@ pnpm tauri build --no-bundle
 
 新版位于 `%LOCALAPPDATA%\WinDeck-Build\target\release\windeck.exe`。此设置仅对当前 PowerShell 会话及其子进程生效。
 
-> 💡 **多核开发小贴士**：可在 `%USERPROFILE%\.cargo\config.toml`（或在 WinDeck 的 `CPU 防卡顿` 页一键配置）设置 `[build] jobs = <核心数-4>`，编译期间预留核心给桌面与鼠标。
-
-<details>
-<summary><strong>技术栈与项目目录总览</strong></summary>
-
-- **桌面壳 & 原生后端**：Tauri v2 · Rust (Edition 2021) · `windows = "0.58"` · `rusqlite = "0.32"` (bundled WAL) · `parking_lot` · `subtle`
-- **前端界面**：Svelte 5 (`Runes`) · TypeScript `5.8` · Vite 8 · Tailwind CSS v4 · `lucide-svelte`
-
-```text
-src/                              # Svelte 5 前端（按路由动态 import() 拆分）
-├── App.svelte                    # 懒加载壳层、顶部跨页实时任务条、Ctrl+K 监听
-├── app.css                       # Liquid Glass (Dark/Light/3 暗色调) 样式系统
-├── components/                   # WinDeckLogo / Topbar / Sidebar / CommandPalette / ToastHost
-│   └── panels/                   # ProxyTraffic / CpuGuard / Bluetooth / Ping / Cursor / FloatBall …
-├── lib/                          # types.ts / api.ts / cache.ts / catalog.ts / widgets.ts / stores/
-└── views/                        # 14 个按需拆分主视图
-src-tauri/src/
-├── main.rs                       # 最先拦截 --elevated-worker，无头模式零 WebView2 初始化
-├── lib.rs                        # Tauri 入口、单实例深链转发、160 个 IPC 命令与 20 路事件桥接
-├── tray.rs                       # 纯 Rust 托盘菜单、精简 WebView2 参数、关窗销毁与退出还原
-├── elevation/                    # 按需 UAC 提权通道（SDDL + 父 PID + 焚毁令牌 + 常量时间校验）
-└── core/                         # 零 tauri::* 依赖的纯 Rust 核心层
-    ├── engine.rs / store.rs      # 统一 ActionEngine 与 SQLite WAL 快照/审计/流量历史存储
-    ├── actions/                  # 94 项白名单 ActionHandler 注册表
-    ├── proxy_traffic.rs / cn_ip.rs # Kernel-Network ETW + 离线 APNIC 分流 + Clash API 流量统计
-    ├── cpu_guard.rs              # ProBalance CPU 防卡顿守护、NtQuerySystemInformation 诊断、Cargo 核数
-    ├── cursor_guard.rs           # ClipCursor 鼠标锁定抓凶、RegisterHotKey 急救热键与潜伏窗口快查
-    ├── bluetooth.rs              # CfgMgr32 蓝牙/BLE 电量、WM_DEVICECHANGE 热插拔与低电提醒守护
-    ├── wireless_hid.rs / _vendors.rs # 14 种只读 2.4G/USB 无线外设电量协议引擎
-    ├── ping_trace.rs             # iphlpapi 原生 ICMP 连续 Ping 与逐跳 Traceroute
-    ├── quick_tools.rs            # PMv2 屏幕取色器、GDI 系统字体预览与剪贴板急救
-    ├── commit_guard/               # 提交内存预警、进程增长与历史快照
-    ├── mem_guard.rs / float_ball.rs # 连续内存守护 + 纯 Rust 分层毛玻璃桌面悬浮球
-    ├── ip_guard.rs               # 双通道隔离公网 IP 监控（零跨区回退 + GBK 解码）
-    ├── display_ccd.rs            # CCD 多屏拓扑引擎与 15s 防黑屏自动还原
-    ├── specs.rs                  # 单飞 HealthCheckRunner + 45s 预热快照 + WMI COM 还原点
-    ├── link_inspector.rs         # urlscan.io + VirusTotal 双云端查验、离线防偷 IP、DPAPI 密钥与只读文件体检
-    └── hardware.rs / software.rs / startup.rs / power.rs / tweaks.rs / sys_repair.rs / security.rs …
-docs/assets/                      # 深/浅色自适应 SVG 横幅、性能图、架构图与 10 张实拍截图
-```
-
 </details>
 
----
-
-## 开源协议与代码签名政策（Code Signing Policy）
-
-- **开源协议**：本项目以 [**MIT License**](./LICENSE) 完全开源，不含闭源专有代码、广告推广、遥测埋点或高危内核驱动（完整安全与隐私承诺见 [SECURITY.md](./SECURITY.md)）。
-- **代码签名政策**：
-  - Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(application in progress — pending approval for GitHub Actions release signing)*.
-  - **项目角色与审核人（Committers / Reviewers / Approvers）**：[@Hukerr](https://github.com/Hukerr)
-  - 所有拟签名发布产物均在 GitHub 官方托管 Runner（`windows-latest`）中由公开工作流 [`.github/workflows/release.yml`](./.github/workflows/release.yml) 构建，并附带 `SHA256SUMS.txt` 完整校验。
-
----
-
-<div align="center">
-
-<br />
-
-<img src="./docs/assets/logo.svg" alt="WinDeck" width="42" height="42" />
-
-<p><sub><strong>WINDECK</strong> — Engineered with Rust, native Win32 &amp; restraint.<br />如果这个工具帮你的 Windows 11 更干净、更顺手，欢迎点一颗 ⭐ Star 支持。</sub></p>
-
-</div>
+代码采用 [MIT 许可证](./LICENSE)。欢迎通过 [Issues](https://github.com/Hukerr/windeck/issues) 提交可复现的问题，截图前请遮挡设备名称、IP 和个人路径。

@@ -2,20 +2,81 @@
 
 ## Supported Versions
 
-Security fixes and signed releases are provided for the latest release on the `main` branch (`v0.1.x`).
+Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.3, v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
+
+## Defender report
+
+**v0.1.34** — A verification scan of the [public build](https://github.com/Hukerr/windeck/actions/runs/51614950408) on 2026-12-24 detected [`Program:Win32/Contebrew.A!ml`](https://www.microsoft.com/en-us/wdsi/threats/malware-encyclopedia-description?Name=Program%3AWin32%2FContebrew.A!ml&ThreatID=251873) in the installed application file. Defender recorded detection and quarantine events 1116 and 1117. The file was scanned after extraction without running it.
+
+| File scanned | SHA-256 | Result with Defender intelligence 1.467.149.0 |
+| --- | --- | --- |
+| `WinDeck-0.1.34-x64-setup.exe` | `58a924bbe51f3494d3a25eb47e35a7b08dbcf3d288e8491a35a234a5dd878414` | No detection in this scan |
+| `windeck.exe` inside that installer | `36112cf94f850919658ecd7ebfc564fd7a648893c798774936a2b7b3bd79aba9` | Quarantined |
+| `WinDeck-0.1.34-x64-portable.exe` | `c4ed20f243df2f5eaa4213a83c5e4cfa4553cd9634dd7641bcd03a4624f3c306` | No detection in this scan |
+
+The cause is unresolved. Matching hashes establish file identity only. [SmartScreen reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) and Defender malware detections are separate checks.
+
+- **用户处理**　请勿安装或升级到 v0.1.34，保留隔离，不要关闭防护或添加排除项。若已运行，请更新安全情报并进行完整扫描。打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，记录威胁名、受影响的文件名、版本及检测时间。分享截图前遮住用户名和完整路径。
+- **If affected** — Do not install or upgrade to v0.1.34. Keep the file quarantined and protection enabled. Avoid exclusions. If you ran it, update security intelligence and run a full scan. In Windows Security, open **Virus & threat protection → Protection history**. Record the detection name, affected filename, version and time. Redact usernames and private paths.
+- **Maintainers** — Pause distribution while reviewing the affected build. Check the source, dependencies, signing status and provenance. Recheck the final installer, its extracted program and the portable file before distribution. Preserve the original detection record.
+
+### Release checks for v0.2.3
+
+On 2026-12-25, Microsoft Defender (security intelligence 1.467.164.0) reported no threats in the [v0.2.3 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.3) or the extracted application from [build 51774828839](https://github.com/Hukerr/windeck/actions/runs/51774828839). The extracted `windeck.exe` had SHA-256 `5b7f5597edb2a4e7b4220991d75a9388b87b304b0fd59fdbab7124ef15f7253a`. This result applies only to the files checked at the time of the scan.
+
+### Release checks for v0.2.2
+
+On 2026-12-25, Microsoft Defender (security intelligence 1.467.162.0) reported no threats in the [v0.2.2 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.2) or the extracted application from [build 51765901749](https://github.com/Hukerr/windeck/actions/runs/51765901749). The extracted `windeck.exe` had SHA-256 `a7eebaac1dbbabae1ab7f7de3fd53b61298daacdaa8dbb13c4984b0722c5e0a4`. The result applies only to these files at the time of the scan.
+
+### Release checks for v0.2.1
+
+On 2026-12-25, Microsoft Defender (security intelligence 1.467.162.0) reported no threats in the [v0.2.1 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.1) or the extracted application from [build 51754147962](https://github.com/Hukerr/windeck/actions/runs/51754147962). The extracted `windeck.exe` had SHA-256 `e2ebb7be5f0dbaab0848cae1d4fe04ff744bf510024e4b3aa072e5caacc36cea`. The result applies only to these files at the time of the scan.
+
+### Update permissions starting with v0.2.3
+
+The download and the permission to install it are checked separately. An elevated process cannot write or launch the update script. On explicit request it can reopen the same executable on the update page once using the current account’s linked standard token. The new process checks its own privileges and requires new confirmation. This handoff does not use another desktop user’s token. If the handoff is unavailable or script policy prevents installation, the app offers manual steps. The file picker action rechecks the package name, version, path, PE header and SHA-256 before asking Explorer to select it. A failed check cancels the requested exit.
+
+### Release checks and safeguards in v0.2.0
+
+On 2026-12-25, Microsoft Defender (security intelligence 1.467.152.0) reported no threats in the [v0.2.0 installer, portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.0) or the extracted application from [build 51728540703](https://github.com/Hukerr/windeck/actions/runs/51728540703). The extracted `windeck.exe` had SHA-256 `c8ab2de5e169fa7c31289231f42374f33a04d3ace2f32cd4791bbb79094b6607`. These results apply only to the files and scan recorded here. The cause of the earlier detection remains unresolved. Keep previously quarantined files isolated.
+
+- The updater rejects v0.1.34, its staged metadata and the three listed file hashes. It requires the expected Windows package name and checksum manifest from the same official release, rejects downgrades and checks the package again before handoff. In-app installation requires confirmed standard-user privileges, a writable destination for portable updates and a system policy that permits the update script. WinDeck leaves the execution policy unchanged.
+- The Defender panel reads real-time protection status. An explicit administrator request can display excluded paths. WinDeck cannot add or remove exclusions, including via old action history. Previously configured exclusions remain under Windows control.
+- Static inspection does not run the file. An optional Defender scan may quarantine it under Windows policy. A clean result requires explicit success for the requested path and an unchanged SHA-256 before and after scanning. An unfamiliar scanner message, a missing file or a changed file cannot produce a clean result. A rescan preserves previously reported threats in the current report.
 
 ## Privacy & Local-First Guarantee
 
 - **Zero Telemetry & Zero Analytics**: WinDeck does not collect usage statistics, crash telemetry, or advertising identifiers.
-- **No Unsolicited Network Access**: All background monitors default to disabled (`Condvar` idle). Optional network features (update checks, public IP monitor, dual-cloud URL/file inspector) only communicate over HTTPS-443 with strict domain allowlists when explicitly configured or triggered by the user.
+- **Update checks** contact GitHub Releases over HTTPS by default after the main window opens, at most once per selected interval. Disable automatic checks in Settings to use manual checks only. Version 0.2.0 requires a new opt-in for background downloads because older builds saved the same value for a default and a deliberate choice. Downloading alone does not start installation.
+- **Optional services** include the public IP monitor and cloud link and file checks. A VirusTotal file lookup sends the file hash. A cloud link check sends the submitted URL to the configured services.
+- **Weather city lookup** runs only when you choose **Add & locate**, **Locate my city** or **Locate again**. The first-run invitation and **Add offline** make no location request. A lookup connects to `myip.ipip.net/json` over HTTPS, then to `api-ipv4.ip.sb/geoip` if the first result is unusable. Each contacted provider sees your public IP. The native weather command discards the IP and passes only city, region, country and optional approximate coordinates to the widget. There is no periodic location tracking.
+- **Pixel Weather** draws city scenes locally. Typing matches a local city index. Submitting a search sends the query to `geocoding-api.open-meteo.com`. The dashboard layout stores up to eight cities locally, including names, regions, coordinates and the active selection. The dashboard card and floating window request current estimates and hourly forecasts from `api.open-meteo.com` using the selected city’s coordinates, normally refreshing every 15 minutes while visible. Each window caches recently viewed forecasts in memory. A pinned weather window can stay active when WinDeck is in the tray. Its open state and position are saved locally. No device geolocation is requested. Clear all cities or remove the widget to stop requests.
 - **Local Encrypted Secrets**: Optional third-party API keys (e.g., user-supplied `urlscan.io` / `VirusTotal` keys) are encrypted at rest via Windows DPAPI (`CryptProtectData`), stored only in the local SQLite database, and excluded from configuration exports.
-- **Auditable & Reversible Mutations**: System changes execute exclusively through allowlisted typed actions with before/after snapshots stored locally in SQLite WAL for one-click rollback.
+- **Desktop app management** reads local uninstall registrations and estimates sizes for recognized caches and logs. Cleanup rechecks selected folders against built-in rules and skips reparse points. Uninstall rechecks the selected registration and runs WinGet with the exact product code and scope. WinGet may contact its package source and launch the vendor's uninstaller.
+- **Disk usage** reads local filesystem metadata on demand. Large files and category matches are for inspection only. Cache cleanup checks the selected drive and reviewed paths against built-in rules, including a second path check in the elevated helper for system caches. The Recycle Bin requires a separate confirmation for the selected drive. A confirmed folder can change between review and deletion, so close affected apps before proceeding.
+- **Action history and rollback** use local SQLite storage. The app records selected paths or installation details for cleanup and uninstall. These operations require separate confirmations and cannot be rolled back. Reversible actions retain snapshots for rollback.
 
 ## Code Signing Policy
 
-- Official binary releases built on GitHub-hosted runners are intended to be signed through SignPath Foundation.
+- The release workflow builds candidates on GitHub-hosted runners. SignPath requires project approval and credentials. Configure signing for the installed application itself as well as the installer and portable file. Signing establishes publisher identity and file integrity.
 - **Committers, Reviewers, and Approvers**: Repository maintainer [@Hukerr](https://github.com/Hukerr).
 - No third-party proprietary binaries or kernel drivers (such as WinRing0) are bundled or signed.
+
+## Windows release checks
+
+Use a trusted, isolated Windows machine with Defender in normal mode, real-time protection, a readable Defender operational log, security intelligence updated in the last 48 hours, PowerShell 7.3+ and 7-Zip in Program Files. Use staging copies of the two final, versioned files. Defender may quarantine files. The script never launches a candidate or changes protection settings.
+
+```powershell
+# Check a signed candidate against its existing SHA256SUMS.txt.
+pwsh -NoProfile -File ./scripts/Test-WindowsRelease.ps1 -Directory ./dist-signed -RequireSigned
+
+# Review a build-only candidate locally. Write a missing manifest after successful scans.
+pwsh -NoProfile -File ./scripts/Test-WindowsRelease.ps1 -Directory ./dist-unsigned -WriteManifest
+```
+
+The version defaults to `package.json`. All three scans must report a clean result. The script also checks for matching Defender events, missing files, changed hashes and invalid signatures. It stops on unknown scanner output, including unsupported localizations. An unresolved detection still requires review even if a later scan passes.
+
+The build-only workflow produces **unverified** artifacts. A manual release needs a separate review of the final files. Automated release uploads require the release signing policy, matching valid signing certificates on all three executables, a matching manifest and a successful Defender check of the same artifact ID. The default hosted [Windows image](https://github.com/actions/runner-images/blob/main/images/windows/scripts/build/Configure-WindowsDefender.ps1) can have Defender disabled. For automated uploads, set `WINDECK_SCAN_RUNNER` to the label of a trusted, isolated Windows runner with active protection. A missing or inactive scanner blocks the upload.
 
 ## Reporting a Vulnerability
 
