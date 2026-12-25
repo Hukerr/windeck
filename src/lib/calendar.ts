@@ -372,7 +372,7 @@ function getOfficialHolidayStatus(date: Date): CalendarHolidayStatus | null {
   };
 }
 
-function getFestivalLabels(date: Date, lunar: LunarDateInfo): string[] {
+export function getFestivalLabels(date: Date, lunar = getLunarDate(date)): string[] {
   return uniqueLabels([...getSolarFestivalLabels(date), ...getLunarFestivalLabels(date, lunar)]);
 }
 

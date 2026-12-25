@@ -39,6 +39,12 @@
   } from '../lib/types';
 
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
+  const en = $derived(appStore.settings.language === 'en-US');
+  const decorationOptions = [
+    { id: 'auto', zh: '四季与节日', en: 'Seasons & holidays' },
+    { id: 'seasons', zh: '仅四季', en: 'Seasons only' },
+    { id: 'off', zh: '关闭', en: 'Off' },
+  ] as const;
   let backupBusy = $state(false);
   let fileInputEl = $state<HTMLInputElement | null>(null);
 
@@ -1057,6 +1063,33 @@
           <div class="mt-0.5 text-[11px] text-ink-subtle">{t.desc}</div>
         </button>
       {/each}
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4" data-no-i18n>
+      <div class="min-w-48 flex-1 space-y-1">
+        <div class="flex items-center gap-2 text-[13px] font-semibold text-ink">
+          {en ? 'Seasonal decorations' : '季节装扮'}
+          {#if appStore.decoration}
+            <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+              <span class="size-2.5 rounded-full border border-border" style:background={appStore.decoration.light}></span>
+              {en ? appStore.decoration.en : appStore.decoration.zh}
+            </span>
+          {/if}
+        </div>
+        <p class="text-[12px] text-ink-subtle">
+          {en ? 'Follows the PC date across the app, widgets and floating windows.' : '按本机日期自动切换，同步到各页面、组件和悬浮窗。'}
+        </p>
+      </div>
+      <div role="group" aria-label={en ? 'Seasonal decorations' : '季节装扮'} class="wd-seg flex flex-wrap gap-0.5 rounded-xl p-1">
+        {#each decorationOptions as option}
+          {@const active = appStore.settings.decorationMode === option.id}
+          <button type="button" aria-pressed={active}
+            class="cursor-pointer rounded-lg px-3 py-1.5 text-[12px] {active ? 'wd-seg-active text-ink font-semibold' : 'text-ink-muted hover:text-ink'}"
+            onclick={() => !active && patch({ decorationMode: option.id })}>
+            {en ? option.en : option.zh}
+          </button>
+        {/each}
+      </div>
     </div>
 
     <div class="grid grid-cols-1 gap-4 border-t border-border pt-4 lg:grid-cols-2">

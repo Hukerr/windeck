@@ -1,5 +1,6 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { api, formatApiError, isTauriRuntime } from '../api';
+import { decorationFor } from '../seasonal';
 import { getModuleMeta, MODULES } from '../catalog';
 import { applyAppLanguage, destroyI18n, normalizeLanguage } from '../i18n';
 import {
@@ -56,6 +57,7 @@ export interface ToastItem {
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   glassTint: 'dusk',
+  decorationMode: 'auto',
   windowBackdrop: 'acrylic',
   uiMode: 'simple',
   language: 'zh-CN',
@@ -96,6 +98,8 @@ class AppStore {
 
   overview = $state<SystemOverview | null>(null);
   settings = $state<AppSettings>({ ...DEFAULT_SETTINGS });
+  today = $state.raw(new Date());
+  decoration = $derived(decorationFor(this.today, this.settings.decorationMode));
   elevation = $state<ElevationStatus>({ ...DEFAULT_ELEVATION });
   actions = $state<ActionSpec[]>([]);
   audits = $state<AuditEntry[]>([]);

@@ -16,7 +16,9 @@ use parking_lot::Mutex;
 
 use crate::core::error::{AppError, AppResult};
 use crate::core::store::Store;
-use crate::core::types::{FloatBallConfig, FloatBallStatus, FloatBallTelemetry, IpGuardSnapshot};
+use crate::core::types::{
+    AppSettings, DecorationMode, FloatBallConfig, FloatBallStatus, FloatBallTelemetry, IpGuardSnapshot,
+};
 
 pub const FLOAT_BALL_CONFIG_KEY: &str = "float_ball_config";
 
@@ -892,6 +894,7 @@ fn blend_thermometer(
 }
 
 pub struct RenderOptions<'a> {
+    pub glass_tint: Option<u32>,
     pub style: &'a str,
     pub show_ip: bool,
     pub light: bool,
@@ -1006,6 +1009,10 @@ fn render_widget_into(buf: &mut [u8], width: i32, height: i32, opts: &RenderOpti
         )
     };
 
+    let bg_top = match opts.glass_tint {
+        Some(rgb) => bg_top.lerp(Rgba::from_hex(rgb, bg_top.a), if light { 0.14 } else { 0.19 }),
+        None => bg_top,
+    };
     let w_usize = width as usize;
     for y in 0..height {
         let py = (y as f32 + 0.5) * inv_scale;
@@ -2341,7 +2348,7 @@ mod win_window {
                 "light" => true,
                 "dark" => false,
                 _ => {
-                    let app_theme = self.shared.app_theme.lock().clone();
+                    let app_theme = self.shared.app_theme.lock().theme.clone();
                     match app_theme.as_str() {
                         "light" => true,
                         "dark" => false,
@@ -2587,6 +2594,7 @@ mod win_window {
             let (flash, ip_flash) = self.active_flash_strengths(hwnd);
             let light = self.resolve_is_light();
             let opts = RenderOptions {
+                glass_tint: self.shared.app_theme.lock().tint(chrono::Local::now().date_naive()),
                 style: &self.config.style,
                 show_ip: self.config.show_ip,
                 light,
@@ -3670,7 +3678,7 @@ struct SharedState {
     config: Mutex<FloatBallConfig>,
     telemetry: Mutex<FloatBallTelemetry>,
     ip_snapshot: Mutex<IpGuardSnapshot>,
-    app_theme: Mutex<String>,
+    app_theme: Mutex<GlassAppearance>,
     callback: Mutex<Option<FloatBallCallback>>,
     running: AtomicBool,
     stop_requested: AtomicBool,
@@ -3678,6 +3686,37 @@ struct SharedState {
     nvme_temp_available: AtomicBool,
     #[cfg(windows)]
     hwnd: Mutex<Option<isize>>,
+}
+
+// The native floating monitor can outlive both WebViews. Keep a small calendar in
+// memory and fall back to the local season on tray-only starts or after a long sleep.
+struct GlassAppearance {
+    theme: String,
+    mode: DecorationMode,
+    calendar: Option<(chrono::NaiveDate, [u32; 32])>,
+}
+
+impl GlassAppearance {
+    fn tint(&self, date: chrono::NaiveDate) -> Option<u32> {
+        use chrono::Datelike;
+        if self.mode == DecorationMode::Off {
+            return None;
+        }
+        if self.mode == DecorationMode::Auto {
+            if let Some((start, colors)) = &self.calendar {
+                let index = (date - *start).num_days();
+                if (0..32).contains(&index) {
+                    return Some(colors[index as usize]);
+                }
+            }
+        }
+        Some(match date.month() {
+            3..=5 => 0x62CBAB,
+            6..=8 => 0x34C9D3,
+            9..=11 => 0xEC9250,
+            _ => 0x80BDF3,
+        })
+    }
 }
 
 pub struct FloatBallManager {
@@ -3689,7 +3728,7 @@ pub struct FloatBallManager {
 impl FloatBallManager {
     pub fn new(
         store: Arc<Store>,
-        initial_app_theme: String,
+        settings: AppSettings,
         initial_ip: IpGuardSnapshot,
     ) -> Arc<Self> {
         let cfg = load_config(&store);
@@ -3699,7 +3738,11 @@ impl FloatBallManager {
                 config: Mutex::new(cfg),
                 telemetry: Mutex::new(FloatBallTelemetry::default()),
                 ip_snapshot: Mutex::new(initial_ip),
-                app_theme: Mutex::new(initial_app_theme),
+                app_theme: Mutex::new(GlassAppearance {
+                    theme: settings.theme,
+                    mode: settings.decoration_mode,
+                    calendar: None,
+                }),
                 callback: Mutex::new(None),
                 running: AtomicBool::new(false),
                 stop_requested: AtomicBool::new(false),
@@ -3725,8 +3768,16 @@ impl FloatBallManager {
         self.shared.config.lock().clone()
     }
 
-    pub fn sync_app_theme(&self, theme: &str) {
-        *self.shared.app_theme.lock() = theme.to_string();
+    pub fn sync_glass_tints(&self, start: chrono::NaiveDate, tints: [u32; 32]) {
+        self.shared.app_theme.lock().calendar = Some((start, tints));
+    }
+
+    pub fn sync_app_theme(&self, settings: &AppSettings) {
+        {
+            let mut appearance = self.shared.app_theme.lock();
+            appearance.theme.clone_from(&settings.theme);
+            appearance.mode = settings.decoration_mode;
+        }
         #[cfg(windows)]
         win_window::post_hwnd(&self.shared, win_window::MSG_APPLY_CONFIG);
     }
@@ -4129,6 +4180,7 @@ mod tests {
         };
         for s in [2.0_f32, 3.0_f32] {
             let (w, h, buf) = render_widget_bgra(&RenderOptions {
+                glass_tint: None,
                 style: "capsule",
                 show_ip: true,
                 light: false,
@@ -4168,6 +4220,27 @@ mod tests {
         );
         assert_eq!(rx, -6 - (258 - 14));
         assert_eq!(ry, 1040 - 6 - (78 - 18));
+    }
+
+    #[test]
+    fn native_glass_respects_mode_and_calendar_rollover() {
+        let christmas = chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        let mut colors = [0x80BDF3; 32];
+        colors[0] = 0x42CBA3;
+        let mut appearance = GlassAppearance {
+            theme: "dark".into(),
+            mode: DecorationMode::Auto,
+            calendar: Some((christmas, colors)),
+        };
+        assert_eq!(appearance.tint(christmas), Some(0x42CBA3));
+        assert_eq!(appearance.tint(christmas.succ_opt().unwrap()), Some(0x80BDF3));
+        assert_eq!(appearance.tint(christmas.pred_opt().unwrap()), Some(0x80BDF3));
+        let march = chrono::NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+        assert_eq!(appearance.tint(march), Some(0x62CBAB));
+        appearance.mode = DecorationMode::Seasons;
+        assert_eq!(appearance.tint(christmas), Some(0x80BDF3));
+        appearance.mode = DecorationMode::Off;
+        assert_eq!(appearance.tint(christmas), None);
     }
 
     #[test]
@@ -4225,6 +4298,7 @@ mod tests {
 
         for (name, style, show_ip, light, hovered, flash, ip_flash, tel) in cases {
             let (w, h, buf) = render_widget_bgra(&RenderOptions {
+                glass_tint: Some(0x42CBA3),
                 style,
                 show_ip,
                 light,

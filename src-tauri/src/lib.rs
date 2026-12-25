@@ -192,7 +192,7 @@ async fn execute_action(
     }
     let result = exec_res?;
     if result.action_id == "settings.config.import" {
-        weather_window::sync(&app, None);
+        sync_imported_theme(&app);
     }
 
     if is_mem_opt {
@@ -220,9 +220,17 @@ async fn rollback_audit(
     }
     let result = rb_res?;
     if result.action_id == "settings.config.import" {
-        weather_window::sync(&app, None);
+        sync_imported_theme(&app);
     }
     Ok(result)
+}
+
+fn sync_imported_theme(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if let Ok(settings) = state.engine.get_settings() {
+        state.float_ball.sync_app_theme(&settings);
+    }
+    weather_window::sync(app, None);
 }
 
 #[tauri::command]
@@ -249,7 +257,7 @@ fn save_settings(
     settings: AppSettings,
 ) -> AppResult<AppSettings> {
     let saved = state.engine.save_settings(settings)?;
-    state.float_ball.sync_app_theme(&saved.theme);
+    state.float_ball.sync_app_theme(&saved);
     tray::sync_main_window_backdrop(&app, &saved.theme, &saved.window_backdrop);
     tray::sync_tray_language(&app, &saved.language);
     weather_window::sync(&app, None);
@@ -1213,6 +1221,11 @@ fn clear_memory_guard_events(state: State<'_, AppState>) -> AppResult<()> {
 }
 
 #[tauri::command]
+fn sync_glass_tints(state: State<'_, AppState>, start: chrono::NaiveDate, tints: [u32; 32]) {
+    state.float_ball.sync_glass_tints(start, tints);
+}
+
+#[tauri::command]
 async fn get_float_ball_status(state: State<'_, AppState>) -> AppResult<FloatBallStatus> {
     let fb = state.float_ball.clone();
     tauri::async_runtime::spawn_blocking(move || fb.status())
@@ -1842,10 +1855,7 @@ pub fn run() {
                 .map(|_| ())
         }
     });
-    let initial_theme = store
-        .get_settings()
-        .map(|s| s.theme)
-        .unwrap_or_else(|_| "system".into());
+    let initial_settings = store.get_settings().unwrap_or_default();
     let mem_guard = MemoryGuard::new(store.clone(), can_silent_fn, purge_standby_fn);
     let commit_guard = CommitGuard::new(store.clone());
     let cpu_guard = CpuGuard::new(store.clone());
@@ -1854,7 +1864,7 @@ pub fn run() {
     let ip_guard = IpGuard::new(store.clone());
     let codex_monitor = CodexMonitor::new(store.clone());
     let proxy_traffic = ProxyTrafficGuard::new(store.clone());
-    let float_ball = FloatBallManager::new(store, initial_theme, ip_guard.snapshot_only());
+    let float_ball = FloatBallManager::new(store, initial_settings, ip_guard.snapshot_only());
     let health_runner = Arc::new(crate::core::specs::HealthCheckRunner::new());
 
     let state = AppState {
@@ -2148,6 +2158,7 @@ pub fn run() {
             get_memory_guard_status,
             save_memory_guard_config,
             clear_memory_guard_events,
+            sync_glass_tints,
             get_float_ball_status,
             save_float_ball_config,
             reset_float_ball_position,

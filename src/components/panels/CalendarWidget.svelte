@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { appStore } from '../../lib/stores/app.svelte';
+  import SeasonMark from '../SeasonMark.svelte';
+  import { decorationFor } from '../../lib/seasonal';
   import { CalendarDays, ChevronLeft, ChevronRight, MoonStar, PartyPopper, RotateCcw, X } from 'lucide-svelte';
   import {
     getCalendarSummary,
@@ -29,18 +31,11 @@
   const initialDate = new Date();
 
   let { size, title, palette, editing }: Props = $props();
-  let now = $state(initialDate);
+  const now = $derived(appStore.today);
   let calendarDate = $state(new Date(initialDate.getFullYear(), initialDate.getMonth(), 1));
   let selectedDate = $state(new Date(initialDate.getFullYear(), initialDate.getMonth(), initialDate.getDate()));
   let calendarOpen = $state(false);
   let viewMode = $state<CalendarViewMode>('month');
-
-  onMount(() => {
-    const timer = window.setInterval(() => {
-      now = new Date();
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  });
 
   let summary = $derived(getCalendarSummary(now));
   let selectedSummary = $derived(getCalendarSummary(selectedDate));
@@ -48,7 +43,8 @@
   let yearMonths = $derived(
     Array.from({ length: 12 }, (_, month) => new Date(calendarDate.getFullYear(), month, 1)),
   );
-  let isWide = $derived(size === 'lg');
+  const currentMonth = $derived(getMonthGrid(now, now));
+  const selectedLook = $derived(decorationFor(selectedDate, appStore.settings.decorationMode));
   let isCompact = $derived(size === 'sm');
 
   function sameDate(left: Date, right: Date): boolean {
@@ -85,8 +81,8 @@
     return labels ? `${date} · ${labels}` : date;
   }
 
-  function openCalendar(): void {
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  function openCalendar(date = now): void {
+    const today = new Date(date.getFullYear(), date.getMonth(), date.getDate());
     selectedDate = today;
     calendarDate = new Date(today.getFullYear(), today.getMonth(), 1);
     viewMode = 'month';
@@ -171,6 +167,9 @@
       </div>
       <div class="truncate text-[11px] text-ink-subtle">公历 · {summary.gregorianLabel} · {summary.weekday}</div>
     </div>
+    {#if appStore.decoration}
+      <div class="ml-auto shrink-0 self-center"><SeasonMark motif={appStore.decoration.motif} size={isCompact ? 24 : 34} /></div>
+    {/if}
   </div>
 
   <div class="flex flex-wrap items-center gap-1.5 text-[11.5px]">
@@ -208,7 +207,7 @@
     </div>
   {/if}
 
-  <div class="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
+  <div class="order-2 mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
     {#if !isCompact && summary.nextEvent}
       <div class="flex min-w-0 items-center gap-1.5 text-[10.5px]">
         <span class="shrink-0 text-ink-subtle">下个节日</span>
@@ -230,32 +229,34 @@
     </button>
   </div>
 
-  {#if isWide}
-    <div class="border-t border-border pt-2.5">
-      <div class="mb-1.5 grid grid-cols-7 text-center text-[9.5px] text-ink-subtle">
-        {#each WEEKDAYS as weekday}
-          <span>{weekday}</span>
-        {/each}
-      </div>
-      <div class="grid grid-cols-7 gap-y-1 text-center">
-        {#each monthGrid as cell (cell.date.getTime())}
-          <span
-            title={cellTitle(cell)}
-            class="relative mx-auto flex h-6 w-6 items-center justify-center rounded-full text-[10.5px] {cell.isCurrentMonth
-              ? 'text-ink-muted'
-              : 'text-ink-subtle/40'} {cell.isToday ? 'font-semibold text-white' : ''}"
-            style={cell.isToday ? `background:${palette.solid};` : ''}
-          >
-            {cell.day}
-            {#if !cell.isToday && cell.holidayKind === 'rest'}
-              <i class="absolute bottom-0 h-1 w-1 rounded-full bg-ok"></i>
-            {:else if !cell.isToday && cell.holidayKind === 'makeup'}
-              <i class="absolute bottom-0 h-1 w-1 rounded-full bg-warn"></i>
-            {:else if !cell.isToday && cell.festivalLabel}
-              <i class="absolute bottom-0 h-1 w-1 rounded-full bg-accent"></i>
-            {/if}
-          </span>
-        {/each}
+  {#if !isCompact}
+    <div class:stretch={size === 'md'} class="mini-month">
+      <div class="border-t border-border pt-2.5">
+        <div class="mb-1.5 grid grid-cols-7 text-center text-[11px] text-ink-subtle">
+          {#each WEEKDAYS as weekday}
+            <span>{weekday}</span>
+          {/each}
+        </div>
+        <div class="grid grid-cols-7 gap-y-1 text-center">
+          {#each currentMonth as cell (cell.date.getTime())}
+            <button type="button" disabled={editing} aria-label={cellTitle(cell)}
+              onclick={() => openCalendar(cell.date)} title={cellTitle(cell)}
+              class="relative mx-auto flex h-6 w-6 items-center justify-center rounded-full text-[12px] enabled:cursor-pointer hover:bg-accent-soft {cell.isCurrentMonth
+                ? 'text-ink-muted'
+                : 'text-ink-subtle/40'} {cell.isToday ? 'font-semibold text-white' : ''}"
+              style={cell.isToday ? `background:${palette.solid};` : ''}
+            >
+              {cell.day}
+              {#if !cell.isToday && cell.holidayKind === 'rest'}
+                <i class="absolute bottom-0 h-1 w-1 rounded-full bg-ok"></i>
+              {:else if !cell.isToday && cell.holidayKind === 'makeup'}
+                <i class="absolute bottom-0 h-1 w-1 rounded-full bg-warn"></i>
+              {:else if !cell.isToday && cell.festivalLabel}
+                <i class="absolute bottom-0 h-1 w-1 rounded-full bg-accent"></i>
+              {/if}
+            </button>
+          {/each}
+        </div>
       </div>
     </div>
   {/if}
@@ -412,7 +413,10 @@
 
             <aside class="rounded-2xl border border-border bg-panel-alt/55 p-3.5">
               <div class="mb-3 flex items-center justify-between gap-2">
-                <div class="text-[12px] font-semibold text-ink">日期详情</div>
+                <div class="flex items-center gap-2 text-[12px] font-semibold text-ink">
+                  {#if selectedLook}<SeasonMark motif={selectedLook.motif} size={24} />{/if}
+                  日期详情
+                </div>
                 <span class="rounded-full px-2 py-0.5 text-[10px] font-medium {statusStyle(selectedSummary.holiday?.kind ?? null)}">
                   {statusLabel(selectedSummary.holiday?.kind ?? null, selectedDate)}
                 </span>
@@ -514,3 +518,18 @@
     </div>
   </div>
 {/if}
+
+<style>
+  /* If a taller neighbouring widget stretches the row, use the spare room for this month. */
+  .mini-month.stretch {
+    container-type: size;
+    order: 1;
+    flex: 1 0 0;
+    min-height: 0;
+    margin-top: -.75rem;
+  }
+  .mini-month.stretch > div { display: none; }
+  @container (height >= 220px) {
+    .mini-month.stretch > div { display: block; margin-top: .75rem; }
+  }
+</style>

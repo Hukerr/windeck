@@ -608,6 +608,7 @@
           {@const title = w.customTitle || defaultTitleFor(w)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
+            data-widget={w.kind}
             draggable={editing}
             ondragstart={(e) => handleDragStart(e, idx)}
             ondragover={(e) => handleDragOver(e, idx)}

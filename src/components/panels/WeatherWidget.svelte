@@ -89,6 +89,7 @@
   const scenery = $derived(cityScenery(city));
   const scene = $derived({
     scenery,
+    decoration: appStore.decoration,
     ...hourScene(day ?? exampleDay, day ? hour : 22, now, follow ? live?.minute : 0),
     place: city ? `${cityKey(city)}/${day?.date ?? ''}` : 'demo',
   });

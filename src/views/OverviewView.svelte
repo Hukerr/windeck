@@ -588,9 +588,16 @@
 <div class="mx-auto max-w-[1200px] space-y-6">
   <div class="flex flex-wrap items-center justify-between gap-4">
     <div class="min-w-0">
-      <h2 class="text-[29px] font-semibold leading-tight tracking-[-0.025em] text-ink">
-        总览与场景
-      </h2>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 class="text-[29px] font-semibold leading-tight tracking-[-0.025em] text-ink">
+          总览与场景
+        </h2>
+        {#if appStore.decoration}
+          <span class="wd-season-name" data-no-i18n>
+            {appStore.settings.language === 'en-US' ? appStore.decoration.en : appStore.decoration.zh}
+          </span>
+        {/if}
+      </div>
       <div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-muted">
         <span class="inline-flex h-2 w-2 rounded-full {ov ? 'bg-ok' : 'bg-ink-subtle'}"></span>
         {#if ov}

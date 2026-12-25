@@ -2,12 +2,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getCalendarSummary, getClockCalendar, getMonthGrid, shiftCalendarMonth } from '../src/lib/calendar.ts';
+import { decorationFor, glassTints, watchLocalDay } from '../src/lib/seasonal.ts';
 import { clockFace, parseClockFormat } from '../src/lib/weather-clock.ts';
 import { cityIndex } from '../src/lib/weather-cities.ts';
 import { localities, seatAliases } from '../src/lib/weather-localities.ts';
 import { cityScenery } from '../src/lib/weather-scenery.ts';
 import { cityBank } from '../src/lib/weather-landscape.ts';
 import { weatherArt } from '../src/lib/weather-art.ts';
+import { dressBank } from '../src/lib/weather-season.ts';
 import { locateWeatherCity, resolveCityHint } from '../src/lib/weather-location.ts';
 import { animateLife, drawJetty, lakeLife } from '../src/lib/weather-life.ts';
 import {
@@ -561,6 +563,91 @@ test('lakeside sprites stay on the pixel grid and respect weather, darkness and 
   assert.deepEqual(activities, new Set(['fishing', 'rowing', 'cape', 'umbrella', 'snowman', 'ducks', 'lamp', 'quiet']));
 });
 
+test('decorations follow local seasons and actual festivals, independent of days off', () => {
+  const day = (m, d, year = 2026) => new Date(year, m - 1, d, 0, 1);
+  const motif = (...args) => decorationFor(day(...args)).motif;
+  assert.deepEqual([2, 3, 5, 6, 8, 9, 11, 12].map(m => decorationFor(day(m, 16), 'seasons').season),
+    ['winter', 'spring', 'spring', 'summer', 'summer', 'autumn', 'autumn', 'winter']);
+  assert.equal(motif(12, 24), 'christmas');
+  assert.equal(motif(12, 25), 'christmas');
+  assert.equal(motif(12, 26), 'winter');
+  assert.equal(motif(1, 4), 'winter'); // Sunday make-up day
+  assert.equal(motif(1, 2), 'winter'); // Part of a break, not a festival
+  assert.equal(motif(2, 16), 'lantern');
+  assert.equal(motif(2, 17), 'lantern');
+  assert.equal(motif(2, 6, 2027), 'lantern');
+  assert.equal(motif(6, 19), 'boat');
+  assert.equal(motif(9, 25), 'moon');
+  assert.equal(motif(10, 1, 2020), 'moon'); // National Day + Mid-Autumn
+  assert.equal(motif(10, 31), 'pumpkin');
+  assert.equal(motif(5, 10), 'flower');
+  assert.equal(decorationFor(day(12, 25), 'seasons').motif, 'winter');
+  assert.equal(decorationFor(day(12, 25), 'off'), null);
+  for (let i = 0; i < 1095; i++) {
+    const date = new Date(2025, 0, i + 1, 12);
+    const labels = getCalendarSummary(date).festivals;
+    if (labels.length) assert.ok(labels.includes(decorationFor(date).zh), labels.join(', '));
+  }
+  const tints = glassTints(day(12, 25));
+  assert.equal(tints.length, 32);
+  assert.equal(tints[0], 0x42cba3);
+  assert.equal(tints[1], 0x80bdf3);
+  assert.equal(tints[7], Number.parseInt(decorationFor(day(1, 1, 2027)).light.slice(1), 16));
+});
+
+test('a local midnight, resume and timezone adjustment refresh the theme only once per day change', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: +new Date(2026, 11, 25, 23, 59, 59) });
+  globalThis.window = Object.assign(new EventTarget(), { setTimeout, clearTimeout });
+  globalThis.document = new EventTarget();
+  const changes = [];
+  try {
+    const stop = watchLocalDay(date => changes.push(decorationFor(date).motif));
+    t.mock.timers.tick(1050);
+    assert.deepEqual(changes, ['christmas', 'winter']);
+    t.mock.timers.setTime(+new Date(2027, 0, 1, 10));
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+    assert.deepEqual(changes, ['christmas', 'winter', 'fireworks']);
+    stop();
+    t.mock.timers.tick(86400000);
+    window.dispatchEvent(new Event('pageshow'));
+    assert.equal(changes.length, 3);
+  } finally {
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
+test('every season and festival paints a distinct bank without covering the central skyline', () => {
+  const looks = new Map();
+  for (let i = 0; i < 365; i++) {
+    const look = decorationFor(new Date(2026, 0, i + 1, 12));
+    looks.set(look.motif, look);
+  }
+  assert.equal(looks.size, 17);
+  for (const width of [206, 249, 640]) {
+    for (const [light, snow] of [[0, false], [1, false], [.5, true]]) {
+      const pictures = new Set();
+      for (const look of looks.values()) {
+        const colors = Array(18).fill('#101c3d');
+        const pixels = new Uint8Array(width * 122);
+        const paint = (x, y, w, h, ink) => {
+          assert.ok([x, y, w, h, ink].every(Number.isInteger));
+          assert.ok(x >= -2 && x + w <= width + 2 && y > 65 && y + h <= 122);
+          assert.ok(x + w < width * .25 || x > width * .75);
+          assert.match(colors[ink], /^#[0-9a-f]{6}$/i);
+          for (let j = y; j < y + h; j++) {
+            pixels.fill(ink, j * width + Math.max(0, x), j * width + Math.min(width, x + w));
+          }
+        };
+        dressBank(paint, width, 122, colors, look, light, snow);
+        pictures.add(JSON.stringify([colors, Buffer.from(pixels).toString('base64')]));
+      }
+      assert.equal(pictures.size, looks.size);
+    }
+  }
+});
+
 test('a quiet overcast lake ripples, pauses and resumes without changing the forecast', t => {
   const scene = {
     ...hourScene(exampleDay, 14, { code: 3, daylight: true, temperature: 4 }),
@@ -575,7 +662,7 @@ test('a quiet overcast lake ripples, pauses and resumes without changing the for
   const frames = [];
   const ctx = {
     createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData() {},
+    putImageData(frame) { this.background = frame.data; },
     drawImage() { frames.push([]); },
     fillRect(...rect) { frames.at(-1).push(rect); },
   };
@@ -610,6 +697,18 @@ test('a quiet overcast lake ripples, pauses and resumes without changing the for
   try {
     art = weatherArt(canvas, scene);
     assert.equal(frames.length, 1);
+    const original = ctx.background;
+    const winter = new Date(2026, 11, 25);
+    art.update({ ...scene, decoration: decorationFor(winter) });
+    const christmas = ctx.background;
+    assert.notDeepEqual(christmas.slice(0, 122*250*4), original.slice(0, 122*250*4));
+    assert.notDeepEqual(christmas.slice(122*250*4), original.slice(122*250*4));
+    art.update({ ...scene, decoration: decorationFor(winter) });
+    assert.equal(ctx.background, christmas);
+    art.update({ ...scene, decoration: decorationFor(winter, 'seasons') });
+    assert.notDeepEqual(ctx.background, christmas);
+    art.update({ ...scene, decoration: null });
+    assert.deepEqual(ctx.background, original);
     expectMotion(false);
     art.update({ ...scene, motion: true });
     expectMotion(true);

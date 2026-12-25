@@ -306,7 +306,7 @@ export const MODULES: ModuleMeta[] = [
     shortDesc: '语言切换、托盘销毁 WebView2 策略、UAC 短时授权窗、主题与数据库信息',
     phase: 'Phase 0',
     ready: true,
-    keywords: ['设置', '偏好', '语言', '中英', '中文', '英文', 'language', 'english', 'i18n', '托盘', 'webview', '内存', '主题', '深色', '浅色', '液态玻璃', '透底', '悬浮球', 'uac', '授权窗', '局域网', '更新', '自动更新', '预下载', '提醒', 'update', 'settings'],
+    keywords: ['设置', '偏好', '语言', '中英', '中文', '英文', 'language', 'english', 'i18n', '托盘', 'webview', '内存', '主题', '深色', '浅色', '液态玻璃', '透底', '装扮', '节日', '四季', '季节', 'seasonal', 'decorations', '悬浮球', 'uac', '授权窗', '局域网', '更新', '自动更新', '预下载', '提醒', 'update', 'settings'],
     scatteredEntries: [],
     plannedFeatures: [],
     nativeTools: [],

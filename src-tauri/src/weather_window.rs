@@ -367,6 +367,7 @@ mod tests {
                         await click('.weather-calendar .dismiss');
                         const snapshot = {text:document.body.innerText, time:root?.querySelector('time')?.dateTime,
                           clock, system, calendar:[clockOnly, solar, fits, lunar, year, !calendar()],
+                          season:document.documentElement.dataset.season, motif:document.documentElement.dataset.motif,
                           motion:[initial, toggled, label()],
                           bars:root?.querySelectorAll('.column').length, drag:!!root?.querySelector('.handle'),
                           close:!!root?.querySelector('.close'), shell:!!document.querySelector('.wd-shell')};
@@ -420,6 +421,11 @@ mod tests {
         app.cleanup_before_exit();
         let result: serde_json::Value = serde_json::from_str(&data).unwrap();
         assert_eq!(result["bars"], 24);
+        assert!(matches!(
+            result["season"].as_str(),
+            Some("spring" | "summer" | "autumn" | "winter")
+        ));
+        assert!(result["motif"].as_str().is_some_and(|s| !s.is_empty()));
         assert_eq!(result["system"], serde_json::json!(weather_clock_hour12()));
         assert_eq!(
             result["clock"],

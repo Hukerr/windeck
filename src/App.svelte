@@ -5,6 +5,7 @@
   import CommandPalette from './components/CommandPalette.svelte';
   import DetailBreadcrumb from './components/DetailBreadcrumb.svelte';
   import Sidebar from './components/Sidebar.svelte';
+  import SeasonalTheme from './components/SeasonalTheme.svelte';
   import SkeletonPanel from './components/SkeletonPanel.svelte';
   import ToastHost from './components/ToastHost.svelte';
   import Topbar from './components/Topbar.svelte';
@@ -98,6 +99,7 @@
   });
 </script>
 
+<SeasonalTheme />
 <div class="wd-shell flex h-screen w-screen flex-col overflow-hidden text-ink">
   <div class="flex min-h-0 flex-1 overflow-hidden">
     <Sidebar />

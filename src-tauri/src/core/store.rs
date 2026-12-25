@@ -1254,6 +1254,7 @@ mod tests {
         s.lan_api_enabled = true; // must stay forced off in Phase 0
         s.theme = "dark".to_string();
         s.glass_tint = "invalid".to_string();
+        s.decoration_mode = crate::core::types::DecorationMode::Seasons;
         s.window_backdrop = "bogus".to_string();
         s.update_check_interval_hours = 999;
         let saved = store.save_settings(s).unwrap();
@@ -1262,6 +1263,10 @@ mod tests {
         assert!(!saved.lan_api_enabled);
         assert_eq!(saved.theme, "dark");
         assert_eq!(saved.glass_tint, "dusk");
+        assert_eq!(
+            store.get_settings().unwrap().decoration_mode,
+            crate::core::types::DecorationMode::Seasons
+        );
         assert_eq!(saved.window_backdrop, "acrylic");
         assert_eq!(saved.update_check_interval_hours, 168);
         assert!(store.get_settings().unwrap().background_download_opt_in);
@@ -1270,6 +1275,7 @@ mod tests {
         let legacy = r#"{"theme":"dark","uiMode":"expert","closeToTray":true,"destroyWebviewOnClose":true,"elevationMode":"window","elevationTtlSecs":300,"lanApiEnabled":false,"lanApiPort":17390,"autoCheckUpdates":false}"#;
         let parsed: AppSettings = serde_json::from_str(legacy).unwrap();
         assert_eq!(parsed.glass_tint, "dusk");
+        assert_eq!(parsed.decoration_mode, crate::core::types::DecorationMode::Auto);
         assert_eq!(parsed.window_backdrop, "acrylic");
         assert_eq!(parsed.ui_mode, "expert");
         assert_eq!(parsed.language, "zh-CN");

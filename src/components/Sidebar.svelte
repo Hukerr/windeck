@@ -5,6 +5,8 @@
   import { prefetchView } from '../lib/routes';
   import { appStore } from '../lib/stores/app.svelte';
   import FeatureIcon from './FeatureIcon.svelte';
+  import SeasonLandscape from './SeasonLandscape.svelte';
+  import SeasonMark from './SeasonMark.svelte';
   import WinDeckLogo from './WinDeckLogo.svelte';
 
   let currentLoc = $derived(appStore.currentLocation);
@@ -41,11 +43,14 @@
         v{appStore.overview?.appVersion ?? '0.2.0'}
       </span>
     </div>
+    {#if appStore.decoration}
+      <span class="pointer-events-none ml-auto shrink-0"><SeasonMark motif={appStore.decoration.motif} size={24} /></span>
+    {/if}
   </div>
 
   <!-- 7 Clean Intent-Based Primary Destinations + Collapsible Advanced Drawer -->
-  <nav class="flex-1 overflow-y-auto px-2.5 pb-2" aria-label="主导航">
-    <div class="space-y-1.5">
+  <nav class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-2" aria-label="主导航">
+    <div class="shrink-0 space-y-1.5">
       <!-- 1. Home Workbench -->
       <button
         type="button"
@@ -105,7 +110,7 @@
     </div>
 
     <!-- Collapsible Advanced & Maintenance Drawer (Collapsed by default in Simple Mode) -->
-    <div class="mt-4 border-t border-border/60 pt-2.5">
+    <div class="mt-4 shrink-0 border-t border-border/60 pt-2.5">
       <button
         type="button"
         onclick={() => (appStore.advancedExpanded = !appStore.advancedExpanded)}
@@ -151,6 +156,7 @@
         </div>
       {/if}
     </div>
+    {#if appStore.decoration}<SeasonLandscape look={appStore.decoration} />{/if}
   </nav>
 
   <!-- Pinned Software Settings -->

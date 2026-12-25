@@ -131,6 +131,16 @@ fn default_language() -> String {
     "zh-CN".to_string()
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecorationMode {
+    Seasons,
+    Off,
+    #[default]
+    #[serde(other)]
+    Auto,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
@@ -139,6 +149,7 @@ pub struct AppSettings {
     /// "dusk" | "titanium" | "warm" — dark Liquid Glass ambient tint flavor.
     #[serde(default = "default_glass_tint")]
     pub glass_tint: String,
+    pub decoration_mode: DecorationMode,
     /// "acrylic" | "mica" | "solid" — Windows 11 native DWM window backdrop mode.
     #[serde(default = "default_window_backdrop")]
     pub window_backdrop: String,
@@ -175,6 +186,7 @@ impl Default for AppSettings {
         Self {
             theme: "system".to_string(),
             glass_tint: "dusk".to_string(),
+            decoration_mode: DecorationMode::Auto,
             window_backdrop: "acrylic".to_string(),
             ui_mode: "simple".to_string(),
             language: "zh-CN".to_string(),

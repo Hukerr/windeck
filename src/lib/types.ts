@@ -31,6 +31,7 @@ export type WindowBackdrop = 'acrylic' | 'mica' | 'solid';
 export interface AppSettings {
   theme: 'system' | 'light' | 'dark';
   glassTint: GlassTint;
+  decorationMode: 'auto' | 'seasons' | 'off';
   windowBackdrop: WindowBackdrop;
   uiMode: UiMode;
   language: AppLanguage;

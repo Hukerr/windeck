@@ -4,6 +4,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import WeatherWidget from './components/panels/WeatherWidget.svelte';
   import ToastHost from './components/ToastHost.svelte';
+  import SeasonalTheme from './components/SeasonalTheme.svelte';
   import { api, formatApiError } from './lib/api';
   import { appStore } from './lib/stores/app.svelte';
   import type { DashboardWidgetItem } from './lib/types';
@@ -63,6 +64,7 @@
 
 <svelte:head><title>WinDeck · {english ? 'Pixel Weather' : '像素天气'}</title></svelte:head>
 
+<SeasonalTheme />
 <main>
   {#if widget}
     {@const palette = resolveAccentPalette(widget.accent, 'weather', { isWarm: appStore.settings.glassTint === 'warm', isDark: appStore.resolvedTheme === 'dark' })}

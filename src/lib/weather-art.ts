@@ -1,8 +1,10 @@
 import { animateLife, drawJetty, lakeLife, seeded, type LakeScene } from './weather-life.ts';
 import { cityBank, cityDay, cityNight } from './weather-landscape.ts';
 import type { CityScenery } from './weather-scenery.ts';
+import type { Decoration } from './seasonal.ts';
+import { dressBank } from './weather-season.ts';
 
-type Scene = LakeScene & { scenery?: CityScenery };
+type Scene = LakeScene & { scenery?: CityScenery; decoration?: Decoration | null };
 
 type Frame = Scene & { motion: boolean };
 
@@ -249,6 +251,7 @@ function landscape(width: number, scene: Scene, tick: number) {
   rect(house - 24, horizon - 2, 44, 2, 0);
   for (let x = -23; x < 0; x += 7) rect(house + x, horizon - 1, 1, 3, 0);
   rect(0, horizon, width, 1, 0);
+  if (scene.decoration) dressBank(rect, width, horizon, colors, scene.decoration, scene.light, snow);
   drawJetty(rect, life, house, horizon);
 
   // Break up the reflected mountains, windows and sky in horizontal bands.
@@ -459,7 +462,8 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Frame) {
   document.addEventListener('visibilitychange', render);
   return {
     update(next: Frame) {
-      if (scene.hour === next.hour && scene.place === next.place && scene.scenery?.seed === next.scenery?.seed && scene.sky === next.sky &&
+      const redress = scene.decoration?.motif !== next.decoration?.motif || scene.decoration?.season !== next.decoration?.season;
+      if (!redress && scene.hour === next.hour && scene.place === next.place && scene.scenery?.seed === next.scenery?.seed && scene.sky === next.sky &&
           scene.cold === next.cold && scene.heavy === next.heavy && scene.phase === next.phase &&
           scene.sunUp === next.sunUp && scene.progress === next.progress &&
           scene.light === next.light && scene.warmth === next.warmth) {
@@ -469,7 +473,7 @@ export function weatherArt(canvas: HTMLCanvasElement, initial: Frame) {
         }
         return;
       }
-      if (lake && next.motion && visible && (next.phase !== scene.phase || next.sky !== scene.sky || next.scenery?.seed !== scene.scenery?.seed)) {
+      if (lake && next.motion && visible && (redress || next.phase !== scene.phase || next.sky !== scene.sky || next.scenery?.seed !== scene.scenery?.seed)) {
         transition = { from: lake.rgba, frame: ctx.createImageData(canvas.width, height), start: performance.now() };
       } else transition = undefined;
       scene = next;

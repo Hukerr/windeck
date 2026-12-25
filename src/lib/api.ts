@@ -449,6 +449,7 @@ export const api = {
   saveMemoryGuardConfig: (config: MemoryGuardConfig) =>
     invoke<MemoryGuardStatus>('save_memory_guard_config', { config }),
   clearMemoryGuardEvents: () => invoke<void>('clear_memory_guard_events'),
+  syncGlassTints: (start: string, tints: number[]) => invoke<void>('sync_glass_tints', { start, tints }),
   getFloatBallStatus: () => invoke<FloatBallStatus>('get_float_ball_status'),
   saveFloatBallConfig: (config: FloatBallConfig) =>
     invoke<FloatBallStatus>('save_float_ball_config', { config }),

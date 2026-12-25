@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { getCalendarSummary, getClockCalendar, getMonthGrid, shiftCalendarMonth, type CalendarMonthDay } from '../../lib/calendar';
   import PixelDigits from './PixelDigits.svelte';
+  import { festivalEnglish } from '../../lib/seasonal';
 
   let { now, en, lake, onClose }: {
     now: Date;
@@ -23,15 +24,7 @@
   const info = $derived(getCalendarSummary(selected));
   const weekdays = $derived(en ? ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] : [...'一二三四五六日']);
   const monthName = (i: number) => en ? new Date(year, i, 1).toLocaleDateString('en-US', { month: 'short' }) : `${i + 1}月`;
-  const festivals: Record<string, string> = {
-    元旦: 'New Year', 情人节: 'Valentine’s Day', 妇女节: 'Women’s Day', 植树节: 'Arbor Day', 愚人节: 'April Fools’ Day',
-    劳动节: 'Labor Day', 青年节: 'Youth Day', 儿童节: 'Children’s Day', 建党节: 'CPC Founding Day', 建军节: 'Army Day',
-    教师节: 'Teachers’ Day', 国庆节: 'National Day', 万圣节: 'Halloween', 平安夜: 'Christmas Eve', 圣诞节: 'Christmas',
-    春节: 'Lunar New Year', 元宵节: 'Lantern Festival', 龙抬头: 'Longtaitou', 端午节: 'Dragon Boat Festival', 七夕: 'Qixi',
-    中元节: 'Ghost Festival', 中秋节: 'Mid-Autumn', 重阳节: 'Double Ninth', 腊八节: 'Laba', 小年: 'Little New Year',
-    母亲节: 'Mother’s Day', 父亲节: 'Father’s Day', 感恩节: 'Thanksgiving', 除夕: 'Lunar New Year’s Eve', 清明节: 'Qingming',
-  };
-  const translate = (name: string) => en ? name.split('·').map(s => festivals[s.trim()] ?? s).join(' · ') : name;
+  const translate = (name: string) => en ? festivalEnglish(name) : name;
   const event = $derived.by(() => {
     const holiday = info.holiday;
     const names = info.festivals.map(translate);
