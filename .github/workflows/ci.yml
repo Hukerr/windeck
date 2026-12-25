@@ -40,6 +40,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Test scan verdicts
+        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs
+
       - name: Test release safeguards
         shell: pwsh
         run: ./tests/windows-release.test.ps1

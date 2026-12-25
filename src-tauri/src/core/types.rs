@@ -162,9 +162,9 @@ pub struct AppSettings {
     /// Quiet low-frequency check for GitHub Releases on window open (cooldown-gated, default true).
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
-    /// Quietly pre-download & SHA-256 verify the recommended release asset in the background (default true).
-    #[serde(default = "default_true")]
-    pub auto_predownload_updates: bool,
+    /// New opt-in key: older builds saved an implicit true for autoPredownloadUpdates.
+    #[serde(default)]
+    pub background_download_opt_in: bool,
     /// Minimum hours between silent automatic update checks (24..=168, default 24).
     #[serde(default = "default_update_check_interval_hours")]
     pub update_check_interval_hours: u32,
@@ -185,7 +185,7 @@ impl Default for AppSettings {
             lan_api_enabled: false,
             lan_api_port: 17390,
             auto_check_updates: true,
-            auto_predownload_updates: true,
+            background_download_opt_in: false,
             update_check_interval_hours: 24,
         }
     }
@@ -339,6 +339,7 @@ pub enum NativeToolId {
     SoundSettings,
     DisplaySettings,
     WindowsUpdate,
+    WindowsSecurity,
     BluetoothSettings,
     InstalledApps,
     InputLanguages,
@@ -793,7 +794,9 @@ pub enum ElevatedCommand {
         thumbprint: Option<String>,
         cert_base64: Option<String>,
     },
-    /// Module G: Apply a strictly whitelisted security / update / Defender exclusion setting.
+    /// Read Defender real-time protection and exclusion paths on explicit request.
+    QueryDefender,
+    /// Module G: Apply a strictly whitelisted security / update setting.
     SetSecurityPolicy {
         key: String,
         value: serde_json::Value,
@@ -3280,16 +3283,6 @@ pub struct CargoJobsStatus {
     pub current_jobs: Option<u32>,
     pub logical_cores: u32,
     pub recommended_jobs: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecommendedDefenderExclusion {
-    pub id: String,
-    pub label: String,
-    pub desc: String,
-    pub path: String,
-    pub already_excluded: bool,
 }
 
 // ==================== Cursor Clip Guard & Unlocker ====================

@@ -266,7 +266,7 @@ export const MODULES: ModuleMeta[] = [
     group: 'advanced',
     code: 'G',
     label: '安全与更新策略',
-    shortDesc: 'UAC、暂停更新、Defender 排除、AI/Bing/广告去噪、证书拦截与隐私',
+    shortDesc: 'UAC、暂停更新、Defender 状态、AI/Bing/广告去噪、证书拦截与隐私',
     phase: 'Phase 3',
     ready: true,
     keywords: ['安全', '更新', 'update', 'uac', 'defender', '排除目录', '证书', '拦截', '流氓软件', '签名', '锁屏', '密码', '隐私', 'bing', 'copilot', 'recall', '遥测', '广告', '去噪', '勿扰', '组策略'],
@@ -274,7 +274,7 @@ export const MODULES: ModuleMeta[] = [
     plannedFeatures: [
       { title: '登录与锁屏策略', detail: '唤醒后免密/锁屏超时与屏幕保护集中管理', risk: 'elevated' },
       { title: 'Windows 更新策略控制', detail: '暂停更新、活跃时间设置、禁止更新后无人值守自动重启', risk: 'high' },
-      { title: 'Defender 排除目录管理', detail: '快速添加/移除代码仓库与编译缓存目录，降低编译 IO 开销', risk: 'high' },
+      { title: 'Microsoft Defender 防护状态', detail: '查看实时防护状态，按需只读查看排除项', risk: 'safe' },
       { title: '隐私与通知勿扰开关', detail: '专注助手、剪贴板历史、开始菜单与锁屏推荐开关', risk: 'safe' },
     ],
     nativeTools: [
@@ -366,7 +366,7 @@ export const SUB_TOOL_SHORTCUTS: SubToolShortcut[] = [
   { id: 'sub:caches', route: 'hardware', tab: 'caches', label: '应用、国产软件与 AI 缓存', desc: '清理浏览器/IDE/Steam/NVIDIA 缓存，只读查看微信/QQ/Ollama/WSL 体积', keywords: ['缓存', '清理', '垃圾', '微信', 'qq', 'ollama', 'cursor', 'claude', 'steam', 'nvidia', 'chrome', 'vscode'] },
   { id: 'sub:memory', route: 'hardware', tab: 'memory', label: '内存异常守护与泄漏诊断', desc: '提交内存预警、进程增长排行、历史快照与物理内存释放', keywords: ['内存', 'ram', 'commit', 'oom', '内存耗尽', '泄漏', '泄露', '提交', '内存不足', '快照', '释放', 'standby', '备用列表', '卡顿', '悬浮球'] },
   { id: 'sub:cpuguard', route: 'hardware', tab: 'cpu', label: 'CPU 防卡顿守护与真凶诊断', desc: '高负载自动降权留核（ProBalance）、按进程名分组排行、压缩内存透视与 Cargo 并发核数', keywords: ['cpu', '防卡顿', '卡顿', '鼠标卡顿', '卡顿诊断', 'probalance', '亲和性', '留核', 'cargo', '编译', '压缩内存', 'msmpeng'] },
-  { id: 'sub:defender', route: 'security', tab: 'defender', label: 'Defender 编译目录白名单', desc: '一键添加 .cargo / .rustup / pnpm 等开发目录排除项，减轻杀毒扫盘卡顿', keywords: ['defender', '杀毒', '白名单', '排除目录', 'msmpeng', '编译', 'cargo'] },
+  { id: 'sub:defender', route: 'security', tab: 'defender', label: 'Microsoft Defender 防护状态', desc: '查看实时防护状态，按需只读查看排除项', keywords: ['defender', '杀毒', '白名单', '排除目录', 'msmpeng', '隔离', '防护'] },
   { id: 'sub:filelock', route: 'toolbox', tab: 'filelock', label: '文件占用解除 (File Locksmith)', desc: '删文件提示“正在使用”时，秒查占用进程并一键解锁', keywords: ['占用', '解锁', '删不掉', 'locksmith', '文件锁'] },
   { id: 'sub:windows', route: 'toolbox', tab: 'windows', label: '窗口置顶与透明度管理', desc: '一键置顶、调透明、居中改尺寸、无边框全屏、鼠标穿透与隐藏', keywords: ['窗口', '置顶', '透明', '无边框', '穿透', '隐藏'] },
   { id: 'sub:cursor', route: 'toolbox', tab: 'cursor', label: '鼠标锁定抓凶与解锁 (ClipCursor)', desc: '后台蹲守抓出把鼠标框在小范围的进程/窗口，支持全局紧急热键、自动解锁与尺寸快查', keywords: ['鼠标', '光标', '锁定', '框住', '范围', '限制', 'clipcursor', '解锁', '1280', '720', '抓凶', '指针'] },

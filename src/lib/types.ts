@@ -41,7 +41,7 @@ export interface AppSettings {
   lanApiEnabled: boolean;
   lanApiPort: number;
   autoCheckUpdates: boolean;
-  autoPredownloadUpdates: boolean;
+  backgroundDownloadOptIn: boolean;
   updateCheckIntervalHours: number;
 }
 
@@ -166,6 +166,7 @@ export type NativeToolId =
   | 'sound_settings'
   | 'display_settings'
   | 'windows_update'
+  | 'windows_security'
   | 'bluetooth_settings'
   | 'installed_apps'
   | 'input_languages'
@@ -2097,14 +2098,6 @@ export interface CargoJobsStatus {
   currentJobs: number | null;
   logicalCores: number;
   recommendedJobs: number;
-}
-
-export interface RecommendedDefenderExclusion {
-  id: string;
-  label: string;
-  desc: string;
-  path: string;
-  alreadyExcluded: boolean;
 }
 
 // ==================== Cursor Clip Guard & Unlocker ====================

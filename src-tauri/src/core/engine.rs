@@ -472,10 +472,7 @@ impl ActionEngine {
     }
 
     pub fn query_defender_elevated(&self) -> AppResult<DefenderInfo> {
-        let val = self.elevated.execute(ElevatedCommand::SetSecurityPolicy {
-            key: "defender_list".into(),
-            value: serde_json::json!({}),
-        })?;
+        let val = self.elevated.execute(ElevatedCommand::QueryDefender)?;
         Ok(serde_json::from_value(val)?)
     }
 
@@ -842,8 +839,9 @@ impl ActionEngine {
     pub fn scan_file_defender_now(
         &self,
         path: &str,
+        expected_sha256: &str,
     ) -> crate::core::types::FileDefenderScanResult {
-        crate::core::link_inspector::scan_file_with_defender(path)
+        crate::core::link_inspector::scan_file_with_defender(path, expected_sha256)
     }
 
     pub fn list_inspector_history(&self) -> Vec<crate::core::types::InspectorHistoryItem> {
@@ -935,6 +933,17 @@ mod tests {
         let audits = engine.list_audits(10, None, None).unwrap();
         assert_eq!(audits.len(), 1);
         assert!(audits[0].elevated);
+    }
+
+    #[test]
+    fn previous_defender_action_cannot_execute_or_replay() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = ActionEngine::new(store, Arc::new(MockElevated));
+        // Execution and snapshot rollback both resolve handlers via get_handler.
+        assert!(matches!(
+            engine.get_handler("security.defender.exclusion"),
+            Err(AppError::UnknownAction(_))
+        ));
     }
 
     #[test]

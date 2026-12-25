@@ -101,7 +101,7 @@
     if (!appStore.settings.autoCheckUpdates) return '仅手动检查';
     const h = appStore.settings.updateCheckIntervalHours || 24;
     const freq = h <= 24 ? '每天 1 次' : h <= 72 ? '每 3 天' : '每周 1 次';
-    return appStore.settings.autoPredownloadUpdates
+    return appStore.settings.backgroundDownloadOptIn
       ? `${freq} · 后台预下载`
       : `${freq} · 仅提醒`;
   });
@@ -445,9 +445,10 @@
         <p class="text-[12px] text-ink-subtle">
           {installMode === 'nsis'
             ? '安装版会在原目录更新并自动重启 WinDeck，保留设置和快捷方式。仅下载不会安装。'
-            : isSimple
-              ? '点一下自动完成「应用内下载 → SHA-256 安全校验 → 备份旧程序并替换重启」，本地配置与多屏存档完整保留。'
-              : '原生 WinHTTP 白名单流式下载（自动遵循系统代理）、纯 Rust SHA-256 常量时间校验与 PE 头验证；原生 Rust 进程退出约 1 秒后自动替换并重启回本页。'}
+            : '便携版更新会核对文件完整性、备份旧程序并重启。仅下载不会安装。'}
+        </p>
+        <p class="text-[12px] text-ink-subtle">
+          更新需要普通用户权限。如果系统策略不允许，WinDeck 会停止更新并保留原有策略。
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -529,24 +530,24 @@
 
           <div class="flex items-center justify-between gap-4 border-t border-border/70 pt-2.5">
             <div>
-              <div class="text-[12px] font-medium text-ink">后台静默预下载并校验（推荐）</div>
+              <div class="text-[12px] font-medium text-ink">后台预下载并校验</div>
               <div class="text-[11px] text-ink-subtle">
-                发现新版后在后台下载并校验文件。点击「立即更新并重启」才会应用更新。
+                默认只提醒。开启后会在后台下载并校验更新包，安装前仍需你确认。
               </div>
             </div>
             <button
               type="button"
               role="switch"
-              aria-checked={appStore.settings.autoPredownloadUpdates}
-              aria-label="后台静默预下载并校验"
+              aria-checked={appStore.settings.backgroundDownloadOptIn}
+              aria-label="后台预下载并校验"
               onclick={() =>
-                patch({ autoPredownloadUpdates: !appStore.settings.autoPredownloadUpdates })}
-              class="relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full transition-colors cursor-pointer {appStore.settings.autoPredownloadUpdates
+                patch({ backgroundDownloadOptIn: !appStore.settings.backgroundDownloadOptIn })}
+              class="relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full transition-colors cursor-pointer {appStore.settings.backgroundDownloadOptIn
                 ? 'bg-accent'
                 : 'bg-border-strong'}"
             >
               <span
-                class="inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform {appStore.settings.autoPredownloadUpdates
+                class="inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform {appStore.settings.backgroundDownloadOptIn
                   ? 'translate-x-5'
                   : 'translate-x-0.5'}"
               ></span>

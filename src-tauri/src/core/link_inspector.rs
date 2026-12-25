@@ -2857,14 +2857,75 @@ fn translate_sig_status(status: &str) -> String {
     }
 }
 
-pub fn scan_file_with_defender(raw_path: &str) -> FileDefenderScanResult {
+// A successful exit may also mean that Defender remediated a detection.
+// Require an explicit result for the requested path and unchanged file contents.
+fn defender_scan_result(
+    code: i32,
+    output: &str,
+    path: &str,
+    unchanged: bool,
+    elapsed_ms: u64,
+) -> FileDefenderScanResult {
+    let expected = format!("Scanning {path} found no threats.");
+    let mut clear = false;
+    let mut detected = false;
+    let mut unexpected = false;
+    let mut names = Vec::new();
+    for line in output.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        if line.eq_ignore_ascii_case(&expected) {
+            clear = true;
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("threat") || line.starts_with("威胁") {
+            if let Some((_, name)) = line.split_once([':', '：']) {
+                let name = name.trim();
+                if !name.is_empty() && !names.iter().any(|n| n == name) {
+                    names.push(name.to_owned());
+                }
+            }
+            detected = true;
+        } else if lower.starts_with("cleaning started")
+            || (lower.starts_with("scanning ")
+                && lower.rsplit_once(" found ").is_some_and(|(_, tail)| {
+                    tail.split_whitespace()
+                        .next()
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .is_some_and(|n| n > 0)
+                        && tail.contains("threat")
+                }))
+        {
+            detected = true;
+        } else if !matches!(lower.as_str(), "scan starting..." | "scan finished.") {
+            unexpected = true;
+        }
+    }
+
+    let (status, message) = if detected {
+        ("threat", "Defender 报告了威胁或处置操作。请勿运行文件，请查看 Windows 安全中心的保护历史记录。")
+    } else if !unchanged {
+        ("error", "扫描期间文件发生变化、不可读或已被隔离。请勿运行，请查看保护历史记录。")
+    } else if code == 0 && clear && !unexpected {
+        ("clean", "本次 Defender 扫描未发现已知威胁。")
+    } else {
+        ("error", "无法确认 Defender 的扫描结果。请勿运行文件，请查看 Windows 安全中心的保护历史记录。")
+    };
+    FileDefenderScanResult {
+        status: status.into(),
+        message: message.into(),
+        threat_names: names,
+        elapsed_ms,
+    }
+}
+
+pub fn scan_file_with_defender(raw_path: &str, expected_sha256: &str) -> FileDefenderScanResult {
     let started = Instant::now();
     let clean = raw_path.trim().trim_matches('"');
     let p = Path::new(clean);
-    if !p.is_file() {
+    if !p.is_file() || !sha256_file_hex(p).is_ok_and(|h| h == expected_sha256) {
         return FileDefenderScanResult {
             status: "error".into(),
-            message: "目标文件不存在或不是常规文件".into(),
+            message: "目标文件已变化或不可读。请先核对文件及保护历史记录。".into(),
             threat_names: Vec::new(),
             elapsed_ms: 0,
         };
@@ -2891,18 +2952,11 @@ pub fn scan_file_with_defender(raw_path: &str) -> FileDefenderScanResult {
         };
 
         let mut cmd = Command::new(&mpcmd);
-        cmd.args([
-            "-Scan",
-            "-ScanType",
-            "3",
-            "-DisableRemediation",
-            "-File",
-            clean,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.args(["-Scan", "-ScanType", "3", "-File", clean])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 
         match cmd.output() {
             Ok(out) => {
@@ -2910,53 +2964,14 @@ pub fn scan_file_with_defender(raw_path: &str) -> FileDefenderScanResult {
                 let stdout = crate::core::win_util::decode_oem(&out.stdout);
                 let stderr = crate::core::win_util::decode_oem(&out.stderr);
                 let combined = format!("{stdout}\n{stderr}");
-                let mut threats = Vec::new();
-                for line in combined.lines() {
-                    let t = line.trim();
-                    if let Some((_, rest)) = t.split_once("Threat") {
-                        if let Some((_, name)) = rest.split_once(':') {
-                            let n = name.trim();
-                            if !n.is_empty() && !threats.iter().any(|x| x == n) {
-                                threats.push(n.to_string());
-                            }
-                        }
-                    } else if let Some((_, name)) = t.split_once("威胁") {
-                        let n = name.trim_start_matches([':', '：', ' ']).trim();
-                        if !n.is_empty() && !threats.iter().any(|x| x == n) {
-                            threats.push(n.to_string());
-                        }
-                    }
-                }
-                let elapsed_ms = started.elapsed().as_millis() as u64;
-                if code == 0 {
-                    FileDefenderScanResult {
-                        status: "clean".into(),
-                        message: "Windows 安全中心 (Defender) 单文件扫描未发现已知威胁".into(),
-                        threat_names: Vec::new(),
-                        elapsed_ms,
-                    }
-                } else if code == 2 {
-                    let msg = if threats.is_empty() {
-                        "Windows 安全中心 (Defender) 检测到恶意威胁！切勿打开或运行！".into()
-                    } else {
-                        format!("Windows 安全中心检测到威胁：{}！切勿打开！", threats.join("、"))
-                    };
-                    FileDefenderScanResult {
-                        status: "threat".into(),
-                        message: msg,
-                        threat_names: threats,
-                        elapsed_ms,
-                    }
-                } else {
-                    FileDefenderScanResult {
-                        status: "error".into(),
-                        message: format!(
-                            "Windows Defender 扫描返回状态码 {code}（可能是实时防护未启用或已安装第三方杀软）"
-                        ),
-                        threat_names: Vec::new(),
-                        elapsed_ms,
-                    }
-                }
+                let unchanged = sha256_file_hex(p).is_ok_and(|h| h == expected_sha256);
+                defender_scan_result(
+                    code,
+                    &combined,
+                    clean,
+                    unchanged,
+                    started.elapsed().as_millis() as u64,
+                )
             }
             Err(e) => FileDefenderScanResult {
                 status: "error".into(),
@@ -3345,7 +3360,7 @@ pub fn inspect_local_file(
     // 11. Optional Local Windows Defender Single-File Scan
     let defender = if run_defender {
         emit_progress("file_defender", "正在调用本机 Windows 安全中心单独扫毒…", 82);
-        scan_file_with_defender(clean)
+        scan_file_with_defender(clean, &sha256)
     } else {
         FileDefenderScanResult {
             status: "skipped".into(),
@@ -3369,6 +3384,13 @@ pub fn inspect_local_file(
             detail: defender.message.clone(),
             source: "defender".into(),
         });
+    } else if run_defender {
+        findings.push(InspectorFinding {
+            severity: "warn".into(),
+            title: "未能确认 Defender 扫描结果".into(),
+            detail: defender.message.clone(),
+            source: "defender".into(),
+        });
     }
 
     // 12. Synthesize file verdict
@@ -3383,7 +3405,14 @@ pub fn inspect_local_file(
             "danger".to_string(),
             "高危文件 · 切勿双击打开或运行！".to_string(),
             "检测到严重伪装、恶意宏/脚本、隐藏木马或杀毒引擎报毒信号。".to_string(),
-            "建议立即直接删除该文件（不打开就不会中毒）；切勿启用宏或允许运行。".to_string(),
+            "请勿打开文件、启用宏或解除隔离。请核对来源并查看保护历史记录。".to_string(),
+        )
+    } else if run_defender && defender.status != "clean" {
+        (
+            "warn".to_string(),
+            "未能确认 Defender 扫描结果".to_string(),
+            defender.message.clone(),
+            "请在 Windows 安全中心核对保护历史记录，确认前请勿打开文件。".to_string(),
         )
     } else if has_warn {
         (
@@ -3394,21 +3423,21 @@ pub fn inspect_local_file(
             } else {
                 "检测到无签名可执行文件、外链或轻度可疑标记，请先与发送者二次确认。".to_string()
             },
-            "如果还不放心，可点击「用 Windows 安全中心扫毒」进一步复核，确认来源可信后再打开。".to_string(),
+            "请核实来源和风险提示。使用 Defender 复查时，系统可能隔离文件。".to_string(),
         )
     } else if has_clean_av {
         (
             "safe".to_string(),
             "静态体检与查毒未见异常".to_string(),
             "文件格式与后缀一致，未发现伪装、宏代码或暗链，查毒引擎均未报毒。".to_string(),
-            "本次查验全程只读、未运行文件、也未上传你的原文件；陌生附件仍请保持基本警惕。".to_string(),
+            "WinDeck 没有运行该文件。扫描未发现威胁也不能保证文件安全，请核实来源。".to_string(),
         )
     } else {
         (
             "unknown".to_string(),
             "本地静态初筛未见伪装（尚未命中云端样本库）".to_string(),
-            "文件格式正常、未见宏或假后缀；可点击「用 Windows 安全中心扫毒」或配置 VirusTotal 密钥复查指纹。".to_string(),
-            "原文件全程保存在你本地，未上传至任何第三方服务器。".to_string(),
+            "初筛未发现明显伪装。可用 Defender 扫描文件，或配置 VirusTotal 密钥查询指纹。".to_string(),
+            "请核实文件来源。使用 Defender 扫描时，系统可能隔离文件。".to_string(),
         )
     };
 
@@ -3464,6 +3493,43 @@ pub fn inspect_local_file(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn defender_clean_requires_explicit_success_on_the_same_file() {
+        let path = r"C:\tests\file.txt";
+        let output = format!("Scan starting...\r\nScan finished.\r\nScanning {path} found no threats.\r\n");
+        let classify = |code, text: &str, same| defender_scan_result(code, text, path, same, 1).status;
+        assert_eq!(classify(0, &output, true), "clean");
+        assert_eq!(classify(0, &output, false), "error");
+        assert_eq!(classify(0, "", true), "error");
+        assert_eq!(classify(0, "Scan finished.", true), "error");
+        assert_eq!(classify(0, &output.replace("file.txt", "other.txt"), true), "error");
+        assert_eq!(classify(0, &format!("{output}Scan failed"), true), "error");
+        assert_eq!(classify(2, &output, true), "error");
+        assert_eq!(classify(0, &format!("{output}Cleaning started..."), false), "threat");
+        assert_eq!(classify(0, "Scanning example found 1 threats.", true), "threat");
+        assert_eq!(classify(0, "威胁：测试结果", false), "threat");
+        let result = defender_scan_result(2, "Threat : Test\nThreat : Test", path, true, 5);
+        assert_eq!(result.status, "threat");
+        assert_eq!(result.threat_names, ["Test"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "scans only a generated plain-text sample with local Microsoft Defender"]
+    fn defender_plain_text_integration() {
+        let file = std::env::temp_dir().join(format!("wd inspect {}.txt", Uuid::new_v4()));
+        fs::write(&file, b"WinDeck plain text diagnostic.").unwrap();
+        let digest = sha256_file_hex(&file).unwrap();
+        let result = scan_file_with_defender(file.to_str().unwrap(), &digest);
+        let after = sha256_file_hex(&file).unwrap();
+        fs::write(&file, b"different text").unwrap();
+        let changed = scan_file_with_defender(file.to_str().unwrap(), &digest);
+        fs::remove_file(&file).unwrap();
+        assert_eq!(result.status, "clean", "{}", result.message);
+        assert_eq!(after, digest);
+        assert_eq!(changed.status, "error");
+    }
 
     #[test]
     fn offline_detects_webhook_site_and_ip_grabbers() {

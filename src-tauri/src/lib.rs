@@ -37,7 +37,7 @@ use crate::core::types::{
     DisplayAudioSnapshot, ElevatedCommand, ElevationStatus, FloatBallConfig, FloatBallStatus,
     IpGuardConfig, IpGuardStatus, MemoryGuardConfig, MemoryGuardStatus, NativeToolId,
     NetworkSnapshot, PingProbeResult, PowerStateSnapshot, ProxyControllerTestResult,
-    ProxyTrafficConfig, ProxyTrafficReport, ProxyTrafficStatus, RecommendedDefenderExclusion,
+    ProxyTrafficConfig, ProxyTrafficReport, ProxyTrafficStatus,
     ScheduleStateSnapshot, SecuritySnapshot, ServicesSnapshot, StartupInventory,
     StutterDiagnosisSnapshot, SystemFontEntry, SystemOverview, TracerouteResult, TweaksSnapshot,
 };
@@ -1338,15 +1338,6 @@ fn get_cargo_jobs_status() -> CargoJobsStatus {
 }
 
 #[tauri::command]
-fn list_recommended_defender_exclusions(
-    existing_paths: Option<Vec<String>>,
-) -> Vec<RecommendedDefenderExclusion> {
-    crate::core::security::list_recommended_defender_exclusions(
-        existing_paths.as_deref().unwrap_or(&[]),
-    )
-}
-
-#[tauri::command]
 async fn get_cursor_guard_status(state: State<'_, AppState>) -> AppResult<CursorGuardStatus> {
     let cg = state.cursor_guard.clone();
     tauri::async_runtime::spawn_blocking(move || cg.status())
@@ -1738,9 +1729,10 @@ async fn inspect_suspicious_file(
 async fn scan_file_defender_now(
     state: State<'_, AppState>,
     path: String,
+    expected_sha256: String,
 ) -> AppResult<crate::core::types::FileDefenderScanResult> {
     let engine = state.engine.clone();
-    tauri::async_runtime::spawn_blocking(move || engine.scan_file_defender_now(&path))
+    tauri::async_runtime::spawn_blocking(move || engine.scan_file_defender_now(&path, &expected_sha256))
         .await
         .map_err(|e| AppError::System(format!("Windows 安全中心扫毒异常: {e}")))
 }
@@ -2170,7 +2162,6 @@ pub fn run() {
             clear_cpu_guard_events,
             diagnose_stutter_now,
             get_cargo_jobs_status,
-            list_recommended_defender_exclusions,
             get_cursor_guard_status,
             save_cursor_guard_config,
             unlock_cursor_now,

@@ -66,7 +66,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   lanApiEnabled: false,
   lanApiPort: 17390,
   autoCheckUpdates: true,
-  autoPredownloadUpdates: true,
+  backgroundDownloadOptIn: false,
   updateCheckIntervalHours: 24,
 };
 

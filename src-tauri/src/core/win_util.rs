@@ -1512,15 +1512,8 @@ pub fn run_powershell_utf8_timeout(script: &str, timeout: Duration) -> AppResult
     );
     let ps_exe = resolve_powershell_exe();
     let mut cmd = std::process::Command::new(&ps_exe);
-    cmd.args([
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        &wrapped,
-    ]);
+    // Respect local and enterprise PowerShell policy, including module loading.
+    cmd.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &wrapped]);
     let (code, stdout, stderr) = run_command_bounded(cmd, "PowerShell", Some(timeout))?;
     Ok(CmdOutput {
         code,

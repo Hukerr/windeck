@@ -201,6 +201,7 @@ pub fn dispatch_elevated_command(cmd: ElevatedCommand) -> AppResult<Value> {
             tweaks::clean_storage_target_direct(&target)
         }
 
+        ElevatedCommand::QueryDefender => Ok(serde_json::to_value(security::read_defender_info(true))?),
         ElevatedCommand::SetSecurityPolicy { key, value } => {
             security::set_security_policy_direct(&key, &value)
         }

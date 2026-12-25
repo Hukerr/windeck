@@ -998,12 +998,12 @@
         class="inline-flex items-center gap-1.5 text-[11.5px] text-ink-subtle hover:text-ink cursor-pointer"
       >
         <BookOpen size={12.5} />
-        <span>{showBoundary ? '收起原理与边界说明' : '查看工作原理与系统边界（哪些能防 / 哪些需配合排除项）'}</span>
+        <span>{showBoundary ? '收起原理与边界说明' : '查看工作原理与系统边界'}</span>
       </button>
       {#if showBoundary}
         <div class="mt-2 rounded-lg border border-border bg-surface/60 p-3 text-[11.5px] leading-relaxed text-ink-muted space-y-1">
           <p><strong>能有效拦截：</strong>用户态全核并发编译（<code class="font-mono">rustc / cl / node</code>）、视频压制、压缩解压等把 CPU 占满导致的桌面掉帧与鼠标跳动；退出或关闭时自动还原每个进程的原始优先级、EcoQoS 与核心亲和性（带进程创建时间校验，杜绝 PID 复用误改）。</p>
-          <p><strong>系统内核边界：</strong>Windows Defender 核心（<code class="font-mono">MsMpEng.exe</code> PPL 保护）、内核态 <code class="font-mono">Memory Compression</code>、页面文件换页中断与硬件 DPC 无法被任何用户态软件直接降权——需配合下方 <strong>Cargo 并发核数</strong>、<strong>Defender 白名单目录</strong> 以及合理的<strong>内存自动释放阈值（建议 85%–90%）</strong>共同治本。</p>
+          <p><strong>系统内核边界</strong>　WinDeck 不调整 Defender 核心、内存压缩或硬件中断的优先级。编译期间出现卡顿时，可先减少并行编译任务。</p>
         </div>
       {/if}
     </div>
@@ -1252,7 +1252,7 @@
     {/if}
   </section>
 
-  <!-- 3. Developer Build Anti-Stutter Shortcuts (Cargo jobs + Defender Exclusions) -->
+  <!-- 3. Developer Build Anti-Stutter Shortcuts (Cargo jobs + Defender status) -->
   <div class="grid gap-4 lg:grid-cols-2">
     <section class="rounded-xl border border-border bg-panel p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
@@ -1325,20 +1325,20 @@
       <div class="space-y-1.5">
         <div class="flex items-center gap-2">
           <ShieldCheck size={15.5} class="text-ok" />
-          <h3 class="text-[13.5px] font-semibold text-ink">Windows Defender 编译目录白名单</h3>
+          <h3 class="text-[13.5px] font-semibold text-ink">Microsoft Defender 防护状态</h3>
         </div>
         <p class="text-[11.5px] leading-relaxed text-ink-subtle">
-          编译瞬间生成大量 <code class="font-mono">.rlib / .o / .exe</code> 会触发 <code class="font-mono">MsMpEng.exe</code> 实时扫盘；因 PPL 系统保护无法降权，将代码目录与 <code class="font-mono">.cargo / .rustup / pnpm</code> 加入排除项最有效，通常可提速 30%–50%。
+          编译时生成的大量文件会触发实时扫描。请保持防护开启，等扫描完成后重试，或减少并行编译任务。
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onclick={() => appStore.navigate('security', 'defender', 'Defender 排除目录')}
+          onclick={() => appStore.navigate('security', 'defender', 'Microsoft Defender 防护状态')}
           class="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 cursor-pointer"
         >
           <ShieldCheck size={13.5} />
-          <span>前往一键添加推荐目录 →</span>
+          <span>查看防护状态</span>
         </button>
         <button
           type="button"

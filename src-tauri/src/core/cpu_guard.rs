@@ -1844,8 +1844,8 @@ pub fn diagnose_stutter_snapshot(
                     "Windows Defender 正在高频扫描（{:.1}% CPU）",
                     def.cpu_percent
                 ),
-                detail: "受系统 PPL 保护，用户态无法直接降低 MsMpEng.exe 优先级；将代码仓库与编译缓存加入排除目录最有效。".into(),
-                action_label: Some("去配白名单目录".into()),
+                detail: "实时防护正在扫描文件。请保持防护开启，等扫描完成后重试，或减少并行编译任务。".into(),
+                action_label: Some("查看防护状态".into()),
                 action_target: Some("nav:security:defender".into()),
             });
         }

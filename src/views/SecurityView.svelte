@@ -3,11 +3,8 @@
   import {
     AlertTriangle,
     BellOff,
-    Check,
     Clock,
     ExternalLink,
-    FolderOpen,
-    FolderPlus,
     Lock,
     Pause,
     Play,
@@ -17,18 +14,13 @@
     Shield,
     ShieldAlert,
     ShieldCheck,
-    Trash2,
   } from 'lucide-svelte';
   import ModeToggle from '../components/ModeToggle.svelte';
   import CertBlockerPanel from '../components/panels/CertBlockerPanel.svelte';
   import LinkInspectorPanel from '../components/panels/LinkInspectorPanel.svelte';
   import { api, formatApiError } from '../lib/api';
   import { appStore } from '../lib/stores/app.svelte';
-  import type {
-    DefenderInfo,
-    RecommendedDefenderExclusion,
-    SecuritySnapshot,
-  } from '../lib/types';
+  import type { SecuritySnapshot } from '../lib/types';
 
   let secData = $state<SecuritySnapshot | null>(null);
   let activeTab = $state<'main' | 'inspector'>(
@@ -41,8 +33,8 @@
   let screenLockMins = $state(0);
   let screenLockSaving = $state(false);
   let privacyBusyKey = $state<string | null>(null);
-  let newExclPath = $state('');
-  let recExcls = $state<RecommendedDefenderExclusion[]>([]);
+  let pathsRequested = $state(false);
+  let scrollToDefender = $state(false);
   let confirmUacLevel = $state<number | null>(null);
   let defenderEl = $state<HTMLElement | null>(null);
   let certEl = $state<HTMLDivElement | null>(null);
@@ -58,12 +50,18 @@
       queueMicrotask(() => certEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     } else if (req === 'defender') {
       activeTab = 'main';
+      scrollToDefender = true;
       if (!secData && !loading) void refresh();
-      queueMicrotask(() => defenderEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     } else if (req === 'main') {
       activeTab = 'main';
       if (!secData && !loading) void refresh();
     }
+  });
+
+  $effect(() => {
+    if (!scrollToDefender || !defenderEl) return;
+    scrollToDefender = false;
+    defenderEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
   let isSimple = $derived(appStore.settings.uiMode === 'simple');
@@ -236,7 +234,7 @@
       noAutoReboot = snap.windowsUpdate.noAutoRebootWithUsers;
       screenLockMins = Math.round((snap.login.screenLockTimeoutSecs || 0) / 60);
       confirmUacLevel = null;
-      void refreshRecExcls(snap.defender.exclusionPaths);
+      pathsRequested = false;
     } catch (err) {
       appStore.pushToast('error', `读取安全与更新策略失败：${formatApiError(err)}`);
     } finally {
@@ -298,65 +296,14 @@
     }
   }
 
-  async function refreshRecExcls(existing: string[]) {
-    if (!appStore.inTauri) return;
-    try {
-      recExcls = await api.listRecommendedDefenderExclusions(existing);
-    } catch {
-      // ignore
-    }
-  }
-
-  async function pickDefenderFolder() {
-    if (!appStore.inTauri) return;
-    try {
-      const picked = await api.pickPathDialog({
-        pickFolder: true,
-        title: '选择要加入 Windows Defender 排除项的目录',
-      });
-      if (picked) newExclPath = picked;
-    } catch (err) {
-      appStore.pushToast('warn', formatApiError(err));
-    }
-  }
-
   async function loadDefenderElevated() {
-    if (appStore.busyLabel) return;
-    appStore.busyLabel = '正在以管理员权限读取杀毒排除目录…';
+    if (!appStore.inTauri || appStore.busyLabel || loading) return;
+    appStore.busyLabel = '正在以管理员权限读取排除项…';
     try {
       const info = await api.queryDefenderElevated();
       if (secData) secData = { ...secData, defender: info };
-      await Promise.all([appStore.refreshElevation(), refreshRecExcls(info.exclusionPaths)]);
-      appStore.pushToast('ok', '已刷新 Defender 排除目录列表');
-    } catch (err) {
-      appStore.pushToast('warn', formatApiError(err));
-    } finally {
-      appStore.busyLabel = null;
-    }
-  }
-
-  async function modifyDefenderExcl(op: 'add' | 'remove', path: string) {
-    if (appStore.busyLabel) return;
-    const clean = path.trim().replace(/^"+|"+$/g, '');
-    if (!clean) {
-      appStore.pushToast('warn', '请输入完整的文件夹绝对路径（如 D:\\Code）');
-      return;
-    }
-    appStore.busyLabel = `${op === 'add' ? '正在添加' : '正在移除'}杀毒排除目录…`;
-    try {
-      const res = await api.executeAction('security.defender.exclusion', { op, path: clean });
-      if (op === 'add') newExclPath = '';
-      const after = res.after as { defender?: DefenderInfo | null } | null;
-      if (after?.defender && secData) {
-        secData = { ...secData, defender: after.defender };
-        await Promise.all([
-          appStore.refreshElevation(),
-          refreshRecExcls(after.defender.exclusionPaths),
-        ]);
-      } else {
-        await Promise.all([refresh(), appStore.refreshElevation()]);
-      }
-      appStore.pushToast('ok', res.message);
+      pathsRequested = true;
+      await appStore.refreshElevation();
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
     } finally {
@@ -426,7 +373,7 @@
   }
 
   onMount(() => {
-    if (activeTab === 'main') {
+    if (activeTab === 'main' && !loading && !secData) {
       void refresh();
     }
   });
@@ -449,7 +396,7 @@
       {:else}
         <h2 class="text-[15.5px] font-semibold text-ink">安全与更新策略 · 专业模式（Update / UAC / Defender / 隐私）</h2>
         <p class="text-[12px] text-ink-subtle">
-          完整显示 UAC 注册表值、Windows Update 暂停期限与组策略防重启、Microsoft Defender 排除路径（拦截盘符根目录与系统目录）。
+          查看 UAC 注册表值、Windows 更新策略和 Microsoft Defender 防护状态。
         </p>
       {/if}
     </div>
@@ -855,108 +802,38 @@
       </section>
     </div>
 
-    <!-- 4. Microsoft Defender Exclusion Folders -->
-    <section bind:this={defenderEl} class="rounded-xl border border-border bg-panel p-5 space-y-3.5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="space-y-0.5">
-          <div class="flex items-center gap-2">
-            <ShieldCheck size={16} class="text-accent" />
-            <h3 class="text-[14.5px] font-semibold text-ink">
-              {isSimple ? 'Windows 杀毒软件白名单目录（防编译卡顿）' : 'Microsoft Defender 排除目录管理'}
-            </h3>
-            {#if secData.defender.realTimeEnabled !== null}
-              <span class="rounded-full px-2 py-0.5 text-[10px] font-medium {secData.defender.realTimeEnabled ? 'bg-ok/15 text-ok' : 'bg-warn/15 text-warn'}">
-                实时防护：{secData.defender.realTimeEnabled ? '运行中' : '未开启'}
-              </span>
-            {/if}
-          </div>
-          <p class="text-[12px] text-ink-subtle">
-            可以把自己信任的代码仓库或编译缓存文件夹加入白名单以提速；已内置安全锁，禁止排除整个盘符（如 <code class="font-mono">C:\</code>）或系统目录。
-          </p>
-        </div>
-        <button type="button" onclick={() => void loadDefenderElevated()} disabled={!!appStore.busyLabel} class="rounded-lg border border-border bg-panel-alt px-3 py-1.5 text-[12px] font-medium text-ink hover:border-accent/50 disabled:opacity-50 cursor-pointer">
-          {isSimple ? '授权查看当前白名单' : '提权刷新列表 (UAC)'}
+    <section bind:this={defenderEl} class="scroll-mt-4 space-y-3 rounded-xl border border-border bg-panel p-5">
+      <div class="flex flex-wrap items-center gap-2">
+        <ShieldCheck size={16} class="text-accent" />
+        <h3 class="text-[14.5px] font-semibold text-ink">Microsoft Defender 防护状态</h3>
+        <span class="rounded-full px-2 py-0.5 text-[11px] font-medium {secData.defender.realTimeEnabled === true ? 'bg-ok/15 text-ok' : 'bg-warn/15 text-warn'}">
+          {secData.defender.realTimeEnabled === true ? '实时防护已开启' : secData.defender.realTimeEnabled === false ? '实时防护未开启' : '实时防护状态未知'}
+        </span>
+      </div>
+      <p class="text-[12px] leading-relaxed text-ink-muted">
+        WinDeck 只读取防护状态。遇到拦截时，请保留隔离并在 Windows 安全中心查看保护历史记录。
+      </p>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick={() => void appStore.openNativeTool('windows_security')} class="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-[12px] font-medium text-accent-ink cursor-pointer">
+          <ExternalLink size={13} />打开 Windows 安全中心
+        </button>
+        <button type="button" onclick={() => void loadDefenderElevated()} disabled={!!appStore.busyLabel || loading} class="rounded-lg border border-border bg-panel-alt px-3 py-1.5 text-[12px] font-medium text-ink hover:border-accent/50 disabled:opacity-50 cursor-pointer">
+          {pathsRequested ? '刷新排除项（管理员只读）' : '查看排除项（管理员只读）'}
         </button>
       </div>
-
-      <div class="flex flex-wrap gap-2">
-        <input
-          bind:value={newExclPath}
-          placeholder="粘贴文件夹完整路径，例如 D:\Projects 或 C:\Users\YourName\.cargo\registry"
-          class="min-w-64 flex-1 rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-[12px] text-ink outline-none focus:border-accent"
-        />
-        <button
-          type="button"
-          onclick={() => void pickDefenderFolder()}
-          disabled={!!appStore.busyLabel}
-          class="flex items-center gap-1.5 rounded-lg border border-border bg-panel-alt px-3 py-1.5 text-[12px] font-medium text-ink hover:border-accent disabled:opacity-50 cursor-pointer"
-        >
-          <FolderOpen size={14} /><span>浏览…</span>
-        </button>
-        <button type="button" onclick={() => void modifyDefenderExcl('add', newExclPath)} disabled={!!appStore.busyLabel} class="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[12px] font-medium text-accent-ink disabled:opacity-50 cursor-pointer">
-          <FolderPlus size={14} /><span>加入白名单</span>
-        </button>
-      </div>
-
-      {#if recExcls.length > 0}
-        <div class="rounded-lg border border-border bg-surface/50 p-3 space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-[12px] font-medium text-ink">
-              本机已检测到的常用编译 / 包缓存目录（一键加入白名单）
-            </span>
-            <span class="text-[10.5px] text-ink-subtle">仅展示当前电脑实际存在的目录；也可点「浏览…」添加代码工作区</span>
-          </div>
-          <div class="grid gap-2 sm:grid-cols-2">
-            {#each recExcls as r (r.id)}
-              <div class="flex items-center justify-between gap-2 rounded-lg border border-border bg-panel px-3 py-2 text-[11.5px]">
-                <div class="min-w-0">
-                  <div class="font-medium text-ink">{r.label}</div>
-                  <div class="truncate font-mono text-[10.5px] text-ink-subtle" title={r.path}>{r.path}</div>
-                  {#if !isSimple}
-                    <div class="truncate text-[10px] text-ink-subtle">{r.desc}</div>
-                  {/if}
-                </div>
-                {#if r.alreadyExcluded}
-                  <span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-ok/15 px-2 py-0.5 text-[10.5px] font-medium text-ok">
-                    <Check size={11} /> 已排除
-                  </span>
-                {:else}
-                  <button
-                    type="button"
-                    disabled={!!appStore.busyLabel}
-                    onclick={() => void modifyDefenderExcl('add', r.path)}
-                    class="shrink-0 rounded-md border border-accent/40 bg-accent-soft px-2.5 py-1 text-[11px] font-medium text-accent hover:bg-accent hover:text-white disabled:opacity-45 cursor-pointer"
-                  >
-                    + 加入
-                  </button>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        </div>
+      {#if secData.defender.note}
+        <p class="text-[12px] text-ink-subtle">{secData.defender.note}</p>
       {/if}
-
-      {#if secData.defender.exclusionPaths.length > 0}
-        <div class="divide-y divide-border rounded-xl border border-border">
-          {#each secData.defender.exclusionPaths as p (p)}
-            <div class="flex items-center justify-between gap-3 px-4 py-2 text-[12px]">
-              <span class="truncate font-mono text-ink">{p}</span>
-              <button
-                type="button"
-                disabled={!!appStore.busyLabel}
-                onclick={() => void modifyDefenderExcl('remove', p)}
-                class="shrink-0 text-ink-subtle hover:text-danger disabled:opacity-40 cursor-pointer"
-                title="移除"
-              >
-                <Trash2 size={13} />
-              </button>
-            </div>
-          {/each}
-        </div>
-      {:else if secData.defender.note}
-        <div class="rounded-lg border border-border bg-surface/60 px-3.5 py-2.5 text-[12px] text-ink-subtle">
-          {secData.defender.note}
-        </div>
+      {#if pathsRequested}
+        {#if secData.defender.exclusionPaths.length > 0}
+          <ul class="max-h-48 divide-y divide-border overflow-auto rounded-lg border border-border bg-surface/60">
+            {#each secData.defender.exclusionPaths as path}
+              <li class="select-text break-all px-3 py-2 font-mono text-[12px] text-ink">{path}</li>
+            {/each}
+          </ul>
+        {:else if !secData.defender.note}
+          <p class="text-[12px] text-ink-subtle">未读取到可见的排除路径。</p>
+        {/if}
       {/if}
     </section>
 

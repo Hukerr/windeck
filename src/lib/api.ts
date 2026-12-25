@@ -86,7 +86,6 @@ import type {
   ProxyTrafficReport,
   ProxyTrafficStatus,
   PublicIpInfo,
-  RecommendedDefenderExclusion,
   ScheduleStateSnapshot,
   SecuritySnapshot,
   ServicesSnapshot,
@@ -468,10 +467,6 @@ export const api = {
   diagnoseStutterNow: (windowMs = 450) =>
     invoke<StutterDiagnosisSnapshot>('diagnose_stutter_now', { windowMs }),
   getCargoJobsStatus: () => invoke<CargoJobsStatus>('get_cargo_jobs_status'),
-  listRecommendedDefenderExclusions: (existingPaths: string[] = []) =>
-    invoke<RecommendedDefenderExclusion[]>('list_recommended_defender_exclusions', {
-      existingPaths,
-    }),
   getCursorGuardStatus: () => invoke<CursorGuardStatus>('get_cursor_guard_status'),
   saveCursorGuardConfig: (config: CursorGuardConfig) =>
     invoke<CursorGuardStatus>('save_cursor_guard_config', { config }),
@@ -545,8 +540,8 @@ export const api = {
       runCloudHash,
       runDefender,
     }),
-  scanFileDefenderNow: (path: string) =>
-    invoke<FileDefenderScanResult>('scan_file_defender_now', { path }),
+  scanFileDefenderNow: (path: string, expectedSha256: string) =>
+    invoke<FileDefenderScanResult>('scan_file_defender_now', { path, expectedSha256 }),
   cancelInspectorScan: () => invoke<void>('cancel_inspector_scan'),
   listInspectorHistory: () => invoke<InspectorHistoryItem[]>('list_inspector_history'),
   clearInspectorHistory: () => invoke<void>('clear_inspector_history'),

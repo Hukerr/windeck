@@ -90,6 +90,73 @@ fn validate_tag(tag: &str) -> AppResult<String> {
     Ok(clean)
 }
 
+// See SECURITY.md. Pause the entire release while the detection in its
+// installed executable is unresolved, including older staged copies.
+const HELD_RELEASE: &str = "v0.1.34 因 Microsoft Defender 检测已暂停更新。请保留隔离并等待后续安全公告。";
+const HELD_SHA256: [&str; 3] = [
+    "58a924bbe51f3494d3a25eb47e35a7b08dbcf3d288e8491a35a234a5dd878414",
+    "36112cf94f850919658ecd7ebfc564fd7a648893c798774936a2b7b3bd79aba9",
+    "c4ed20f243df2f5eaa4213a83c5e4cfa4553cd9634dd7641bcd03a4624f3c306",
+];
+
+fn held_version(tag: &str) -> bool {
+    matches!(parse_semver(strip_tag_v(tag)), Some((0, 1, 34, _)))
+}
+
+fn held_digest(hash: &str) -> bool {
+    HELD_SHA256.iter().any(|v| v.eq_ignore_ascii_case(hash.trim()))
+}
+
+// Only pair a release with its own named Windows artifacts and manifest.
+// The renderer and saved state must not select an arbitrary URL or an older build.
+fn check_package(tag: &str, name: &str, current_version: &str) -> AppResult<()> {
+    if held_version(tag) {
+        return Err(AppError::InvalidInput(HELD_RELEASE.into()));
+    }
+    let version = strip_tag_v(tag);
+    if !version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        || version.split('.').count() != 3
+        || parse_semver(version).is_none()
+        || tag != format!("v{version}")
+        || compare_versions(current_version, version) < 0
+        || (name != format!("WinDeck-{version}-x64-setup.exe")
+            && name != format!("WinDeck-{version}-x64-portable.exe"))
+    {
+        return Err(AppError::InvalidInput(
+            "更新包名称或版本不符合正式发行规则，已取消操作".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn release_download_urls(tag: &str, name: &str) -> (String, String) {
+    let base = format!("{GITHUB_RELEASES_URL}/download/{tag}");
+    (format!("{base}/{name}"), format!("{base}/SHA256SUMS.txt"))
+}
+
+fn check_download_urls(
+    tag: &str,
+    name: &str,
+    url: &str,
+    manifest: Option<&str>,
+) -> AppResult<(String, String)> {
+    let expected = release_download_urls(tag, name);
+    if manifest.is_none() {
+        return Err(AppError::InvalidInput(
+            "该发行版缺少官方 SHA256SUMS.txt，已取消下载".into(),
+        ));
+    }
+    if !is_allowed_release_url(url)
+        || expected.0 != url.trim()
+        || manifest.map(str::trim) != Some(expected.1.as_str())
+    {
+        return Err(AppError::InvalidInput(
+            "更新包和校验清单必须来自同一官方发行版".into(),
+        ));
+    }
+    Ok(expected)
+}
+
 fn load_reminder_state(store: &Store) -> UpdateReminderState {
     store
         .get_kv(UPDATE_REMINDER_KV_KEY)
@@ -230,9 +297,21 @@ pub fn is_allowed_release_url(url: &str) -> bool {
     {
         return false;
     }
-    trimmed == GITHUB_REPO_URL
-        || trimmed == GITHUB_RELEASES_URL
-        || trimmed.starts_with("https://github.com/Hukerr/windeck/releases/")
+    if trimmed == GITHUB_REPO_URL || trimmed == GITHUB_RELEASES_URL {
+        return true;
+    }
+    let Some(path) = trimmed.strip_prefix("https://github.com/Hukerr/windeck/releases/") else {
+        return false;
+    };
+    let mut parts = path.split('/');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("tag"), Some(tag), None, None) => parse_semver(tag).is_some() && !held_version(tag),
+        (Some("download"), Some(tag), Some(name), None) => {
+            (name == "SHA256SUMS.txt" && parse_semver(tag).is_some() && !held_version(tag))
+                || check_package(tag, name, "0.0.0").is_ok()
+        }
+        _ => false,
+    }
 }
 
 /// Parses an `https://` URL into `(host, port, path_and_query)`. Rejects userinfo (`@`),
@@ -775,6 +854,9 @@ fn parse_github_release_json(
     if latest_tag.is_empty() {
         return Err(AppError::System("GitHub 发行版缺少版本号标签".into()));
     }
+    if held_version(&latest_tag) {
+        return Err(AppError::System(HELD_RELEASE.into()));
+    }
     let latest_version = latest_tag
         .strip_prefix('v')
         .or_else(|| latest_tag.strip_prefix('V'))
@@ -1297,7 +1379,6 @@ fn cleanup_stale_update_files(updates_dir: &Path) {
 }
 
 fn cleanup_other_update_exes(updates_dir: &Path, keep_file_name: &str) {
-    let keep_low = keep_file_name.to_ascii_lowercase();
     let Ok(rd) = fs::read_dir(updates_dir) else {
         return;
     };
@@ -1306,8 +1387,14 @@ fn cleanup_other_update_exes(updates_dir: &Path, keep_file_name: &str) {
         if !p.is_file() {
             continue;
         }
-        let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
-        if name.ends_with(".exe") && name != keep_low {
+        let name = ent.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some((version, _)) = name.strip_prefix("WinDeck-").and_then(|n| n.split_once("-x64-")) else {
+            continue;
+        };
+        if !name.eq_ignore_ascii_case(keep_file_name)
+            && check_package(&format!("v{version}"), name, "0.0.0").is_ok()
+        {
             let _ = fs::remove_file(p);
         }
     }
@@ -1322,7 +1409,10 @@ pub fn build_update_overview(
     now_ts: i64,
     checking: bool,
 ) -> UpdateOverviewStatus {
-    let latest = state.cached_result.clone().map(|mut r| {
+    let cached = state.cached_result.as_ref().filter(|r| {
+        !held_version(&r.latest_tag) && !held_version(&r.latest_version)
+    });
+    let latest = cached.cloned().map(|mut r| {
         let cmp = compare_versions(current_version, &r.latest_version);
         r.current_version = current_version.to_string();
         // Portable and installed copies share the update cache.
@@ -1412,13 +1502,25 @@ fn hydrate_and_build_overview(
 
     if let Some(staged) = state.staged_update.clone() {
         let newer = compare_versions(current_version, &staged.version) > 0;
-        let verified_ok = staged.sha256_verified
+        let held = held_version(&staged.tag)
+            || held_version(&staged.version)
+            || staged.sha256_expected.as_deref().is_some_and(held_digest)
+            || staged.sha256_actual.as_deref().is_some_and(held_digest);
+        let verified_ok = !held
+            && staged.sha256_verified
+            && staged.sha256_actual.as_deref().zip(staged.sha256_expected.as_deref())
+                .is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected))
+            && strip_tag_v(&staged.tag) == staged.version
+            && check_package(&staged.tag, &staged.asset_name, "0.0.0").is_ok()
+            && staged.asset_kind == classify_asset_kind(&staged.asset_name)
             && staged
                 .sha256_expected
                 .as_deref()
-                .is_some_and(|h| h.trim().len() == 64);
+                .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
         let saved_path = PathBuf::from(&staged.saved_path);
-        let path_ok = is_path_inside_updates_dir(&saved_path, data_dir);
+        let path_ok = verified_ok
+            && saved_path.file_name().and_then(|s| s.to_str()) == Some(staged.asset_name.as_str())
+            && is_path_inside_updates_dir(&saved_path, data_dir);
         let file_ok = newer && verified_ok && path_ok;
         // Only restore matching packages from the shared cache. Leave another
         // copy's verified package alone, even when it has the same release tag.
@@ -1581,7 +1683,7 @@ pub fn skip_update_version(
 }
 
 /// Cooldown-gated quiet update check and optional verified background pre-download.
-/// Respects `auto_check_updates`, `update_check_interval_hours`, `auto_predownload_updates`,
+/// Respects `auto_check_updates`, `update_check_interval_hours`, `background_download_opt_in`,
 /// and single-flight + failure backoff so it never spams GitHub or interrupts the user.
 pub fn maybe_auto_check_and_predownload(
     store: &Arc<Store>,
@@ -1645,7 +1747,9 @@ pub fn maybe_auto_check_and_predownload(
     );
 
     // Silent verified background pre-download (only when SHA256SUMS.txt is present).
-    if settings.auto_predownload_updates
+    // The user may have turned off downloads during the network check.
+    if settings.background_download_opt_in
+        && store.get_settings().is_ok_and(|s| s.auto_check_updates && s.background_download_opt_in)
         && post_check.has_available_update
         && !post_check.is_staged_ready
         && !matches!(
@@ -1693,7 +1797,7 @@ pub fn maybe_auto_check_and_predownload(
 }
 
 /// Starts a background in-app download of an allowlisted GitHub Release `.exe` asset,
-/// verifying its SHA-256 against the release's `SHA256SUMS.txt` when provided.
+/// verifying its SHA-256 against the same release's mandatory SHA256SUMS.txt.
 pub fn start_update_download(
     data_dir: PathBuf,
     store: Option<Arc<Store>>,
@@ -1704,36 +1808,14 @@ pub fn start_update_download(
     expected_size: Option<u64>,
 ) -> AppResult<UpdateDownloadStatus> {
     let clean_name = validate_release_asset_name(&asset_name)?;
-    let clean_url = download_url.trim().to_string();
-    if !is_allowed_release_url(&clean_url)
-        || !clean_url.starts_with("https://github.com/Hukerr/windeck/releases/download/")
-    {
-        return Err(AppError::InvalidInput(
-            "仅允许从 WinDeck 官方 GitHub Releases 下载更新包".into(),
-        ));
-    }
-    let clean_sum_url = match checksum_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(u) => {
-            if !is_allowed_release_url(u)
-                || !u.starts_with("https://github.com/Hukerr/windeck/releases/download/")
-            {
-                return Err(AppError::InvalidInput("非法的校验文件链接".into()));
-            }
-            u.to_string()
-        }
-        None => {
-            return Err(AppError::InvalidInput(
-                "当前发行版缺少官方 SHA256SUMS.txt 校验文件，已拒绝未校验的应用内更新，请前往 GitHub 发行版页面手动核验下载"
-                    .into(),
-            ));
-        }
-    };
-
     let clean_tag = validate_tag(&tag)?;
+    check_package(&clean_tag, &clean_name, current_app_version())?;
+    let (clean_url, clean_sum_url) = check_download_urls(
+        &clean_tag,
+        &clean_name,
+        &download_url,
+        checksum_url.as_deref(),
+    )?;
 
     let asset_kind = classify_asset_kind(&clean_name).to_string();
     let apply_mode = if asset_kind == "installer" {
@@ -1885,6 +1967,10 @@ fn run_download_worker(
         Ok(_) => {
             let text = String::from_utf8_lossy(&sum_bytes);
             match parse_sha256sums_for_file(&text, &file_name) {
+                Some(h) if held_digest(&h) => {
+                    set_failed(HELD_RELEASE.into());
+                    return;
+                }
                 Some(h) => {
                     let mut st = dl_state().lock();
                     if DOWNLOAD_GEN.load(Ordering::Relaxed) == my_gen {
@@ -2244,6 +2330,37 @@ try {{
     ))
 }
 
+fn check_update_privileges(elevated: Option<bool>) -> AppResult<()> {
+    match elevated {
+        Some(false) => Ok(()),
+        Some(true) => Err(AppError::InvalidInput(
+            "请先退出 WinDeck，以普通权限重新打开后再更新".into(),
+        )),
+        None => Err(AppError::System(
+            "无法确认 WinDeck 的运行权限，已停止更新".into(),
+        )),
+    }
+}
+
+fn check_update_policy(code: i32, policy: &str) -> AppResult<()> {
+    if code == 0 && matches!(policy.trim(), "RemoteSigned" | "Unrestricted" | "Bypass") {
+        return Ok(());
+    }
+    Err(AppError::InvalidInput(
+        "系统脚本策略不允许应用内更新或无法确认策略，已停止。请保留安全策略并联系管理员。".into(),
+    ))
+}
+
+#[cfg(windows)]
+fn ensure_update_script_allowed() -> AppResult<()> {
+    // Read the effective policy from the system module before quitting.
+    let policy = crate::core::win_util::run_powershell_utf8(
+        r#"Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" -ErrorAction Stop
+Microsoft.PowerShell.Security\Get-ExecutionPolicy"#,
+    )?;
+    check_update_policy(policy.code, &policy.stdout)
+}
+
 #[cfg(windows)]
 fn is_dir_writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".windeck-upd-probe-{}.tmp", std::process::id()));
@@ -2298,6 +2415,15 @@ fn launch_update_helper(data_dir: &Path) -> AppResult<String> {
             .ok_or_else(|| {
                 AppError::System("更新包缺少官方 SHA256SUMS.txt 校验值，已拒绝安装".into())
             })?;
+        if held_digest(exp_sha) {
+            return Err(AppError::InvalidInput(HELD_RELEASE.into()));
+        }
+        let name = snapshot.asset_name.as_deref().unwrap_or_default();
+        check_package(
+            snapshot.tag.as_deref().unwrap_or_default(),
+            name,
+            current_app_version(),
+        )?;
         let saved_str = snapshot
             .saved_path
             .as_deref()
@@ -2309,7 +2435,9 @@ fn launch_update_helper(data_dir: &Path) -> AppResult<String> {
             .map_err(|e| AppError::NotFound(format!("更新目录不存在: {e}")))?;
         let canon_saved = fs::canonicalize(&saved_path)
             .map_err(|e| AppError::NotFound(format!("更新文件不存在或已被移除: {e}")))?;
-        if !canon_saved.starts_with(&canon_updates) {
+        if canon_saved != canon_updates.join(name)
+            || snapshot.asset_kind.as_deref() != Some(classify_asset_kind(name))
+        {
             return Err(AppError::InvalidInput("非法的更新文件路径".into()));
         }
 
@@ -2330,7 +2458,10 @@ fn launch_update_helper(data_dir: &Path) -> AppResult<String> {
             .map_err(|e| AppError::System(format!("无法读取更新文件大小: {e}")))?
             .len();
 
-        let (script_path, script_body, needs_runas, message) = if is_installer {
+        // A script in per-user storage must never run with administrator rights.
+        check_update_privileges(crate::core::system_info::current_process_elevation())?;
+        ensure_update_script_allowed()?;
+        let (script_path, script_body, message) = if is_installer {
             let sp = updates_dir.join(format!("apply-nsis-{pid}.ps1"));
             let dir = nsis_install_dir();
             let body = build_nsis_apply_script(
@@ -2344,14 +2475,18 @@ fn launch_update_helper(data_dir: &Path) -> AppResult<String> {
             } else {
                 "正在退出 WinDeck 并打开安装程序…"
             };
-            (sp, body, false, message.to_string())
+            (sp, body, message.to_string())
         } else {
             let target_exe = std::env::current_exe()
                 .map_err(|e| AppError::System(format!("无法获取当前程序路径: {e}")))?;
             let target_dir = target_exe
                 .parent()
                 .ok_or_else(|| AppError::System("无法确定当前程序所在目录".into()))?;
-            let needs_elev = !is_dir_writable(target_dir);
+            if !is_dir_writable(target_dir) {
+                return Err(AppError::InvalidInput(
+                    "便携版目录不可写，已停止更新。请使用当前用户有写入权限的目录。".into(),
+                ));
+            }
             let sp = updates_dir.join(format!("apply-update-{pid}.ps1"));
             let body = build_portable_apply_script(
                 pid,
@@ -2363,7 +2498,6 @@ fn launch_update_helper(data_dir: &Path) -> AppResult<String> {
             (
                 sp,
                 body,
-                needs_elev,
                 "正在退出、替换新版程序并自动重启 WinDeck…".to_string(),
             )
         };
@@ -2377,54 +2511,13 @@ fn launch_update_helper(data_dir: &Path) -> AppResult<String> {
 
         let ps_exe = crate::core::win_util::resolve_powershell_exe();
         let script_str = script_path.to_string_lossy().into_owned();
-        if needs_runas {
-            use crate::core::win_util::to_wide;
-            use windows::core::PCWSTR;
-            use windows::Win32::UI::Shell::ShellExecuteW;
-            use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-
-            let verb_w = to_wide("runas");
-            let ps_exe_str = ps_exe.to_string_lossy();
-            let file_w = to_wide(&ps_exe_str);
-            let params = format!(
-                "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{script_str}\""
-            );
-            let params_w = to_wide(&params);
-            let hinst = unsafe {
-                ShellExecuteW(
-                    None,
-                    PCWSTR(verb_w.as_ptr()),
-                    PCWSTR(file_w.as_ptr()),
-                    PCWSTR(params_w.as_ptr()),
-                    PCWSTR::null(),
-                    SW_HIDE,
-                )
-            };
-            let code = hinst.0 as isize;
-            if code <= 32 {
-                let _ = fs::remove_file(&script_path);
-                return Err(AppError::System(format!(
-                    "需要管理员权限替换程序目录，启动更新器失败或已取消 UAC（code={code}）"
-                )));
-            }
-        } else {
-            let mut cmd = std::process::Command::new(&ps_exe);
-            cmd.args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                &script_str,
-            ]);
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            cmd.spawn().map_err(|e| {
-                let _ = fs::remove_file(&script_path);
-                AppError::System(format!("启动更新替换脚本失败: {e}"))
-            })?;
-        }
+        let mut cmd = std::process::Command::new(&ps_exe);
+        cmd.args(["-NoProfile", "-NonInteractive", "-File", &script_str]);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn().map_err(|e| {
+            let _ = fs::remove_file(&script_path);
+            AppError::System(format!("启动更新替换脚本失败: {e}"))
+        })?;
 
         Ok(message)
     }
@@ -2494,7 +2587,7 @@ mod tests {
                 total_bytes: 12,
                 sha256_verified: true,
                 sha256_expected: Some(sha256_file_hex(&path).unwrap()),
-                sha256_actual: None,
+                sha256_actual: Some(sha256_file_hex(&path).unwrap()),
                 staged_at_ts: 0,
             }),
             ..Default::default()
@@ -2743,6 +2836,126 @@ mod tests {
             None,
         );
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn update_requires_confirmed_standard_privileges() {
+        assert!(check_update_privileges(None).is_err());
+        assert!(check_update_privileges(Some(true)).is_err());
+        assert!(check_update_privileges(Some(false)).is_ok());
+    }
+
+    #[test]
+    fn update_respects_effective_script_policy() {
+        for value in ["Restricted", "AllSigned", "Undefined", "", "unknown"] {
+            assert!(check_update_policy(0, value).is_err());
+        }
+        assert!(check_update_policy(1, "RemoteSigned").is_err());
+        assert!(check_update_policy(0, "RemoteSigned\r\n").is_ok());
+    }
+
+    #[test]
+    fn held_release_is_never_offered_or_downloaded() {
+        let body = br#"{"tag_name":"v0.1.34","assets":[]}"#;
+        assert!(parse_github_release_json(body, "0.1.33", "", "nsis").is_err());
+        for tag in ["v0.1.34", "0.1.34", "V0.1.34+build", "v0.1.34-rc.1"] {
+            assert!(held_version(tag));
+        }
+        for hash in HELD_SHA256 {
+            assert!(held_digest(&hash.to_ascii_uppercase()));
+        }
+        assert!(!held_digest(&"a".repeat(64)));
+        let mut cached = parse_github_release_json(
+            br#"{"tag_name":"v0.9.0"}"#, "0.1.33", "", "portable",
+        ).unwrap();
+        cached.latest_tag = "v0.1.34".into();
+        cached.latest_version = "0.1.34".into();
+        let state = UpdateReminderState {
+            cached_result: Some(cached),
+            ..Default::default()
+        };
+        let ov = build_update_overview(
+            &state, &idle_download_status(), "0.1.33", "portable", 0, false,
+        );
+        assert!(ov.latest.is_none() && !ov.has_available_update && !ov.should_show_banner);
+    }
+
+    #[test]
+    fn package_and_manifest_must_belong_to_the_same_release() {
+        let name = "WinDeck-0.9.9-x64-portable.exe";
+        let tag = "v0.9.9";
+        let (url, manifest) = release_download_urls(tag, name);
+        let held = "WinDeck-0.1.34-x64-portable.exe";
+        let (held_url, held_manifest) = release_download_urls("v0.1.34", held);
+        assert!(check_package(tag, name, "0.1.35").is_ok());
+        assert!(check_package(tag, name, "0.9.9").is_ok());
+        assert!(check_package(tag, name, "1.0.0").is_err());
+        assert!(check_package(tag, held, "0.1.33").is_err());
+        assert!(check_package("v0.1.34", held, "0.1.33").is_err());
+        assert!(!is_allowed_release_url(&held_url));
+        assert!(!is_allowed_release_url(&held_manifest));
+        assert!(check_download_urls(tag, name, &url, Some(&manifest)).is_ok());
+        assert!(check_download_urls(tag, name, &held_url, Some(&manifest)).is_err());
+        assert!(check_download_urls(tag, name, &url, Some(&held_manifest)).is_err());
+        assert!(check_download_urls(tag, name, &url, None).is_err());
+    }
+
+    #[test]
+    fn cache_cleanup_leaves_held_and_unrelated_files_untouched() {
+        let dir = std::env::temp_dir().join(format!("windeck-clean-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let keep = "WinDeck-0.9.9-x64-setup.exe";
+        let old = "WinDeck-0.9.8-x64-setup.exe";
+        let retained = [keep, "WinDeck-0.1.34-x64-setup.exe", "unrelated.exe"];
+        for name in retained.into_iter().chain([old]) {
+            fs::write(dir.join(name), b"inert").unwrap();
+        }
+        cleanup_other_update_exes(&dir, keep);
+        for name in retained {
+            assert!(dir.join(name).is_file());
+        }
+        assert!(!dir.join(old).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn held_staged_package_is_forgotten_without_touching_the_file() {
+        let store = Store::open_in_memory().unwrap();
+        let dir = std::env::temp_dir().join(format!("windeck-hold-{}", uuid::Uuid::new_v4()));
+        let updates = dir.join("updates");
+        fs::create_dir_all(&updates).unwrap();
+        for (version, expected, actual) in [
+            ("0.1.34", "a".repeat(64), "a".repeat(64)),
+            ("0.9.9", HELD_SHA256[0].to_owned(), HELD_SHA256[0].to_owned()),
+            ("0.9.8", "a".repeat(64), "b".repeat(64)),
+        ] {
+            let asset_name = format!("WinDeck-{version}-x64-setup.exe");
+            let path = updates.join(&asset_name);
+            fs::write(&path, b"inert fixture").unwrap();
+            let staged = StagedUpdateMeta {
+                tag: format!("v{version}"),
+                version: version.into(),
+                asset_name,
+                asset_kind: "installer".into(),
+                apply_mode: "nsis".into(),
+                saved_path: path.to_string_lossy().into_owned(),
+                sha256_verified: true,
+                sha256_expected: Some(expected),
+                total_bytes: 13,
+                sha256_actual: Some(actual),
+                staged_at_ts: 0,
+            };
+            let state = UpdateReminderState {
+                staged_update: Some(staged),
+                ..Default::default()
+            };
+            save_reminder_state(&store, &state).unwrap();
+            let ov = hydrate_and_build_overview(&store, Some(&dir), "0.1.33", "nsis", 0, false);
+            assert!(!ov.is_staged_ready && !ov.download.can_apply);
+            assert!(load_reminder_state(&store).staged_update.is_none());
+            assert_eq!(fs::read(&path).unwrap(), b"inert fixture");
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

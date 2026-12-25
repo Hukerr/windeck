@@ -26,6 +26,7 @@
   } from 'lucide-svelte';
   import { api, formatApiError } from '../../lib/api';
   import { formatBytes } from '../../lib/format';
+  import { withDefenderResult } from '../../lib/defender-verdict';
   import { appStore } from '../../lib/stores/app.svelte';
   import type {
     FileInspectReport,
@@ -73,7 +74,7 @@
   let progress = $state<InspectorProgressEvent | null>(null);
   let unlistenProgress: UnlistenFn | null = null;
 
-  let anyBusy = $derived(urlBusy || fileBusy);
+  let anyBusy = $derived(urlBusy || fileBusy || defenderBusy);
   let cloudReadyCount = $derived(
     (config?.urlscanConfigured ? 1 : 0) + (config?.virustotalConfigured ? 1 : 0),
   );
@@ -221,7 +222,7 @@
     try {
       const picked = await api.pickPathDialog({
         pickFolder: false,
-        title: '选择要只读安全查验的文件（绝不运行、默认绝不上传）',
+        title: '选择要查验的文件（WinDeck 不运行文件）',
       });
       if (picked) {
         filePath = picked;
@@ -240,6 +241,7 @@
     }
     if (anyBusy || !appStore.inTauri) return;
     fileBusy = true;
+    fileReport = null;
     progress = {
       phase: 'file_start',
       message: '正在只读分析文件头、宏结构与 SHA-256 指纹（绝不运行文件）…',
@@ -258,47 +260,24 @@
   }
 
   async function runDefenderOnCurrentFile() {
-    if (!fileReport || defenderBusy || !appStore.inTauri) return;
+    if (!fileReport || anyBusy || !appStore.inTauri) return;
     defenderBusy = true;
+    const report = fileReport;
     try {
-      const def = await api.scanFileDefenderNow(fileReport.filePath);
-      const updatedFindings = fileReport.findings.filter((f) => f.source !== 'defender');
-      if (def.status === 'threat') {
-        updatedFindings.unshift({
-          severity: 'danger',
-          title: 'Windows 安全中心 (Defender) 检出威胁！',
-          detail: def.message,
-          source: 'defender',
-        });
-      } else if (def.status === 'clean') {
-        updatedFindings.push({
-          severity: 'ok',
-          title: 'Windows 安全中心本机扫毒未见威胁',
-          detail: def.message,
-          source: 'defender',
-        });
+      const def = await api.scanFileDefenderNow(report.filePath, report.sha256);
+      if (fileReport !== report) return;
+      fileReport = withDefenderResult(report, def);
+      if (fileReport.verdict === 'danger') {
+        appStore.pushToast('error', fileReport.verdictTitle);
+      } else {
+        appStore.pushToast(fileReport.verdict === 'safe' ? 'ok' : 'warn', def.message);
       }
-      const nextVerdict =
-        def.status === 'threat'
-          ? 'danger'
-          : fileReport.verdict === 'unknown' && def.status === 'clean'
-            ? 'safe'
-            : fileReport.verdict;
-      fileReport = {
-        ...fileReport,
-        defender: def,
-        findings: updatedFindings,
-        verdict: nextVerdict,
-        verdictTitle:
-          def.status === 'threat'
-            ? '高危文件 · Windows 安全中心已检出威胁！'
-            : nextVerdict === 'safe' && fileReport.verdict === 'unknown'
-              ? '静态体检与本机扫毒未见异常'
-              : fileReport.verdictTitle,
-      };
-      appStore.pushToast(def.status === 'threat' ? 'error' : 'ok', def.message);
     } catch (err) {
-      appStore.pushToast('warn', formatApiError(err));
+      const message = formatApiError(err);
+      if (fileReport === report) {
+        fileReport = withDefenderResult(report, { status: 'error', message, threatNames: [], elapsedMs: 0 });
+      }
+      appStore.pushToast('warn', message);
     } finally {
       defenderBusy = false;
     }
@@ -466,7 +445,7 @@
         <span>
           {subTab === 'url'
             ? '已内置本地抓 IP 站识别（webhook.site / grabify / iplogger 等）'
-            : '只读静态体检：绝不运行文件、默认绝不上传原件'}
+            : 'WinDeck 不运行文件。主动扫描时，Defender 可能按系统策略隔离文件。'}
         </span>
       </div>
     </div>
@@ -1020,10 +999,12 @@
         <input
           type="text"
           bind:value={filePath}
+          disabled={anyBusy}
+          oninput={() => { fileReport = null; }}
           onkeydown={(e) => {
             if (e.key === 'Enter') void runFileCheck();
           }}
-          placeholder="选择或粘贴本地可疑文件路径（如 PDF / Word / 压缩包 / 安装包），绝不运行也不会上传原件"
+          placeholder="选择或粘贴本地文件路径（PDF、文档、压缩包或安装包）"
           class="min-w-64 flex-1 rounded-xl border border-border bg-surface px-3.5 py-2.5 font-mono text-[12px] text-ink outline-none focus:border-accent"
         />
         <button
@@ -1058,12 +1039,18 @@
         </label>
         <label class="inline-flex items-center gap-1.5 cursor-pointer">
           <input type="checkbox" bind:checked={runDefenderAuto} class="h-3.5 w-3.5 accent-accent cursor-pointer" />
-          <span>同时调用本机 Windows 安全中心 (Defender) 扫毒</span>
+          <span>同时使用 Defender 扫描（可能隔离文件）</span>
         </label>
       </div>
     </section>
 
-    {#if fileReport}
+    {#if defenderBusy && fileReport?.verdict !== 'danger'}
+      <div role="status" class="flex items-center gap-2 rounded-2xl border border-border bg-panel p-5 text-[13px] text-ink-muted">
+        <Loader2 size={16} class="animate-spin" />
+        <span>Defender 扫毒中…</span>
+        <span class="truncate font-mono">{fileReport?.fileName}</span>
+      </div>
+    {:else if fileReport}
       <!-- File Verdict Hero -->
       <section class="rounded-2xl border p-5 space-y-3 {verdictBannerStyle(fileReport.verdict)}">
         <div class="flex flex-wrap items-start justify-between gap-3">
@@ -1094,11 +1081,11 @@
           <button
             type="button"
             onclick={() => void runDefenderOnCurrentFile()}
-            disabled={defenderBusy || anyBusy}
+            disabled={anyBusy}
             class="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-border bg-panel px-3.5 py-2 text-[12px] font-medium text-ink hover:border-accent disabled:opacity-50 cursor-pointer"
           >
-            <ShieldCheck size={14} class={defenderBusy ? 'animate-pulse text-accent' : 'text-ok'} />
-            <span>{defenderBusy ? 'Defender 扫毒中…' : '用 Windows 安全中心扫毒'}</span>
+            <Shield size={14} class={defenderBusy ? 'animate-pulse text-accent' : 'text-ink-muted'} />
+            <span>{defenderBusy ? 'Defender 扫毒中…' : '使用 Defender 扫描（可能隔离）'}</span>
           </button>
         </div>
 
@@ -1282,7 +1269,7 @@
                     ? '检出威胁'
                     : fileReport.defender.status === 'skipped'
                       ? '尚未扫描'
-                      : '状态异常'}
+                      : '结果未确认'}
               </span>
             </div>
             <p class="text-[12px] text-ink-subtle">{fileReport.defender.message}</p>
@@ -1298,7 +1285,7 @@
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <History size={15} class="text-ink-muted" />
-          <h4 class="text-[13.5px] font-semibold text-ink">最近查验记录（仅保存在本机）</h4>
+          <h4 class="text-[13.5px] font-semibold text-ink">最近完整查验记录（仅存本机，不含单独复扫）</h4>
           <span class="text-[11px] text-ink-subtle">共 {history.length} 条</span>
         </div>
         <button

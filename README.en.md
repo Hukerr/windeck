@@ -196,7 +196,7 @@ Mouse freezing during all-core Rust / C++ builds or video encodes? The pure-Rust
     </td>
     <td width="33.3%" valign="top">
       <h4>🔄 Quiet Self-Updater</h4>
-      <p>WinDeck checks official GitHub Releases every 24 hours to 7 days. Optional background downloads use a WinHTTP allowlist, SHA-256 and PE header checks. Downloading alone never starts installation.</p>
+      <p>WinDeck checks official GitHub Releases every 24 hours to 7 days. The current source defaults to notifications only. Re-enable background downloads in Settings if desired. The updater checks the source, version, PE headers and SHA-256 before installation. Downloading alone never installs an update.</p>
       <p>Starting with v0.1.33, choose Update &amp; Restart Now to update an installed copy in place and reopen WinDeck automatically. Manually opening the installer shows a Simplified Chinese wizard. Installed versions up to v0.1.32 may still open that wizard once when upgrading.</p>
     </td>
   </tr>
@@ -251,7 +251,7 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 | **Advanced Tuning** | **Hardware & Cleanup** | **CPU Anti-Stutter Guard & stutter diagnosis**, **Cargo build jobs**, **Memory Guard & Floating Ball**, unprivileged NVMe SMART IOCTL & TRIM, space analyzer, cache cleanup |
 | | **Toolbox** | File Locksmith, Window Manager (pin/opacity/borderless/click-through), **Cursor Lock Guard (`ClipCursor` + global hotkey)**, **color picker / font preview / clipboard rescue**, external portable tool launcher |
 | | **Tweaks & Repair** | **Classic Win10 context menu (Win11 21H2–26H2 dual-engine) & 26H2 modern tweaks**, pinned Windows Terminal menu, **DISM / SFC / WinSxS repair**, Env Vars & PATH dedupe, WSL2 `.wslconfig` |
-| | **Security & Updates** | **Cloud Link & File Inspector (`urlscan.io` + `VirusTotal` anti-IP-leak screenshots & hash-only file check)**, UAC levels, update pause & anti-reboot, **Defender exclusions**, AI / Copilot / Recall / ad cleanup, rogue cert blocker |
+| | **Security & Updates** | **Cloud Link & File Inspector (`urlscan.io` + `VirusTotal` anti-IP-leak screenshots & hash-only file check)**, UAC levels, update pause & anti-reboot, **read-only Defender status and exclusion list**, AI / Copilot / Recall / ad cleanup, rogue cert blocker |
 | **Security & Core** | **Audit & BSOD** | SQLite WAL full operation audit & **one-click rollback**, System Restore Points, **BSOD Minidump & Event Log stop-code analyzer** |
 | | **Settings** | **Instant Chinese / English switch (default Chinese, synced to tray)**, Liquid Glass themes & DWM backdrop, WebView2 disposal policy, UAC timed window (60–1800s), quiet auto-updates & JSON backup |
 
@@ -336,9 +336,11 @@ Open **Performance & Cleanup → Memory Monitor, Leak Diagnosis & Cleanup** or r
 <br />
 
 - **Zero Listening Ports & Explicit Network Boundaries**: No embedded background HTTP server; background guards (`ip_guard`, `proxy_traffic`, `cpu_guard`, etc.) default to `off` with `Condvar` zero-polling; update checks are strictly cooldown-gated against official GitHub Releases HTTPS-443 allowlists, and Clash/sing-box controller queries are locked to loopback (`127.0.0.1` / `localhost` / `::1`).
-- **Zero Arbitrary Shell Passthrough**: All mutations route through `160` strongly typed IPC commands, `94` allowlisted `ActionHandler`s, and `41` `ElevatedCommand`s persisted to SQLite WAL.
+- **Permissions** — System changes use typed commands and a list of supported actions. Audit records stay in the local SQLite database.
 - **On-Demand Short-Lived UAC Elevation**: Headless `--elevated-worker` communicates over a local named pipe hardened with SDDL ACLs, parent PID verification, one-time burn tokens, and constant-time comparison (`subtle`). Background guards **never trigger surprise UAC prompts**.
-- **Multi-Layer Read-Only & Hard-Lock Guards**: Protects critical kernel processes, core Microsoft services, active drivers, core UWP packages, WeChat/QQ chat logs, Ollama/LM Studio weights, WSL `.vhdx` disks, and drive-root Defender exclusions.
+- **Data protection** — WinDeck restricts changes to critical kernel processes, core Microsoft services, active drivers, core UWP packages, WeChat and QQ chat logs, Ollama and LM Studio weights, and WSL `.vhdx` disks.
+
+**Source changes after v0.1.34** — The updater rejects that release and the three recorded hashes. In-app installation requires standard-user privileges and respects Windows script policy. WinDeck no longer adds or removes Defender exclusions. Existing exclusions remain unchanged. A requested scan may quarantine files. These changes do not affect published binaries.
 
 <details>
 <summary><strong>Restraint List — What WinDeck Deliberately Refuses to Include</strong></summary>
@@ -380,7 +382,7 @@ windeck.exe --open network:ping      # Continuous ICMP Ping & Traceroute
 windeck.exe --open toolbox:cursor    # ClipCursor trap detector & unlocker
 windeck.exe --open toolbox:utils     # Color picker, font preview & clipboard rescue
 windeck.exe --open security:inspector # Cloud Link & File Inspector (anti-IP-leak / AV check)
-windeck.exe --open security:defender  # Defender developer exclusion whitelist
+windeck.exe --open security:defender  # View Defender protection status
 ```
 
 > Local data is stored at `%LOCALAPPDATA%\WinDeck\windeck.db` (SQLite WAL; automatically migrates legacy `%LOCALAPPDATA%\PCControl\pc_control.db` losslessly on first launch).

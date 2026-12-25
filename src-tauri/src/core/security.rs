@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::{Duration, Utc};
 use serde_json::{json, Value};
@@ -11,9 +11,7 @@ use crate::core::types::{
     PrivacyTweaks, RegHive, RiskLevel, SecurityPolicyTweaks, SecuritySnapshot, UacInfo,
     WindowsUpdateInfo,
 };
-use crate::core::win_util::{
-    canonical_safe_path, current_user_sid_string, ps_utf8_expr, run_powershell_utf8,
-};
+use crate::core::win_util::{current_user_sid_string, run_powershell_utf8};
 
 const UAC_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
 const WU_UX_KEY: &str = r"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings";
@@ -119,6 +117,14 @@ fn uac_level_from_pair(consent: u32, secure_desktop: u32) -> u8 {
         (_, 0) => 1,
         _ => 2,
     }
+}
+
+fn checked_uac_level(input: &Value) -> AppResult<u8> {
+    input["level"]
+        .as_u64()
+        .filter(|level| *level <= 3)
+        .map(|level| level as u8)
+        .ok_or_else(|| AppError::InvalidInput("UAC 等级必须在 0–3 之间".into()))
 }
 
 pub fn uac_pair_from_level(level: u8) -> (u32, u32) {
@@ -267,16 +273,20 @@ fn read_login_info() -> LoginSecurityInfo {
     }
 }
 
-fn read_defender_info() -> DefenderInfo {
-    let ps = r#"
+pub(crate) fn read_defender_info(include_paths: bool) -> DefenderInfo {
+    let status = r#"
 $res = [pscustomobject]@{ ok = $false; rt = $null; paths = @(); note = '' }
 try {
   $st = Get-MpComputerStatus -ErrorAction Stop
   $res.ok = $true
-  $res.rt = [bool]$st.RealTimeProtectionEnabled
+  if ($null -ne $st.RealTimeProtectionEnabled) { $res.rt = [bool]$st.RealTimeProtectionEnabled }
 } catch {
   $res.note = '读取实时防护状态受限（可能使用了第三方杀毒软件或需管理员权限）'
 }
+"#;
+    // Only the explicit, read-only request needs potentially sensitive paths.
+    let paths = if include_paths {
+        r#"
 try {
   $pref = Get-MpPreference -ErrorAction Stop
   if ($pref -and $pref.ExclusionPath) {
@@ -286,9 +296,12 @@ try {
 } catch {
   if (-not $res.note) { $res.note = 'Windows 11 默认保护排除项列表，需管理员权限查看完整清单' }
 }
-$res | ConvertTo-Json -Compress -Depth 3
-"#;
-    if let Ok(out) = run_powershell_utf8(ps) {
+"#
+    } else {
+        ""
+    };
+    let ps = format!("{status}{paths}$res | ConvertTo-Json -Compress -Depth 3");
+    if let Ok(out) = run_powershell_utf8(&ps) {
         if let Ok(v) = serde_json::from_str::<Value>(out.stdout.trim()) {
             let paths = match &v["paths"] {
                 Value::Array(a) => a
@@ -733,222 +746,12 @@ fn restore_cdm_tweak_from_snapshot(key: &str, prev_values: &serde_json::Map<Stri
     }
 }
 
-fn normalize_lower_win_path(p: &str) -> String {
-    p.trim()
-        .replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_ascii_lowercase()
-}
-
-pub fn validate_defender_exclusion_path(raw: &str, require_exists: bool) -> AppResult<String> {
-    let clean = raw.trim().trim_matches('"').trim();
-    if clean.is_empty() || clean.len() > 260 {
-        return Err(AppError::InvalidInput("排除目录路径长度不合法".into()));
-    }
-    let canon = canonical_safe_path(clean, require_exists)?;
-    if require_exists && !canon.is_dir() {
-        return Err(AppError::NotFound(format!(
-            "目标路径不是有效目录: {}",
-            canon.display()
-        )));
-    }
-    let canon_str = canon.to_string_lossy().into_owned();
-    let norm = normalize_lower_win_path(&canon_str);
-
-    // Never allow excluding an entire drive root (e.g. `c:` / `d:`).
-    if norm.len() <= 2 && norm.ends_with(':') {
-        return Err(AppError::InvalidInput(
-            "安全保护：禁止将整个磁盘根目录加入杀毒排除项".into(),
-        ));
-    }
-
-    // Dynamic system directories (+ C:\ fallbacks) that must never be excluded from Defender.
-    let sys_root = std::env::var("SystemRoot")
-        .ok()
-        .map(|s| normalize_lower_win_path(&s))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| r"c:\windows".into());
-    if norm == sys_root
-        || norm.starts_with(&format!(r"{sys_root}\"))
-        || norm == r"c:\windows"
-        || norm.starts_with(r"c:\windows\")
-    {
-        return Err(AppError::InvalidInput(
-            "安全保护：禁止将 Windows 系统目录或其子目录加入排除项".into(),
-        ));
-    }
-
-    let mut exact_forbidden: Vec<String> = vec![
-        r"c:\program files".into(),
-        r"c:\program files (x86)".into(),
-        r"c:\programdata".into(),
-        r"c:\users".into(),
-    ];
-    for env_key in ["ProgramFiles", "ProgramFiles(x86)", "ProgramData", "USERPROFILE"] {
-        if let Ok(v) = std::env::var(env_key) {
-            let n = normalize_lower_win_path(&v);
-            if !n.is_empty() {
-                exact_forbidden.push(n);
-            }
-        }
-    }
-    if let Ok(sys_drive) = std::env::var("SystemDrive") {
-        let d = normalize_lower_win_path(&sys_drive);
-        if d.len() == 2 && d.ends_with(':') {
-            exact_forbidden.push(format!(r"{d}\users"));
-        }
-    }
-
-    if exact_forbidden.iter().any(|f| norm == *f) {
-        return Err(AppError::InvalidInput(
-            "安全保护：禁止将核心系统目录或整个用户主目录加入排除项".into(),
-        ));
-    }
-
-    Ok(canon_str)
-}
-
-/// Discovers existing local developer/build cache directories suitable as optional Microsoft Defender
-/// exclusions to reduce real-time scan contention during builds. Pure local `Path::is_dir` checks.
-pub fn list_recommended_defender_exclusions(
-    existing_exclusions: &[String],
-) -> Vec<crate::core::types::RecommendedDefenderExclusion> {
-    use std::collections::HashSet;
-
-    let norm_set: HashSet<String> = existing_exclusions
-        .iter()
-        .map(|s| normalize_lower_win_path(s))
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    let env_dir = |key: &str| -> Option<PathBuf> {
-        std::env::var(key)
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    let user = env_dir("USERPROFILE");
-    let local = env_dir("LOCALAPPDATA");
-    let roaming = env_dir("APPDATA");
-    let cargo_home = env_dir("CARGO_HOME").or_else(|| user.as_ref().map(|u| u.join(".cargo")));
-
-    let mut candidates: Vec<(&str, &str, &str, Option<PathBuf>)> = vec![
-        (
-            "cargo_registry",
-            "Rust Cargo 依赖包缓存 (registry)",
-            "大幅降低 rustc / cargo 编译时 MsMpEng.exe 扫描依赖源码与索引的 CPU 抢占（不排除 .cargo\\bin 可执行目录）",
-            cargo_home.as_ref().map(|c| c.join("registry")),
-        ),
-        (
-            "cargo_git",
-            "Rust Cargo Git 依赖缓存 (git)",
-            "降低拉取与编译 Git 依赖仓库时的杀毒实时扫描开销（不排除 .cargo\\bin）",
-            cargo_home.as_ref().map(|c| c.join("git")),
-        ),
-        (
-            "rustup",
-            "Rustup 工具链目录",
-            "包含 rustc / std / llvm 二进制文件，避免每次构建反复校验工具链",
-            env_dir("RUSTUP_HOME").or_else(|| user.as_ref().map(|u| u.join(".rustup"))),
-        ),
-        (
-            "pnpm_store",
-            "pnpm 全局包存储",
-            "前端安装/打包会产生海量硬链接小文件，排除后可明显减轻杀毒 I/O 占用",
-            local.as_ref().map(|l| l.join("pnpm").join("store")),
-        ),
-        (
-            "npm_cache",
-            "npm 本地缓存",
-            "Node.js 包下载与解压缓存目录",
-            local
-                .as_ref()
-                .map(|l| l.join("npm-cache"))
-                .filter(|p| p.is_dir())
-                .or_else(|| roaming.as_ref().map(|r| r.join("npm-cache"))),
-        ),
-        (
-            "pip_cache",
-            "Python pip 缓存",
-            "Python wheel/源码包缓存，减少安装依赖时的扫描耗时",
-            local.as_ref().map(|l| l.join("pip").join("cache")),
-        ),
-        (
-            "uv_cache",
-            "Python uv 缓存",
-            "uv 高速包管理器全局缓存目录",
-            local.as_ref().map(|l| l.join("uv").join("cache")),
-        ),
-        (
-            "gradle",
-            "Gradle 构建缓存",
-            "Java / Android / Kotlin 依赖与构建缓存",
-            user.as_ref().map(|u| u.join(".gradle").join("caches")),
-        ),
-        (
-            "maven",
-            "Maven 本地仓库",
-            "Java Maven 依赖 JAR 包仓库",
-            user.as_ref().map(|u| u.join(".m2").join("repository")),
-        ),
-        (
-            "nuget",
-            ".NET NuGet 包缓存",
-            "C# / .NET / MSBuild 还原包缓存",
-            user.as_ref().map(|u| u.join(".nuget").join("packages")),
-        ),
-        (
-            "go_pkg",
-            "Go 模块与构建缓存",
-            "Go 语言模块依赖与编译缓存",
-            env_dir("GOPATH")
-                .map(|g| g.join("pkg"))
-                .or_else(|| user.as_ref().map(|u| u.join("go").join("pkg"))),
-        ),
-        (
-            "vcpkg",
-            "vcpkg C/C++ 缓存",
-            "C/C++ 原生库编译缓存",
-            local.as_ref().map(|l| l.join("vcpkg")),
-        ),
-    ];
-
-    let mut seen_paths: HashSet<String> = HashSet::new();
-    let mut out = Vec::new();
-    for (id, label, desc, maybe_path) in candidates.drain(..) {
-        let Some(p) = maybe_path else { continue };
-        let raw = p.to_string_lossy().into_owned();
-        let Ok(clean) = validate_defender_exclusion_path(&raw, true) else {
-            continue;
-        };
-        let norm = normalize_lower_win_path(&clean);
-        if !seen_paths.insert(norm.clone()) {
-            continue;
-        }
-        let already_excluded = norm_set.iter().any(|ex| {
-            norm == *ex
-                || norm
-                    .strip_prefix(ex.as_str())
-                    .is_some_and(|rest| rest.starts_with('\\'))
-        });
-        out.push(crate::core::types::RecommendedDefenderExclusion {
-            id: id.into(),
-            label: label.into(),
-            desc: desc.into(),
-            path: clean,
-            already_excluded,
-        });
-    }
-    out
-}
-
 pub fn get_security_snapshot() -> AppResult<SecuritySnapshot> {
     Ok(SecuritySnapshot {
         login: read_login_info(),
         uac: read_uac_info(),
         windows_update: read_wu_info(),
-        defender: read_defender_info(),
+        defender: read_defender_info(false),
         privacy: read_privacy_tweaks(),
         policy_tweaks: read_security_policy_tweaks(),
     })
@@ -1022,13 +825,7 @@ pub fn set_security_policy_direct(key: &str, value: &Value) -> AppResult<Value> 
                         (c, s, uac_level_from_pair(c, s))
                     }
                     _ => {
-                        let lvl = value["level"]
-                            .as_u64()
-                            .ok_or_else(|| AppError::InvalidInput("缺少 level".into()))?
-                            as u8;
-                        if lvl > 3 {
-                            return Err(AppError::InvalidInput("UAC 等级仅支持 0–3".into()));
-                        }
+                        let lvl = checked_uac_level(value)?;
                         let (c, s) = uac_pair_from_level(lvl);
                         (c, s, lvl)
                     }
@@ -1182,64 +979,6 @@ pub fn set_security_policy_direct(key: &str, value: &Value) -> AppResult<Value> 
                     "activeHoursEnd": end,
                     "noAutoRebootWithUsers": no_reboot
                 }))
-            }
-            "defender_list" => {
-                let info = read_defender_info();
-                Ok(serde_json::to_value(info)?)
-            }
-            "defender_add_excl" => {
-                let raw = value["path"].as_str().unwrap_or("");
-                let clean = validate_defender_exclusion_path(raw, true)?;
-                let norm_target = normalize_lower_win_path(&clean);
-                let cur = read_defender_info();
-                if cur
-                    .exclusion_paths
-                    .iter()
-                    .any(|p| normalize_lower_win_path(p) == norm_target)
-                {
-                    return Err(AppError::InvalidInput(format!(
-                        "目录已在 Defender 排除列表中，无需重复添加：{clean}"
-                    )));
-                }
-                let expr = ps_utf8_expr(&clean);
-                let script = format!("$p = {expr}; Add-MpPreference -ExclusionPath $p");
-                let out = run_powershell_utf8(&script)?;
-                if out.code != 0 {
-                    return Err(AppError::System(format!(
-                        "添加 Defender 排除目录失败: {}",
-                        out.stderr.trim()
-                    )));
-                }
-                let updated = read_defender_info();
-                Ok(json!({ "added": clean, "defender": updated }))
-            }
-            "defender_remove_excl" => {
-                let raw = value["path"].as_str().unwrap_or("");
-                let clean = validate_defender_exclusion_path(raw, false)?;
-                let norm_target = normalize_lower_win_path(&clean);
-                let cur = read_defender_info();
-                if cur.available
-                    && cur.note.is_none()
-                    && !cur
-                        .exclusion_paths
-                        .iter()
-                        .any(|p| normalize_lower_win_path(p) == norm_target)
-                {
-                    return Err(AppError::InvalidInput(format!(
-                        "目录不在当前 Defender 排除列表中：{clean}"
-                    )));
-                }
-                let expr = ps_utf8_expr(&clean);
-                let script = format!("$p = {expr}; Remove-MpPreference -ExclusionPath $p");
-                let out = run_powershell_utf8(&script)?;
-                if out.code != 0 {
-                    return Err(AppError::System(format!(
-                        "移除 Defender 排除目录失败: {}",
-                        out.stderr.trim()
-                    )));
-                }
-                let updated = read_defender_info();
-                Ok(json!({ "removed": clean, "defender": updated }))
             }
             "hkcu_policy_tweak" => {
                 let tweak_key = value["tweakKey"]
@@ -1395,13 +1134,8 @@ impl ActionHandler for SecurityUacSetAction {
         Ok(serde_json::to_value(read_uac_info())?)
     }
     fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
+        let level = checked_uac_level(input)?;
         let cur = read_uac_info();
-        let level = input["level"]
-            .as_u64()
-            .ok_or_else(|| AppError::InvalidInput("缺少 level".into()))? as u8;
-        if level > 3 {
-            return Err(AppError::InvalidInput("UAC 等级必须在 0–3 之间".into()));
-        }
         let (target_c, target_s) = uac_pair_from_level(level);
         Ok(ActionPreview {
             action_id: self.spec().id,
@@ -1428,12 +1162,7 @@ impl ActionHandler for SecurityUacSetAction {
         })
     }
     fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let level = input["level"]
-            .as_u64()
-            .ok_or_else(|| AppError::InvalidInput("缺少 level".into()))? as u8;
-        if level > 3 {
-            return Err(AppError::InvalidInput("UAC 等级必须在 0–3 之间".into()));
-        }
+        let level = checked_uac_level(input)?;
         let res = ctx.elevated.execute(ElevatedCommand::SetSecurityPolicy {
             key: "uac_level".into(),
             value: json!({ "level": level }),
@@ -1445,7 +1174,7 @@ impl ActionHandler for SecurityUacSetAction {
         ))
     }
     fn rollback(&self, snap: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let prev = snap["level"].as_u64().unwrap_or(2) as u8;
+        let prev = checked_uac_level(snap)?;
         let payload = match (
             snap.get("consent").and_then(Value::as_u64),
             snap.get("secureDesktop").and_then(Value::as_u64),
@@ -1651,127 +1380,6 @@ impl ActionHandler for SecurityUpdatePolicyAction {
             value: payload,
         })?;
         Ok(("已还原 Windows 更新策略".into(), snap.clone(), true))
-    }
-}
-
-pub struct SecurityDefenderExclAction;
-impl ActionHandler for SecurityDefenderExclAction {
-    fn spec(&self) -> ActionSpec {
-        ActionSpec {
-            id: "security.defender.exclusion".into(),
-            module: "security".into(),
-            title: "管理 Defender 杀毒排除目录".into(),
-            description: "添加或移除代码仓库/编译缓存白名单目录，减少编译卡顿（禁止排除整个盘符）"
-                .into(),
-            risk: RiskLevel::High,
-            requires_elevation: true,
-            reversible: true,
-        }
-    }
-    fn read_state(&self, _ctx: &ExecutionContext<'_>) -> AppResult<Value> {
-        Ok(json!({}))
-    }
-    fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
-        let op = match input["op"].as_str() {
-            Some("add") => "add",
-            Some("remove") => "remove",
-            Some(other) => {
-                return Err(AppError::InvalidInput(format!(
-                    "不支持的 Defender 排除操作: {other}（仅允许 add 或 remove）"
-                )));
-            }
-            None => return Err(AppError::InvalidInput("缺少 op（add 或 remove）".into())),
-        };
-        let raw = input["path"].as_str().unwrap_or("");
-        let clean = validate_defender_exclusion_path(raw, op == "add")?;
-        let norm_clean = normalize_lower_win_path(&clean);
-
-        // When Defender exclusion list is readable in current context, compute exact `changed`
-        // so duplicates/missing entries become safe no-ops without creating misleading snapshots.
-        let cur = read_defender_info();
-        let changed = if cur.available && cur.note.is_none() {
-            let exists = cur
-                .exclusion_paths
-                .iter()
-                .any(|p| normalize_lower_win_path(p) == norm_clean);
-            if op == "add" {
-                !exists
-            } else {
-                exists
-            }
-        } else {
-            true
-        };
-
-        Ok(ActionPreview {
-            action_id: self.spec().id,
-            title: self.spec().title,
-            summary: format!(
-                "{} Defender 排除目录：{clean}",
-                if op == "add" { "添加" } else { "移除" }
-            ),
-            risk: RiskLevel::High,
-            requires_elevation: true,
-            changed,
-            before: json!({ "op": op, "path": clean }),
-            after: json!({ "op": op, "path": clean }),
-        })
-    }
-    fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let op = match input["op"].as_str() {
-            Some("add") => "add",
-            Some("remove") => "remove",
-            Some(other) => {
-                return Err(AppError::InvalidInput(format!(
-                    "不支持的 Defender 排除操作: {other}（仅允许 add 或 remove）"
-                )));
-            }
-            None => return Err(AppError::InvalidInput("缺少 op（add 或 remove）".into())),
-        };
-        let clean =
-            validate_defender_exclusion_path(input["path"].as_str().unwrap_or(""), op == "add")?;
-        let key = match op {
-            "add" => "defender_add_excl",
-            "remove" => "defender_remove_excl",
-            _ => unreachable!(),
-        };
-        let res = ctx.elevated.execute(ElevatedCommand::SetSecurityPolicy {
-            key: key.into(),
-            value: json!({ "path": clean }),
-        })?;
-        Ok((
-            format!(
-                "已{}排除目录「{clean}」",
-                if op == "remove" { "移除" } else { "添加" }
-            ),
-            json!({ "op": op, "path": clean, "defender": res.get("defender").cloned() }),
-            true,
-        ))
-    }
-    fn rollback(&self, snap: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let orig_op = match snap["op"].as_str() {
-            Some("add") => "add",
-            Some("remove") => "remove",
-            _ => return Err(AppError::RollbackUnavailable("快照缺少有效的 op".into())),
-        };
-        let path = snap["path"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| AppError::RollbackUnavailable("快照缺少 path".into()))?;
-        let inv_key = if orig_op == "add" {
-            "defender_remove_excl"
-        } else {
-            "defender_add_excl"
-        };
-        ctx.elevated.execute(ElevatedCommand::SetSecurityPolicy {
-            key: inv_key.into(),
-            value: json!({ "path": path }),
-        })?;
-        Ok((
-            format!("已回滚 Defender 排除目录「{path}」"),
-            snap.clone(),
-            true,
-        ))
     }
 }
 
@@ -2230,25 +1838,23 @@ impl ActionHandler for SecurityScreenLockSetAction {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
-    fn defender_exclusion_blocks_roots_system_dirs_and_bypasses() {
-        assert!(validate_defender_exclusion_path(r"C:\", false).is_err());
-        assert!(validate_defender_exclusion_path(r"D:", false).is_err());
-        assert!(validate_defender_exclusion_path("D:/", false).is_err());
-        assert!(validate_defender_exclusion_path(r"C:\Windows", false).is_err());
-        assert!(validate_defender_exclusion_path("C:/Windows", false).is_err());
-        assert!(validate_defender_exclusion_path("c:/windows/system32", false).is_err());
-        assert!(validate_defender_exclusion_path(r"C:\Windows\System32", false).is_err());
-        assert!(validate_defender_exclusion_path(r"C:\Users\..\Windows", false).is_err());
-        assert!(validate_defender_exclusion_path(r"\\?\C:\Windows", false).is_err());
-        assert!(validate_defender_exclusion_path(r"C:\Program Files", false).is_err());
-        assert!(validate_defender_exclusion_path(r"C:\ProgramData", false).is_err());
-        assert!(validate_defender_exclusion_path(r"C:\Users", false).is_err());
-        assert!(validate_defender_exclusion_path(r"relative\dir", false).is_err());
-        assert_eq!(
-            validate_defender_exclusion_path("d:/Code/MyRepo/", false).unwrap(),
-            r"D:\Code\MyRepo"
-        );
+    fn retired_defender_policy_keys_are_rejected_by_the_worker() {
+        for key in ["defender_add_excl", "defender_remove_excl", "defender_list"] {
+            assert!(matches!(
+                set_security_policy_direct(key, &Value::Null),
+                Err(AppError::InvalidInput(msg)) if msg.contains("不允许的安全策略键")
+            ));
+        }
+    }
+
+    #[test]
+    fn invalid_uac_values_cannot_wrap_into_another_level() {
+        for value in [json!(4), json!(256), json!(u64::MAX), json!(-1), Value::Null] {
+            assert!(checked_uac_level(&json!({ "level": value })).is_err());
+        }
+        assert_eq!(checked_uac_level(&json!({ "level": 2 })).unwrap(), 2);
     }
 
     #[test]

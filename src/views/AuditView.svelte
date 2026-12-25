@@ -136,6 +136,8 @@
   });
 
   function isRowRollbackable(r: AuditEntry): boolean {
+    // Keep historical entries visible, but retired Defender writes cannot be replayed.
+    if (r.actionId === 'security.defender.exclusion') return false;
     return (r.status === 'success' || r.status === 'partial_failed') && !r.rolledBack && !!r.snapshotId;
   }
 

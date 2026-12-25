@@ -196,7 +196,7 @@
     </td>
     <td width="33.3%" valign="top">
       <h4>🔄 静默克制的自更新</h4>
-      <p>每 24 小时至 7 天检查一次官方 GitHub Releases，可选后台预下载。下载经过 WinHTTP 白名单、SHA-256 和 PE 文件校验。后台下载不会自动安装。</p>
+      <p>每 24 小时至 7 天检查一次官方 GitHub Releases，当前源码默认仅提醒。需要后台预下载时，请在软件设置中重新开启。安装前会核对更新来源、版本、文件格式和 SHA-256，下载后仍需确认安装。</p>
       <p>从 v0.1.33 起，安装版支持原地更新。点击“立即更新并重启”后，WinDeck 会在原目录完成安装并自动重启。手动打开安装包时显示简体中文向导。从 v0.1.32 或更早的安装版首次升级时，旧更新器仍可能打开一次向导。</p>
     </td>
   </tr>
@@ -251,7 +251,7 @@
 | **进阶调优** | **硬件、磁盘与清理** | **CPU 防卡顿守护 & 卡顿真凶诊断**、**Cargo 并发核数**、**连续内存守护 & 桌面悬浮球**、免管理员 NVMe SMART IOCTL & TRIM、大文件分析、缓存清理 |
 | | **实用工具箱** | 文件占用解锁（File Locksmith）、窗口置顶/透明/无边框/穿透、**鼠标锁定抓凶与解锁 (`ClipCursor` + 全局热键)**、**屏幕取色器 / 字体预览 / 剪贴板急救**、外部绿色工具收录 |
 | | **系统偏好与修复** | **Win10 经典右键菜单（兼容 21H2–26H2 双引擎）与 26H2 原生菜单微调**、右键固定「在终端中打开」、**DISM / SFC / WinSxS 修复**、环境变量 & PATH 去重、WSL2 `.wslconfig` |
-| | **安全与更新策略** | **可疑链接与文件云端查验（`urlscan.io` + `VirusTotal` 双云端防偷 IP 与实拍截图 / 文件指纹查毒）**、UAC 等级、暂停更新与防重启、**Defender 编译白名单**、AI / Copilot / Recall / 广告去噪、流氓证书拦截 |
+| | **安全与更新策略** | **可疑链接与文件云端查验（`urlscan.io` + `VirusTotal` 双云端防偷 IP 与实拍截图 / 文件指纹查毒）**、UAC 等级、暂停更新与防重启、**Defender 防护状态和排除项只读查看**、AI / Copilot / Recall / 广告去噪、流氓证书拦截 |
 | **安全底座** | **审计、回滚与蓝屏** | SQLite WAL 全量操作审计与**一键回滚**、系统还原点创建、**BSOD Minidump 与事件日志中文停机码解读** |
 | | **软件设置** | **中 / EN 双语即时切换（默认中文，含托盘）**、Liquid Glass 主题与 DWM 透底材质、关窗销毁 WebView2 策略、UAC 短时授权窗（60–1800s）、低频无打扰更新与后台预下载、配置备份导入 |
 
@@ -336,9 +336,11 @@
 <br />
 
 - **零监听端口 & 透明可控外联**：无内嵌后台 HTTP 服务；`ip_guard` / `proxy_traffic` / `cpu_guard` 等守护均默认关闭且 `Condvar` 零轮询挂起；低频更新仅在打开主窗口时按冷却查询官方 GitHub Releases（可一键设为仅检查或关闭）；全部外网请求严格锁定 HTTPS-443 域名白名单，Clash/sing-box 控制器仅允许回环地址（`127.0.0.1` / `localhost` / `::1`）。
-- **零任意 Shell 透传**：全部变更经由 `160` 个强类型 IPC、`94` 个 `ActionHandler`、`41` 个 `ElevatedCommand` 白名单分发，完整落盘 SQLite WAL。
+- **操作权限**　系统变更通过有类型约束的命令和操作列表分发，审计记录保存在本机 SQLite 数据库中。
 - **按需 UAC 短时提权通道**：无头 `--elevated-worker` + 受 SDDL / 父 PID 校验 / 一次性焚毁令牌 / 常量时间比较（`subtle`）保护的本地命名管道，后台守护**绝不静默弹 UAC**。
-- **多层只读与硬锁保护**：关键内核进程、微软核心服务、活动驱动、系统核心 UWP、微信/QQ 聊天记录、Ollama / LM Studio 模型权重、WSL `.vhdx` 虚拟磁盘、整盘根目录 Defender 排除均设防误删硬锁。
+- **多层只读与硬锁保护**：关键内核进程、微软核心服务、活动驱动、系统核心 UWP、微信/QQ 聊天记录、Ollama / LM Studio 模型权重、WSL `.vhdx` 虚拟磁盘均设防误删硬锁。
+
+**v0.1.34 发布后的源码改动**　更新器拒绝该版本及已记录的三个文件哈希。应用内更新需用普通用户权限，保留 Windows 脚本策略。WinDeck 不再增删 Defender 排除项，已有排除项保持原样。主动扫描可能触发系统隔离。以上改动不影响已发布的安装包和便携版。
 
 <details>
 <summary><strong>克制清单 — WinDeck 明确不做的事</strong></summary>
@@ -380,7 +382,7 @@ windeck.exe --open network:ping      # 直达连续 Ping 与路由抖动图
 windeck.exe --open toolbox:cursor    # 直达鼠标锁定抓凶与解锁
 windeck.exe --open toolbox:utils     # 直达屏幕取色器与字体预览
 windeck.exe --open security:inspector # 直达可疑链接与文件云端查验（防偷 IP / 判毒）
-windeck.exe --open security:defender  # 直达 Defender 编译白名单
+windeck.exe --open security:defender  # 查看 Defender 防护状态
 ```
 
 > 数据目录位于 `%LOCALAPPDATA%\WinDeck\windeck.db`（SQLite WAL 模式；首次启动自动无损兼容迁移旧版 `%LOCALAPPDATA%\PCControl\pc_control.db`）。

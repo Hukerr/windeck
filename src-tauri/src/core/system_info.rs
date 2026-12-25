@@ -163,11 +163,11 @@ mod win {
         count
     }
 
-    pub fn is_elevated() -> bool {
+    pub fn current_process_elevation() -> Option<bool> {
         unsafe {
             let mut token = HANDLE::default();
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
-                return false;
+                return None;
             }
             let mut elev = TOKEN_ELEVATION::default();
             let mut returned = 0u32;
@@ -180,7 +180,8 @@ mod win {
             )
             .is_ok();
             let _ = CloseHandle(token);
-            ok && elev.TokenIsElevated != 0
+            (ok && returned as usize == size_of::<TOKEN_ELEVATION>())
+                .then_some(elev.TokenIsElevated != 0)
         }
     }
 
@@ -490,6 +491,7 @@ mod win {
             NativeToolId::SoundSettings => ("mmsys.cpl".into(), "".into()),
             NativeToolId::DisplaySettings => ("ms-settings:display".into(), "".into()),
             NativeToolId::WindowsUpdate => ("ms-settings:windowsupdate".into(), "".into()),
+            NativeToolId::WindowsSecurity => ("ms-settings:windowsdefender".into(), "".into()),
             NativeToolId::BluetoothSettings => ("ms-settings:bluetooth".into(), "".into()),
             NativeToolId::InstalledApps => ("ms-settings:appsfeatures".into(), "".into()),
             NativeToolId::InputLanguages => ("ms-settings:regionlanguage".into(), "".into()),
@@ -529,12 +531,12 @@ mod win {
 }
 
 #[cfg(windows)]
-pub(crate) use win::is_low_integrity;
+pub(crate) use win::{current_process_elevation, is_low_integrity};
 
 pub fn is_current_process_elevated() -> bool {
     #[cfg(windows)]
     {
-        win::is_elevated()
+        current_process_elevation().unwrap_or(false)
     }
     #[cfg(not(windows))]
     {

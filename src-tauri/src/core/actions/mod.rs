@@ -150,7 +150,6 @@ pub fn build_registry() -> Vec<Arc<dyn ActionHandler>> {
         Arc::new(security::SecurityUacSetAction),
         Arc::new(security::SecurityUpdatePauseAction),
         Arc::new(security::SecurityUpdatePolicyAction),
-        Arc::new(security::SecurityDefenderExclAction),
         Arc::new(security::SecurityPrivacySetAction),
         Arc::new(security::SecurityScreenLockSetAction),
         // Module I: Scene Profiles

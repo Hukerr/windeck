@@ -126,7 +126,7 @@ const EXACT: Record<string, string> = {
   '驱动备份与旧驱动清理': 'Driver Backup & Old Driver Cleanup',
   'Windows 可选功能与运行库': 'Optional Features & Runtimes',
   '暂停更新、反广告与隐私策略': 'Pause Updates, Ad-Free & Privacy',
-  'Defender 排除目录白名单': 'Defender Dev Exclusions',
+  'Microsoft Defender 防护状态': 'Microsoft Defender status',
   '系统健康一键修复 (SFC / DISM)': 'System Health Repair (SFC / DISM)',
   '我的外部绿色工具箱': 'Portable Tools Launcher',
   '文件占用解除（删不掉解锁）': 'File Locksmith (Unlock Files)',
@@ -255,8 +255,7 @@ const EXACT: Record<string, string> = {
     'Toggle WSL, Windows Sandbox & Hyper-V and check missing VC++ / .NET / DirectX runtimes',
   '暂停烦人的 Windows 更新并防半夜自动重启，一键关闭系统推广广告、Bing 与遥测':
     'Pause Windows Updates, block overnight auto-reboots and disable ads, Bing search & telemetry',
-  '把常用工作 / 编译目录加入 Windows 安全中心排除项，减轻杀毒实时扫盘引起的卡顿':
-    'Add dev/build folders to Microsoft Defender exclusions to cut real-time scan overhead',
+  '查看实时防护状态，按需只读查看排除项': 'Check real-time protection and view exclusions on request (read-only)',
   '桌面图标变白纸、系统组件异常或更新卡死时，一键运行官方修复与重建图标缓存':
     'Run official SFC/DISM repairs, rebuild broken white-paper icon cache and reset Windows Update',
   '集中收纳本机绿色便携 exe（如 Everything / CPU-Z），支持一键启动并固定到首页卡片':
@@ -495,9 +494,9 @@ const EXACT: Record<string, string> = {
   '每天 1 次': 'Daily',
   '每 3 天': 'Every 3 Days',
   '每周 1 次': 'Weekly',
-  '后台静默预下载并校验（推荐）': 'Silent Background Pre-Download & Verify (Recommended)',
-  '发现新版后在后台下载并校验文件。点击「立即更新并重启」才会应用更新。':
-    'Downloads and verifies new releases in the background. Choose Update & Restart Now to apply the update.',
+  '后台预下载并校验': 'Download and verify updates in the background',
+  '默认只提醒。开启后会在后台下载并校验更新包，安装前仍需你确认。':
+    'Notifications only by default. If enabled, updates download in the background and still need your approval to install.',
   '恢复提醒': 'Restore Alerts',
   '浏览器查看发行版': 'View Releases in Browser',
   '可一键更新': 'Update Available',
@@ -594,10 +593,10 @@ const EXACT: Record<string, string> = {
   '局域网 Web 接口（预留）': 'LAN Web API (Disabled)',
   '默认关闭': 'Off by Default',
   '桌面状态悬浮球': 'Desktop Floating Status Ball',
-  '点一下自动完成「应用内下载 → SHA-256 安全校验 → 备份旧程序并替换重启」，本地配置与多屏存档完整保留。':
-    'One click to download in-app, verify SHA-256 & PE headers, back up old binary, and restart with all settings preserved.',
-  '原生 WinHTTP 白名单流式下载（自动遵循系统代理）、纯 Rust SHA-256 常量时间校验与 PE 头验证；原生 Rust 进程退出约 1 秒后自动替换并重启回本页。':
-    'Native WinHTTP allowlisted download (respects system proxy), constant-time Rust SHA-256 & PE verification, and seamless in-place restart.',
+  '便携版更新会核对文件完整性、备份旧程序并重启。仅下载不会安装。':
+    'Portable updates verify file integrity, back up the old app and restart. Downloading alone never installs an update.',
+  '更新需要普通用户权限。如果系统策略不允许，WinDeck 会停止更新并保留原有策略。':
+    'Run WinDeck as a standard user to update. If system policy blocks an update, WinDeck stops and leaves the policy unchanged.',
 
   // ---- Overview & Bento Dashboard ----
   '自定义': 'Customize',
@@ -1318,8 +1317,8 @@ const EXACT: Record<string, string> = {
     'Pause Windows updates safely, block surprise reboots, and disable built-in ads — all changes are one-click reversible.',
   '安全与更新策略 · 专业模式（Update / UAC / Defender / 隐私）':
     'Security & Update Policies · Expert Mode (Update / UAC / Defender / Privacy)',
-  '完整显示 UAC 注册表值、Windows Update 暂停期限与组策略防重启、Microsoft Defender 排除路径（拦截盘符根目录与系统目录）。':
-    'Shows raw UAC registry values, Windows Update pause windows, anti-reboot policy, and Defender exclusions (blocks drive roots & system dirs).',
+  '查看 UAC 注册表值、Windows 更新策略和 Microsoft Defender 防护状态。':
+    'View UAC registry values, Windows Update policies and Microsoft Defender protection status.',
   '正在读取系统安全与更新策略…': 'Loading security and update policies…',
   'Windows 系统更新控制': 'Windows Update Controls',
   '正常自动更新': 'Automatic Updates Active',
@@ -1422,25 +1421,20 @@ const EXACT: Record<string, string> = {
     'Disabling all UAC prompts significantly reduces system security. Switch to "Never Notify" anyway?',
   '保持安全': 'Keep Protected',
   '仍要关闭': 'Disable Anyway',
-  'Windows 杀毒软件白名单目录（防编译卡顿）': 'Windows Defender Exclusion Folders (Build Speed)',
-  'Microsoft Defender 排除目录管理': 'Microsoft Defender Exclusions',
-  '实时防护：运行中': 'Real-Time Protection: Active',
-  '实时防护：未开启': 'Real-Time Protection: Off',
-  '可以把自己信任的代码仓库或编译缓存文件夹加入白名单以提速；已内置安全锁，禁止排除整个盘符（如':
-    'Exclude trusted code repos or build caches for faster compiles. Safety locks block excluding entire drives (like',
-  '）或系统目录。': ') or system directories.',
-  '授权查看当前白名单': 'Authorize to View Exclusions',
-  '提权刷新列表 (UAC)': 'Refresh List (UAC)',
-  '粘贴文件夹完整路径，例如 D:\\Projects 或 C:\\Users\\YourName\\.cargo\\registry':
-    'Paste full folder path, e.g. D:\\Projects or C:\\Users\\YourName\\.cargo\\registry',
+  '实时防护已开启': 'Real-time protection on',
+  '实时防护未开启': 'Real-time protection off',
+  '实时防护状态未知': 'Real-time protection unknown',
+  'WinDeck 只读取防护状态。遇到拦截时，请保留隔离并在 Windows 安全中心查看保护历史记录。':
+    'WinDeck has read-only access. Keep blocked files quarantined and check Protection history in Windows Security.',
+  '查看排除项（管理员只读）': 'View exclusions (admin, read-only)',
+  '刷新排除项（管理员只读）': 'Refresh exclusions (admin, read-only)',
+  '正在以管理员权限读取排除项…': 'Reading exclusions with administrator access…',
+  '未读取到可见的排除路径。': 'No exclusion paths are visible.',
+  '打开 Windows 安全中心': 'Open Windows Security',
+  '查看防护状态': 'View protection status',
+  '编译时生成的大量文件会触发实时扫描。请保持防护开启，等扫描完成后重试，或减少并行编译任务。':
+    'Build output may trigger real-time scans. Keep protection enabled and try again after the scan, or reduce the number of parallel jobs.',
   '浏览…': 'Browse…',
-  '加入白名单': 'Add Exclusion',
-  '本机已检测到的常用编译 / 包缓存目录（一键加入白名单）':
-    'Detected Build / Package Cache Folders (One-Click Exclude)',
-  '仅展示当前电脑实际存在的目录；也可点「浏览…」添加代码工作区':
-    'Only shows folders existing on this PC; click "Browse…" to add custom code workspaces',
-  '已排除': 'Excluded',
-  '+ 加入': '+ Add',
   '已自动隐藏 UAC 底层注册表数值与组策略技术标记；不确定某项作用时保持「最推荐」即可。':
     'Raw UAC registry values and Group Policy paths are hidden in Simple Mode; keep "Recommended" if unsure.',
   '流氓软件签名拦截（源头禁装）': 'Untrusted Publisher Blocker',
@@ -1585,8 +1579,8 @@ const EXACT: Record<string, string> = {
   '可疑文件体检': 'Suspicious File Check',
   '已内置本地抓 IP 站识别（webhook.site / grabify / iplogger 等）':
     'Built-in offline IP-grabber detection (webhook.site, grabify, iplogger, etc.)',
-  '只读静态体检：绝不运行文件、默认绝不上传原件':
-    'Read-only static check: never executes files, never uploads originals by default',
+  'WinDeck 不运行文件。主动扫描时，Defender 可能按系统策略隔离文件。':
+    'WinDeck does not run the file. Defender may quarantine files during a requested scan.',
   '本机云端查验密钥（免费注册填入）': 'Local Cloud API Keys (Free Account BYOK)',
   'Windows DPAPI 加密存储': 'Windows DPAPI Encrypted',
   '密钥仅加密保存在你当前 Windows 账户的本地数据库中，配置备份时自动跳过不导出；两个接口各自独立，只填其中一个也能使用。':
@@ -1633,9 +1627,17 @@ const EXACT: Record<string, string> = {
   '体检中…': 'Inspecting…',
   '仅发送 SHA-256 指纹查 VirusTotal 杀毒库（不上传原件）':
     'Look up SHA-256 hash on VirusTotal (original file is never uploaded)',
-  '同时调用本机 Windows 安全中心 (Defender) 扫毒':
-    'Also run local Windows Defender single-file scan',
-  '用 Windows 安全中心扫毒': 'Scan with Windows Defender',
+  '同时使用 Defender 扫描（可能隔离文件）': 'Also scan with Defender (may quarantine files)',
+  '使用 Defender 扫描（可能隔离）': 'Scan with Defender (may quarantine)',
+  'Defender 报告了威胁': 'Defender reported a threat',
+  '本次扫描未发现威胁': 'No threats found in this scan',
+  '未能确认 Defender 扫描结果': 'Defender scan result unavailable',
+  '结果未确认': 'Unconfirmed',
+  '请勿运行或解除隔离，请在 Windows 安全中心核对保护历史记录。':
+    'Do not run or restore the file. Review Protection history in Windows Security.',
+  '请在 Windows 安全中心核对保护历史记录，确认前请勿打开文件。':
+    'Check Protection history in Windows Security before opening the file.',
+  '扫描未发现威胁也不能保证文件安全，请核实来源。': 'A clean scan does not guarantee safety. Verify the source.',
   'Defender 扫毒中…': 'Defender Scanning…',
   '文件名与大小': 'File Name & Size',
   '真实格式识别（文件头）': 'True Format (Magic Bytes)',
@@ -1646,7 +1648,18 @@ const EXACT: Record<string, string> = {
   'VirusTotal 指纹查毒（零上传）': 'VirusTotal Hash Lookup (Zero Upload)',
   '在 VirusTotal 查看该指纹报告': 'View Hash Report on VirusTotal',
   '本机 Windows 安全中心 (Defender)': 'Local Windows Defender Scan',
-  '最近查验记录（仅保存在本机）': 'Recent Checks (Local Only)',
+  '最近完整查验记录（仅存本机，不含单独复扫）': 'Recent full checks (local only, excludes separate rescans)',
+  '选择或粘贴本地文件路径（PDF、文档、压缩包或安装包）': 'Select a local file or paste its path (PDF, document, archive or installer)',
+  '仍有其他风险提示': 'Other warnings remain',
+  '请核实风险提示和文件来源，确认前请勿打开文件。': 'Check the warnings and verify the source before opening the file.',
+  '未见威胁': 'No threats found',
+  '检出威胁': 'Threat detected',
+  '尚未扫描': 'Not scanned',
+  '本次 Defender 扫描未发现已知威胁。': 'Defender found no known threats in this scan.',
+  '目标文件已变化或不可读。请先核对文件及保护历史记录。': 'The file changed or could not be read. Check the file and Protection history.',
+  '扫描期间文件发生变化、不可读或已被隔离。请勿运行，请查看保护历史记录。': 'The file changed, became unreadable or was quarantined. Do not run it. See Protection history.',
+  'Defender 报告了威胁或处置操作。请勿运行文件，请查看 Windows 安全中心的保护历史记录。': 'Defender reported a threat or took action. Do not run the file. Review Protection history in Windows Security.',
+  '无法确认 Defender 的扫描结果。请勿运行文件，请查看 Windows 安全中心的保护历史记录。': 'Defender could not confirm the result. Do not run the file. Review Protection history in Windows Security.',
   '清空记录': 'Clear History',
   '高危': 'Danger',
   '警惕': 'Caution',

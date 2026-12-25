@@ -1243,7 +1243,10 @@ mod tests {
         assert_eq!(s.elevation_ttl_secs, 300);
         assert!(s.destroy_webview_on_close);
         assert!(s.auto_check_updates);
-        assert!(s.auto_predownload_updates);
+        assert!(!s.background_download_opt_in);
+        let old: AppSettings = serde_json::from_str(r#"{"autoPredownloadUpdates":true}"#).unwrap();
+        assert!(!old.background_download_opt_in);
+        s.background_download_opt_in = true;
         assert_eq!(s.update_check_interval_hours, 24);
 
         s.elevation_ttl_secs = 99999;
@@ -1261,6 +1264,7 @@ mod tests {
         assert_eq!(saved.glass_tint, "dusk");
         assert_eq!(saved.window_backdrop, "acrylic");
         assert_eq!(saved.update_check_interval_hours, 168);
+        assert!(store.get_settings().unwrap().background_download_opt_in);
 
         // Legacy v0.1.7 JSON without glassTint / windowBackdrop / predownload fields must deserialize cleanly.
         let legacy = r#"{"theme":"dark","uiMode":"expert","closeToTray":true,"destroyWebviewOnClose":true,"elevationMode":"window","elevationTtlSecs":300,"lanApiEnabled":false,"lanApiPort":17390,"autoCheckUpdates":false}"#;
@@ -1270,7 +1274,7 @@ mod tests {
         assert_eq!(parsed.ui_mode, "expert");
         assert_eq!(parsed.language, "zh-CN");
         assert!(!parsed.auto_check_updates);
-        assert!(parsed.auto_predownload_updates);
+        assert!(!parsed.background_download_opt_in);
         assert_eq!(parsed.update_check_interval_hours, 24);
 
         // Language roundtrip and invalid fallback.
