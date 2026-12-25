@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.1, v0.2.0 and v0.1.34 are unsigned.
+Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
 
 ## Defender report
 
@@ -19,6 +19,10 @@ The cause is unresolved. Matching hashes establish file identity only. [SmartScr
 - **用户处理**　请勿安装或升级到 v0.1.34，保留隔离，不要关闭防护或添加排除项。若已运行，请更新安全情报并进行完整扫描。打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，记录威胁名、受影响的文件名、版本及检测时间。分享截图前遮住用户名和完整路径。
 - **If affected** — Do not install or upgrade to v0.1.34. Keep the file quarantined and protection enabled. Avoid exclusions. If you ran it, update security intelligence and run a full scan. In Windows Security, open **Virus & threat protection → Protection history**. Record the detection name, affected filename, version and time. Redact usernames and private paths.
 - **Maintainers** — Pause distribution while reviewing the affected build. Check the source, dependencies, signing status and provenance. Recheck the final installer, its extracted program and the portable file before distribution. Preserve the original detection record.
+
+### Release checks for v0.2.2
+
+On 2026-12-25, Microsoft Defender (security intelligence 1.467.162.0) reported no threats in the [v0.2.2 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.2) or the extracted application from [build 51765901749](https://github.com/Hukerr/windeck/actions/runs/51765901749). The extracted `windeck.exe` had SHA-256 `a7eebaac1dbbabae1ab7f7de3fd53b61298daacdaa8dbb13c4984b0722c5e0a4`. The result applies only to these files at the time of the scan.
 
 ### Release checks for v0.2.1
 
