@@ -1,5 +1,5 @@
 > [!WARNING]
-> **Security notice for v0.1.34**  Microsoft Defender quarantined the `windeck.exe` inside the installer during a verification scan. Postpone installation and upgrades, and keep detected files quarantined. [Detection details and guidance](./SECURITY.md#defender-report)
+> **Security notice for v0.1.34** Microsoft Defender quarantined the `windeck.exe` inside that installer during a verification scan. Do not install that version or restore quarantined files. [Detection details and guidance](./SECURITY.md#defender-report)
 
 <div align="center">
 
@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-205%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="205 Unit Tests Passed" />
+  <img src="https://img.shields.io/badge/TESTS-253%20Rust%20%2B%2041%20Node-22c55e?style=flat-square&labelColor=0f1624" alt="253 Rust and 41 Node.js tests passed" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-3b82f6?style=flat-square&labelColor=0f1624" alt="MIT License" /></a>
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
@@ -66,8 +66,19 @@
       <img src="./docs/assets/screenshots/overview-en-dark.png" alt="WinDeck Overview & Scenes — 12-Column Liquid Glass Bento Dashboard" width="100%" />
     </picture>
   </a>
-  <p><sub><strong>Overview &amp; Scenes · 12-Column Liquid Glass Bento Dashboard</strong> — Automatically adapts to GitHub dark/light theme. Features 3 dark ambient tints (<code>Dusk</code> · <code>Titanium</code> · <code>Warm</code>), native DWM <code>Acrylic / Mica</code> backdrop, customizable widgets, portable tool launcher, 4 live background guards, and one-click scene profiles.</sub></p>
+  <p><sub><strong>WinDeck v0.2.0 · Dashboard</strong> · The screenshot uses sample device data and follows your GitHub theme. Arrange the dashboard widgets and sections to suit you. Dark mode includes Dusk, Titanium and Warm tints.</sub></p>
 </div>
+
+**Start on the dashboard** with shortcuts to speed tests, cache cleanup, display and audio, app management and the context menu. If you previously rearranged or hid sections, the new shortcuts appear at the end. Use **Customize** to move or hide them.
+
+Press **Ctrl + K** and try “slow internet”, “disk full” or “right click”. Enter opens the matching tool. Cache cleanup starts with nothing selected and shows a list for review before deletion. The context menu counts only entries WinDeck can restore from its records.
+
+**Seasons and holidays** follow the PC’s local date across the dashboard, sidebar, cards, calendar, floating monitor and Pixel Weather. The four seasons start in March, June, September and December. WinDeck uses 17 designs for four seasons and 30 holidays. Only actual festival dates override the season. Choose **Seasons & holidays**, **Seasons only** or **Off** in Settings under **Seasonal decorations**.
+
+![Seasons in Shanghai and holiday scenes in Pixel Weather](./docs/assets/screenshots/seasonal-weather.png)
+
+The first row shows Shanghai at the same hour in four seasons. The second shows Christmas, Spring Festival, Mid-Autumn Festival and Dragon Boat Festival with sample forecasts. Decorations work offline. Weather, sunrise and sunset still follow the selected city.
+The floating monitor changes only its glass tint. On a tray-only start, or after 32 days with both windows closed, it uses seasonal colors until the dashboard or weather window opens.
 
 ---
 
@@ -147,7 +158,7 @@ Mouse freezing during all-core Rust / C++ builds or video encodes? The pure-Rust
 </table>
 
 <details>
-<summary><strong>🎨 Compare Side-by-Side: Liquid Glass Dark (Dusk) vs Frosted Light</strong></summary>
+<summary><strong>🎨 Compare the Dusk and Light dashboards</strong></summary>
 
 <br />
 
@@ -191,12 +202,12 @@ Mouse freezing during all-core Rust / C++ builds or video encodes? The pure-Rust
       <p>Strictly separates CN direct and Global/Proxy exit probes with <strong>zero cross-region fallback</strong>; natively detects physical Ethernet/Wi-Fi vs <code>TUN</code> overlays and syncs to the Floating Ball.</p>
     </td>
     <td width="33.3%" valign="top">
-      <h4>🔁 Full Audit &amp; One-Click Rollback</h4>
-      <p>Every system modification flows through a typed <code>read → diff → snapshot → apply → audit</code> pipeline stored in local SQLite WAL, supporting one-click rollback with zero opaque tweaks.</p>
+      <h4>🔁 Local audit history and undo</h4>
+      <p>WinDeck stores action records in a local SQLite database. Reversible actions offer an undo option. Irreversible actions such as cache cleanup require confirmation.</p>
     </td>
     <td width="33.3%" valign="top">
       <h4>🔄 Quiet Self-Updater</h4>
-      <p>WinDeck checks official GitHub Releases every 24 hours to 7 days. The current source defaults to notifications only. Re-enable background downloads in Settings if desired. The updater checks the source, version, PE headers and SHA-256 before installation. Downloading alone never installs an update.</p>
+      <p>WinDeck checks official GitHub Releases every 24 hours to 7 days. Version 0.2.0 defaults to notifications only. Re-enable background downloads in Settings if desired. The updater checks the source, version, PE headers and SHA-256 before installation. Downloading alone never installs an update.</p>
       <p>Starting with v0.1.33, choose Update &amp; Restart Now to update an installed copy in place and reopen WinDeck automatically. Manually opening the installer shows a Simplified Chinese wizard. Installed versions up to v0.1.32 may still open that wizard once when upgrading.</p>
     </td>
   </tr>
@@ -252,8 +263,8 @@ Organized into **14 lazily-loaded routes (70+ real capabilities)** — press `Ct
 | | **Toolbox** | File Locksmith, Window Manager (pin/opacity/borderless/click-through), **Cursor Lock Guard (`ClipCursor` + global hotkey)**, **color picker / font preview / clipboard rescue**, external portable tool launcher |
 | | **Tweaks & Repair** | **Classic Win10 context menu (Win11 21H2–26H2 dual-engine) & 26H2 modern tweaks**, pinned Windows Terminal menu, **DISM / SFC / WinSxS repair**, Env Vars & PATH dedupe, WSL2 `.wslconfig` |
 | | **Security & Updates** | **Cloud Link & File Inspector (`urlscan.io` + `VirusTotal` anti-IP-leak screenshots & hash-only file check)**, UAC levels, update pause & anti-reboot, **read-only Defender status and exclusion list**, AI / Copilot / Recall / ad cleanup, rogue cert blocker |
-| **Security & Core** | **Audit & BSOD** | SQLite WAL full operation audit & **one-click rollback**, System Restore Points, **BSOD Minidump & Event Log stop-code analyzer** |
-| | **Settings** | **Instant Chinese / English switch (default Chinese, synced to tray)**, Liquid Glass themes & DWM backdrop, WebView2 disposal policy, UAC timed window (60–1800s), quiet auto-updates & JSON backup |
+| **Security & Core** | **Audit & BSOD** | SQLite WAL action history and **undo for reversible actions**, System Restore Points, **BSOD Minidump & Event Log stop-code analyzer** |
+| | **Settings** | **Instant Chinese / English switch (default Chinese, synced to tray)**, Liquid Glass themes & DWM backdrop, WebView2 disposal policy, UAC timed window (60–1800s), update notifications, optional background downloads & JSON backup |
 
 ---
 
@@ -340,7 +351,7 @@ Open **Performance & Cleanup → Memory Monitor, Leak Diagnosis & Cleanup** or r
 - **On-Demand Short-Lived UAC Elevation**: Headless `--elevated-worker` communicates over a local named pipe hardened with SDDL ACLs, parent PID verification, one-time burn tokens, and constant-time comparison (`subtle`). Background guards **never trigger surprise UAC prompts**.
 - **Data protection** — WinDeck restricts changes to critical kernel processes, core Microsoft services, active drivers, core UWP packages, WeChat and QQ chat logs, Ollama and LM Studio weights, and WSL `.vhdx` disks.
 
-**Source changes after v0.1.34** — The updater rejects that release and the three recorded hashes. In-app installation requires standard-user privileges and respects Windows script policy. WinDeck no longer adds or removes Defender exclusions. Existing exclusions remain unchanged. A requested scan may quarantine files. These changes do not affect published binaries.
+**Updates and protection in v0.2.0** — The updater rejects v0.1.34 and the three recorded hashes. In-app installation requires standard-user privileges and respects Windows script policy. The Defender panel is read-only and leaves existing exclusions unchanged. A requested scan may quarantine files.
 
 <details>
 <summary><strong>Restraint List — What WinDeck Deliberately Refuses to Include</strong></summary>
@@ -356,15 +367,15 @@ Open **Performance & Cleanup → Memory Monitor, Leak Diagnosis & Cleanup** or r
 
 ## Download and Quick Start
 
-[v0.1.34 release record](https://github.com/Hukerr/windeck/releases/tag/v0.1.34) for Windows 11 x64 with built-in WebView2. Postpone installation and upgrades during review. Use the file details below for identification.
+[Download WinDeck v0.2.0](https://github.com/Hukerr/windeck/releases/tag/v0.2.0) for Windows 11 x64 with the built-in WebView2 runtime.
 
-| Artifact | Description | Size (`v0.1.34`) | Best For |
-| --- | --- | ---: | --- |
-| **`WinDeck-0.1.34-x64-setup.exe`** | Standard NSIS installer (with shortcuts & uninstaller) | `3.64 MiB` | Standard desktop installation |
-| **`WinDeck-0.1.34-x64-portable.exe`** | Single-file portable binary (with verified in-place self-updater) | `10.57 MiB` | Portable / pinned taskbar users |
-| **`SHA256SUMS.txt`** | SHA-256 verification manifest for all release artifacts | `193 B` | Integrity verification |
+| File | Use | Size |
+| --- | --- | ---: |
+| [`WinDeck-0.2.0-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.0/WinDeck-0.2.0-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `3.65 MiB` |
+| [`WinDeck-0.2.0-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.0/WinDeck-0.2.0-x64-portable.exe) | Portable program, no installation required | `10.58 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.0/SHA256SUMS.txt) | SHA-256 checksums for both packages | `191 B` |
 
-> v0.1.34 is unsigned. A SHA-256 match only confirms that the file matches the manifest. Keep detected files quarantined and check **Windows Security → Virus & threat protection → Protection history**. [See the guidance](./SECURITY.md#defender-report).
+> v0.2.0 is unsigned. SmartScreen may show an unknown publisher. A SHA-256 match only confirms that the file matches the manifest. If Windows reports a threat, stop installation, keep the file quarantined and check **Windows Security → Virus & threat protection → Protection history**. [See the guidance](./SECURITY.md#defender-report).
 
 ### CLI Launch & Deep Links
 
@@ -395,14 +406,15 @@ windeck.exe --open security:defender  # View Defender protection status
 
 ```bash
 # 1. Install frontend dependencies
-pnpm install
+pnpm install --frozen-lockfile
 
 # 2. Run hot-reload desktop dev mode
 pnpm tauri dev
 
-# 3. Quality gates (typecheck + frontend build + 205 Rust unit tests)
+# 3. Check and build. Use Node.js 22.13 or later for the tests below.
 pnpm check
 pnpm build
+node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/command-search.test.mjs tests/weather.test.mjs
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 4. Build Release portable binary / NSIS installer
@@ -476,9 +488,9 @@ docs/assets/                      # Dark/light adaptive SVG banners, charts & UI
 
 - **Open Source License**: WinDeck is licensed under the OSI-approved [**MIT License**](./LICENSE). It contains no proprietary components, adware, telemetry, or vulnerable kernel drivers (see [SECURITY.md](./SECURITY.md) for our full privacy & security policy).
 - **Code Signing Policy**:
-  - Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(application in progress — pending approval for GitHub Actions release signing)*.
+  - The v0.2.0 Windows x64 binaries are unsigned. The optional [SignPath](https://signpath.io/) workflow requires approval and configured credentials.
   - **Committers, Reviewers, and Approvers**: [@Hukerr](https://github.com/Hukerr)
-  - All candidate release binaries are built reproducibly on GitHub-hosted `windows-latest` runners via [`.github/workflows/release.yml`](./.github/workflows/release.yml) and published with `SHA256SUMS.txt` verification manifests.
+  - The [Windows build](https://github.com/Hukerr/windeck/actions/runs/51728540703) ran on a GitHub-hosted Windows runner. Defender scanned the final installer, the application inside it and the portable program before release. [Review the scan record](./SECURITY.md#release-checks-and-safeguards-in-v020).
 
 ---
 

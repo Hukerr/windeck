@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes target the latest release. Check each release's signing status. The v0.1.34 Windows binaries are unsigned.
+Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.0 and v0.1.34 are unsigned.
 
 ## Defender report
 
@@ -16,13 +16,13 @@ Security fixes target the latest release. Check each release's signing status. T
 
 The cause is unresolved. Matching hashes establish file identity only. [SmartScreen reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) and Defender malware detections are separate checks.
 
-- **用户处理**　请暂缓安装或升级，保留隔离，不要关闭防护或添加排除项。若已运行，请更新安全情报并进行完整扫描。打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，记录威胁名、受影响的文件名、版本及检测时间。分享截图前遮住用户名和完整路径。
-- **If affected** — Postpone installation and upgrades. Keep the file quarantined and protection enabled. Avoid exclusions. If you ran it, update security intelligence and run a full scan. In Windows Security, open **Virus & threat protection → Protection history**. Record the detection name, affected filename, version and time. Redact usernames and private paths.
+- **用户处理**　请勿安装或升级到 v0.1.34，保留隔离，不要关闭防护或添加排除项。若已运行，请更新安全情报并进行完整扫描。打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，记录威胁名、受影响的文件名、版本及检测时间。分享截图前遮住用户名和完整路径。
+- **If affected** — Do not install or upgrade to v0.1.34. Keep the file quarantined and protection enabled. Avoid exclusions. If you ran it, update security intelligence and run a full scan. In Windows Security, open **Virus & threat protection → Protection history**. Record the detection name, affected filename, version and time. Redact usernames and private paths.
 - **Maintainers** — Pause distribution while reviewing the affected build. Check the source, dependencies, signing status and provenance. Recheck the final installer, its extracted program and the portable file before distribution. Preserve the original detection record.
 
-### Changes in the source tree after v0.1.34
+### Release checks and safeguards in v0.2.0
 
-These safeguards take effect only in builds containing the changes. They do not recall existing downloads or change the published v0.1.34 release.
+On 2026-12-25, Microsoft Defender (security intelligence 1.467.152.0) reported no threats in the [v0.2.0 installer, portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.0) or the extracted application from [build 51728540703](https://github.com/Hukerr/windeck/actions/runs/51728540703). The extracted `windeck.exe` had SHA-256 `c8ab2de5e169fa7c31289231f42374f33a04d3ace2f32cd4791bbb79094b6607`. These results apply only to the files and scan recorded here. The cause of the earlier detection remains unresolved. Keep previously quarantined files isolated.
 
 - The updater rejects v0.1.34, its staged metadata and the three listed file hashes. It requires the expected Windows package name and checksum manifest from the same official release, rejects downgrades and checks the package again before handoff. In-app installation requires confirmed standard-user privileges, a writable destination for portable updates and a system policy that permits the update script. WinDeck leaves the execution policy unchanged.
 - The Defender panel reads real-time protection status. An explicit administrator request can display excluded paths. WinDeck cannot add or remove exclusions, including via old action history. Previously configured exclusions remain under Windows control.
@@ -31,7 +31,7 @@ These safeguards take effect only in builds containing the changes. They do not 
 ## Privacy & Local-First Guarantee
 
 - **Zero Telemetry & Zero Analytics**: WinDeck does not collect usage statistics, crash telemetry, or advertising identifiers.
-- **Update checks** contact GitHub Releases over HTTPS by default after the main window opens, at most once per selected interval. Disable automatic checks in Settings to use manual checks only. The current source requires a new opt-in for background downloads because older builds saved the same value for a default and a deliberate choice. Downloading alone does not start installation.
+- **Update checks** contact GitHub Releases over HTTPS by default after the main window opens, at most once per selected interval. Disable automatic checks in Settings to use manual checks only. Version 0.2.0 requires a new opt-in for background downloads because older builds saved the same value for a default and a deliberate choice. Downloading alone does not start installation.
 - **Optional services** include the public IP monitor and cloud link and file checks. A VirusTotal file lookup sends the file hash. A cloud link check sends the submitted URL to the configured services.
 - **Weather city lookup** runs only when you choose **Add & locate**, **Locate my city** or **Locate again**. The first-run invitation and **Add offline** make no location request. A lookup connects to `myip.ipip.net/json` over HTTPS, then to `api-ipv4.ip.sb/geoip` if the first result is unusable. Each contacted provider sees your public IP. The native weather command discards the IP and passes only city, region, country and optional approximate coordinates to the widget. There is no periodic location tracking.
 - **Pixel Weather** draws city scenes locally. Typing matches a local city index. Submitting a search sends the query to `geocoding-api.open-meteo.com`. The dashboard layout stores up to eight cities locally, including names, regions, coordinates and the active selection. The dashboard card and floating window request current estimates and hourly forecasts from `api.open-meteo.com` using the selected city’s coordinates, normally refreshing every 15 minutes while visible. Each window caches recently viewed forecasts in memory. A pinned weather window can stay active when WinDeck is in the tray. Its open state and position are saved locally. No device geolocation is requested. Clear all cities or remove the widget to stop requests.

@@ -1,5 +1,5 @@
 > [!WARNING]
-> **v0.1.34 安全提醒**　Microsoft Defender 已在一次复测中隔离安装包内的 `windeck.exe`。建议暂缓安装和升级，保留隔离状态。[查看检测记录与处理方法](./SECURITY.md#defender-report)
+> **旧版安全提醒**　Microsoft Defender 曾在复测中隔离 v0.1.34 安装包内的 `windeck.exe`。请勿安装该版本或恢复已隔离文件。[查看检测记录与处理方法](./SECURITY.md#defender-report)
 
 <div align="center">
 
@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-205%20PASSED-22c55e?style=flat-square&labelColor=0f1624" alt="205 Unit Tests Passed" />
+  <img src="https://img.shields.io/badge/TESTS-253%20Rust%20%2B%2041%20Node-22c55e?style=flat-square&labelColor=0f1624" alt="253 Rust and 41 Node.js tests passed" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-3b82f6?style=flat-square&labelColor=0f1624" alt="MIT License" /></a>
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
@@ -54,7 +54,7 @@
 <br />
 
 > **把秩序还给 Windows 11。**  
-> 将分散在「设置、控制面板、任务管理器、服务、计划任务、注册表、设备管理器与命令行」中的高频控制与守护能力，收束进一块 **原生 Win32 驱动、液态玻璃质感、托盘仅 `~0.95 MB`、全量可审计回滚** 的本地控制中心。
+> 将分散在「设置、控制面板、任务管理器、服务、计划任务、注册表、设备管理器与命令行」中的高频控制与守护能力，收束进一块 **原生 Win32 驱动、液态玻璃质感、托盘仅 `~0.95 MB`、本地操作记录与可撤销项** 的本地控制中心。
 
 <br />
 
@@ -66,8 +66,19 @@
       <img src="./docs/assets/screenshots/overview-dark.png" alt="WinDeck 总览与场景 — 12 列 Bento 仪表盘与自定义组件" width="100%" />
     </picture>
   </a>
-  <p><sub><strong>总览与场景 · 12 列 Bento 液态玻璃仪表盘</strong> — 上图自动随 GitHub 深/浅色切换，内置 3 套暗色氛围调性（<code>Dusk</code> · <code>Titanium</code> · <code>Warm</code>）与原生 DWM <code>Acrylic / Mica</code> 透底，支持自定义首页组件、绿色工具直启、4 大后台守护开关与一键场景切换。</sub></p>
+  <p><sub><strong>WinDeck v0.2.0 · 首页工作台</strong>　截图使用示例设备数据，跟随 GitHub 深浅色主题切换。首页可自定义组件与区块顺序，保留深空暮蓝、烟熏钛金、暖夜曜石三种暗色调。</sub></p>
 </div>
+
+**从首页开始**　常用操作可直达网络测速、缓存清理、显示与声音、应用管理和右键菜单。如果之前调整过区块顺序或隐藏过区块，新增入口会排在末尾。打开「自定义」可移动或隐藏它。
+
+按 **Ctrl + K** 输入“网慢”“C 盘满了”或“右键太多”，回车打开对应工具。缓存默认不选中，确认前可以逐项核对。右键菜单只统计 WinDeck 有记录且可以恢复的项目。
+
+**四季与节日**　首页、侧栏、卡片、日历、桌面悬浮球和像素天气按电脑的本地日期换装。3 至 5 月为春季、6 至 8 月为夏季、9 至 11 月为秋季、12 至次年 2 月为冬季。30 个节日与四季共用 17 种图案。节日当天优先显示节日装扮，连休和调休不延长装饰。软件设置 → 界面模式与外观主题 → 季节装扮可选「四季与节日」「仅四季」或「关闭」。
+
+![上海的四季和不同城市的节日像素天气](./docs/assets/screenshots/seasonal-weather.png)
+
+第一行是上海同一时刻的四季，第二行依次是圣诞节、春节、中秋节和端午节。图中使用示例预报。装扮在本机绘制，不额外联网。天气数据与日出日落仍跟随所选城市。
+桌面悬浮球只改变玻璃底色。仅从托盘启动或连续 32 天没有打开主窗口和天气窗时，它先使用季节色。打开任一窗口后，悬浮球会同步节日色。
 
 ---
 
@@ -147,7 +158,7 @@
 </table>
 
 <details>
-<summary><strong>🎨 展开对比：液态玻璃深色（Dusk） vs 晴昼浅色（Light）同屏实拍</strong></summary>
+<summary><strong>🎨 对比深空暮蓝和晴昼浅色首页</strong></summary>
 
 <br />
 
@@ -191,12 +202,12 @@
       <p>国内直连（CN）与海外/代理出口（Global）严格隔离探测、<strong>零跨区回退</strong>；原生识别物理有线/Wi-Fi 与 <code>TUN</code> 覆盖层，联动悬浮球实时展示出口变化。</p>
     </td>
     <td width="33.3%" valign="top">
-      <h4>🔁 全链路审计与回滚</h4>
-      <p>每次系统变更均走 <code>read → diff → snapshot → apply → audit</code> 管线落盘 SQLite WAL，支持任意历史记录一键撤销，拒绝黑盒魔改。</p>
+      <h4>🔁 本地审计与撤销</h4>
+      <p>系统操作记录保存在本机 SQLite 数据库。可以撤销的项目提供恢复入口，清理缓存等不可撤销操作需要先确认。</p>
     </td>
     <td width="33.3%" valign="top">
       <h4>🔄 静默克制的自更新</h4>
-      <p>每 24 小时至 7 天检查一次官方 GitHub Releases，当前源码默认仅提醒。需要后台预下载时，请在软件设置中重新开启。安装前会核对更新来源、版本、文件格式和 SHA-256，下载后仍需确认安装。</p>
+      <p>每 24 小时至 7 天检查一次官方 GitHub Releases，v0.2.0 默认仅提醒。需要后台预下载时，请在软件设置中重新开启。安装前会核对更新来源、版本、文件格式和 SHA-256，下载后仍需确认安装。</p>
       <p>从 v0.1.33 起，安装版支持原地更新。点击“立即更新并重启”后，WinDeck 会在原目录完成安装并自动重启。手动打开安装包时显示简体中文向导。从 v0.1.32 或更早的安装版首次升级时，旧更新器仍可能打开一次向导。</p>
     </td>
   </tr>
@@ -252,8 +263,8 @@
 | | **实用工具箱** | 文件占用解锁（File Locksmith）、窗口置顶/透明/无边框/穿透、**鼠标锁定抓凶与解锁 (`ClipCursor` + 全局热键)**、**屏幕取色器 / 字体预览 / 剪贴板急救**、外部绿色工具收录 |
 | | **系统偏好与修复** | **Win10 经典右键菜单（兼容 21H2–26H2 双引擎）与 26H2 原生菜单微调**、右键固定「在终端中打开」、**DISM / SFC / WinSxS 修复**、环境变量 & PATH 去重、WSL2 `.wslconfig` |
 | | **安全与更新策略** | **可疑链接与文件云端查验（`urlscan.io` + `VirusTotal` 双云端防偷 IP 与实拍截图 / 文件指纹查毒）**、UAC 等级、暂停更新与防重启、**Defender 防护状态和排除项只读查看**、AI / Copilot / Recall / 广告去噪、流氓证书拦截 |
-| **安全底座** | **审计、回滚与蓝屏** | SQLite WAL 全量操作审计与**一键回滚**、系统还原点创建、**BSOD Minidump 与事件日志中文停机码解读** |
-| | **软件设置** | **中 / EN 双语即时切换（默认中文，含托盘）**、Liquid Glass 主题与 DWM 透底材质、关窗销毁 WebView2 策略、UAC 短时授权窗（60–1800s）、低频无打扰更新与后台预下载、配置备份导入 |
+| **安全底座** | **审计、回滚与蓝屏** | SQLite WAL 本地操作记录与**可撤销项恢复**、系统还原点创建、**BSOD Minidump 与事件日志中文停机码解读** |
+| | **软件设置** | **中 / EN 双语即时切换（默认中文，含托盘）**、Liquid Glass 主题与 DWM 透底材质、关窗销毁 WebView2 策略、UAC 短时授权窗（60–1800s）、更新提醒与可选后台预下载、配置备份导入 |
 
 ---
 
@@ -340,7 +351,7 @@
 - **按需 UAC 短时提权通道**：无头 `--elevated-worker` + 受 SDDL / 父 PID 校验 / 一次性焚毁令牌 / 常量时间比较（`subtle`）保护的本地命名管道，后台守护**绝不静默弹 UAC**。
 - **多层只读与硬锁保护**：关键内核进程、微软核心服务、活动驱动、系统核心 UWP、微信/QQ 聊天记录、Ollama / LM Studio 模型权重、WSL `.vhdx` 虚拟磁盘均设防误删硬锁。
 
-**v0.1.34 发布后的源码改动**　更新器拒绝该版本及已记录的三个文件哈希。应用内更新需用普通用户权限，保留 Windows 脚本策略。WinDeck 不再增删 Defender 排除项，已有排除项保持原样。主动扫描可能触发系统隔离。以上改动不影响已发布的安装包和便携版。
+**v0.2.0 的更新与防护**　更新器拒绝 v0.1.34 和已记录的三个文件哈希。应用内更新需使用普通用户权限，并遵循 Windows 脚本策略。Defender 面板仅供查看，不会增删排除项。主动扫描可能触发系统隔离。
 
 <details>
 <summary><strong>克制清单 — WinDeck 明确不做的事</strong></summary>
@@ -356,15 +367,15 @@
 
 ## 下载与快速上手
 
-[v0.1.34 发布记录](https://github.com/Hukerr/windeck/releases/tag/v0.1.34)（Windows 11 x64，使用系统内置 WebView2）。复核完成前建议暂缓安装和升级。以下文件信息供核对。
+[下载 WinDeck v0.2.0](https://github.com/Hukerr/windeck/releases/tag/v0.2.0)（Windows 11 x64，使用系统内置 WebView2）。
 
-| 分发包 | 说明 | 体积 (`v0.1.34`) | 推荐人群 |
-| --- | --- | ---: | --- |
-| **`WinDeck-0.1.34-x64-setup.exe`** | 标准 NSIS 安装包（含卸载项与快捷方式） | `3.64 MiB` | 首次安装 / 常规桌面用户 |
-| **`WinDeck-0.1.34-x64-portable.exe`** | 单文件便携版（支持后台预下载与 SHA-256 校验自更新） | `10.57 MiB` | 便携绿软 / 固定任务栏用户 |
-| **`SHA256SUMS.txt`** | 上述构建产物的 SHA-256 校验清单 | `193 B` | 完整性校验 |
+| 文件 | 用途 | 大小 |
+| --- | --- | ---: |
+| [`WinDeck-0.2.0-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.0/WinDeck-0.2.0-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.65 MiB` |
+| [`WinDeck-0.2.0-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.0/WinDeck-0.2.0-x64-portable.exe) | 单文件便携版，无需安装 | `10.58 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.0/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `191 B` |
 
-> v0.1.34 未签名。SHA-256 一致只说明文件和清单匹配。若 Windows 已隔离文件，请保留隔离，在「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」核对威胁名和文件名。[查看处理方法](./SECURITY.md#defender-report)
+> v0.2.0 未签名，SmartScreen 可能提示发布者未知。SHA-256 一致仅说明文件与清单匹配。若 Windows 报告威胁，请停止安装，保留隔离状态，并查看「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」。[查看处理方法](./SECURITY.md#defender-report)
 
 ### 命令行快捷启动与深链
 
@@ -395,14 +406,15 @@ windeck.exe --open security:defender  # 查看 Defender 防护状态
 
 ```bash
 # 1. 安装前端依赖
-pnpm install
+pnpm install --frozen-lockfile
 
 # 2. 启动热重载桌面开发模式
 pnpm tauri dev
 
-# 3. 质量门禁（类型检查 + 前端构建 + 205 项 Rust 单元测试）
+# 3. 检查和测试（下面的 Node.js 测试需使用 Node.js 22.13 或更高版本）
 pnpm check
 pnpm build
+node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/command-search.test.mjs tests/weather.test.mjs
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 4. 打包 Release 单文件可执行程序 / NSIS 安装包
@@ -476,9 +488,9 @@ docs/assets/                      # 深/浅色自适应 SVG 横幅、性能图�
 
 - **开源协议**：本项目以 [**MIT License**](./LICENSE) 完全开源，不含闭源专有代码、广告推广、遥测埋点或高危内核驱动（完整安全与隐私承诺见 [SECURITY.md](./SECURITY.md)）。
 - **代码签名政策**：
-  - Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(application in progress — pending approval for GitHub Actions release signing)*.
+  - 本版为未签名的 Windows x64 构建。项目保留 [SignPath](https://signpath.io/) 签名流程，需通过审批并配置凭证后才能启用。
   - **项目角色与审核人（Committers / Reviewers / Approvers）**：[@Hukerr](https://github.com/Hukerr)
-  - 所有拟签名发布产物均在 GitHub 官方托管 Runner（`windows-latest`）中由公开工作流 [`.github/workflows/release.yml`](./.github/workflows/release.yml) 构建，并附带 `SHA256SUMS.txt` 完整校验。
+  - [Windows 构建流程](https://github.com/Hukerr/windeck/actions/runs/51728540703)在 GitHub 托管的 Windows 环境中打包。发布前分别对安装包、其中的主程序和便携版运行 Defender 检查。[查看检查记录](./SECURITY.md#release-checks-and-safeguards-in-v020)
 
 ---
 
