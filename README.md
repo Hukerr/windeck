@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-253%20Rust%20%2B%2041%20Node-22c55e?style=flat-square&labelColor=0f1624" alt="253 Rust and 41 Node.js tests passed" />
+  <img src="https://img.shields.io/badge/TESTS-258%20Rust%20%2B%2044%20Node-22c55e?style=flat-square&labelColor=0f1624" alt="258 Rust and 44 Node.js tests passed" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-3b82f6?style=flat-square&labelColor=0f1624" alt="MIT License" /></a>
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
@@ -377,15 +377,15 @@
 
 ## 下载与快速上手
 
-[下载 WinDeck v0.2.0](https://github.com/Hukerr/windeck/releases/tag/v0.2.0)（Windows 11 x64，使用系统内置 WebView2）。
+[下载 WinDeck v0.2.1](https://github.com/Hukerr/windeck/releases/tag/v0.2.1)（Windows 11 x64，使用系统内置 WebView2）。
 
 | 文件 | 用途 | 大小 |
 | --- | --- | ---: |
-| [`WinDeck-0.2.0-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.0/WinDeck-0.2.0-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.65 MiB` |
-| [`WinDeck-0.2.0-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.0/WinDeck-0.2.0-x64-portable.exe) | 单文件便携版，无需安装 | `10.58 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.0/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `191 B` |
+| [`WinDeck-0.2.1-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.1/WinDeck-0.2.1-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.67 MiB` |
+| [`WinDeck-0.2.1-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.1/WinDeck-0.2.1-x64-portable.exe) | 单文件便携版，无需安装 | `10.63 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.1/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `191 B` |
 
-> v0.2.0 未签名，SmartScreen 可能提示发布者未知。SHA-256 一致仅说明文件与清单匹配。若 Windows 报告威胁，请停止安装，保留隔离状态，并查看「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」。[查看处理方法](./SECURITY.md#defender-report)
+> v0.2.1 未签名，SmartScreen 可能提示发布者未知。SHA-256 一致仅说明文件与清单匹配。若 Windows 报告威胁，请停止安装，保留隔离状态，并查看「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」。[查看处理方法](./SECURITY.md#defender-report)
 
 ### 命令行快捷启动与深链
 
@@ -424,7 +424,7 @@ pnpm tauri dev
 # 3. 检查和测试（下面的 Node.js 测试需使用 Node.js 22.13 或更高版本）
 pnpm check
 pnpm build
-node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/command-search.test.mjs tests/weather.test.mjs
+node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 4. 打包 Release 单文件可执行程序 / NSIS 安装包
