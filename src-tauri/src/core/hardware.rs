@@ -412,6 +412,33 @@ fn query_fixed_volumes_native() -> Vec<LogicalVolumeTrimInfo> {
     volumes
 }
 
+/// Query only the storage property. The handle needs no volume data access.
+#[cfg(windows)]
+fn seek_penalty(handle: windows::Win32::Foundation::HANDLE) -> Option<bool> {
+    use windows::Win32::System::IO::DeviceIoControl;
+
+    const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
+    const STORAGE_DEVICE_SEEK_PENALTY_PROPERTY: u32 = 7;
+    let query = [STORAGE_DEVICE_SEEK_PENALTY_PROPERTY, 0, 0];
+    let mut result = [0u8; 16];
+    let mut returned = 0;
+    unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some(query.as_ptr().cast()),
+            std::mem::size_of_val(&query) as u32,
+            Some(result.as_mut_ptr().cast()),
+            result.len() as u32,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .ok()?;
+    // DEVICE_SEEK_PENALTY_DESCRIPTOR starts with two DWORDs and a BOOLEAN.
+    (returned >= 9).then_some(result[8] != 0)
+}
+
 /// Queries physical disk descriptors, size, SSD/HDD seek penalty and NVMe Log Page `0x02`
 /// natively via `DeviceIoControl` with zero PowerShell subprocesses and no admin requirement.
 #[cfg(windows)]
@@ -423,7 +450,6 @@ fn query_physical_disks_native() -> Vec<DiskSmartInfo> {
     const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
     const IOCTL_DISK_GET_DRIVE_GEOMETRY_EX: u32 = 0x0007_00A0;
     const STORAGE_DEVICE_PROPERTY: u32 = 0;
-    const STORAGE_DEVICE_SEEK_PENALTY_PROPERTY: u32 = 7;
 
     struct HandleGuard(windows::Win32::Foundation::HANDLE);
     impl Drop for HandleGuard {
@@ -540,32 +566,12 @@ fn query_physical_disks_native() -> Vec<DiskSmartInfo> {
         let media_type = if bus_type == "NVMe" {
             "SSD".to_string()
         } else {
-            let sp_query: [u32; 3] = [STORAGE_DEVICE_SEEK_PENALTY_PROPERTY, 0, 0];
-            let mut sp_buf = [0u8; 16];
-            let mut sp_ret = 0u32;
-            if unsafe {
-                DeviceIoControl(
-                    handle.0,
-                    IOCTL_STORAGE_QUERY_PROPERTY,
-                    Some(sp_query.as_ptr() as *const c_void),
-                    std::mem::size_of_val(&sp_query) as u32,
-                    Some(sp_buf.as_mut_ptr() as *mut c_void),
-                    sp_buf.len() as u32,
-                    Some(&mut sp_ret),
-                    None,
-                )
+            match seek_penalty(handle.0) {
+                Some(false) => "SSD",
+                Some(true) => "HDD",
+                None => "Unspecified",
             }
-            .is_ok()
-                && (sp_ret as usize) >= 9
-            {
-                if sp_buf[8] == 0 {
-                    "SSD".to_string()
-                } else {
-                    "HDD".to_string()
-                }
-            } else {
-                "Unspecified".to_string()
-            }
+            .to_string()
         };
 
         drop(handle);

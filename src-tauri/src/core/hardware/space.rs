@@ -1,6 +1,7 @@
 //! On-demand, local-only storage inventory. Categories describe what is taking
 //! space. They are never used as cleanup rules or converted to deletion paths.
 mod entries;
+mod prefetch;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -56,6 +57,29 @@ pub struct Progress {
     bytes: u64,
     folders: u64,
     skipped: u64,
+    elapsed_ms: u64,
+    categories: Vec<CategoryProgress>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct CategoryProgress {
+    category: Kind,
+    size_bytes: u64,
+}
+
+fn leading_categories(groups: &BTreeMap<Kind, Group>) -> Vec<CategoryProgress> {
+    let mut rows = groups
+        .iter()
+        .filter(|(_, g)| g.total.bytes > 0)
+        .map(|(&category, g)| CategoryProgress {
+            category,
+            size_bytes: g.total.bytes,
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.size_bytes));
+    rows.truncate(5);
+    rows
 }
 
 // Track allocations once within this volume. Stop with an explicit partial
@@ -304,55 +328,98 @@ fn rank(rows: &mut Vec<SpaceEntry>, bytes: u64, max: usize) {
 fn scan(
     root: &Path,
     cancel: &AtomicBool,
+    progress: impl FnMut(Progress) -> bool,
+) -> AppResult<SpaceAnalysisResult> {
+    std::thread::scope(|scope| {
+        inventory(
+            root,
+            cancel,
+            progress,
+            || prefetch::Pool::start(scope, prefetch::worker_count(root), cancel),
+            Duration::from_millis(300),
+        )
+    })
+}
+
+struct Pending {
+    path: PathBuf,
+    ctx: Context,
+    top: Option<usize>,
+    depth: usize,
+    ticket: Option<prefetch::Ticket>,
+}
+
+fn inventory(
+    root: &Path,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(Progress) -> bool,
+    mut start_pool: impl FnMut() -> prefetch::Pool,
+    progress_interval: Duration,
 ) -> AppResult<SpaceAnalysisResult> {
     let started = Instant::now();
     let mut last = started;
     let mut reader = entries::Reader::default();
+    let mut pool = None::<prefetch::Pool>;
     let mut ids = HashSet::new();
     let mut totals = Total::default();
     let mut local = Total::default();
     let mut groups = BTreeMap::<Kind, Group>::new();
     let mut largest = Vec::<SpaceEntry>::with_capacity(TOP_FILES + 1);
     let mut dirs = Vec::<SpaceEntry>::new();
-    let mut pending = vec![(
-        root.to_path_buf(),
-        Context::for_root(root),
-        None::<usize>,
-        0usize,
-    )];
+    let mut pending = vec![Pending {
+        path: root.to_path_buf(),
+        ctx: Context::for_root(root),
+        top: None,
+        depth: 0,
+        ticket: None,
+    }];
     let (mut skipped, mut linked, mut hardlinks, mut visited, mut folders) = (0, 0, 0, 0u64, 0);
     let mut limited = false;
-    let mut cancelled = false;
-    while let Some((dir, ctx, top, depth)) = pending.pop() {
-        if limited || cancelled || cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        if last.elapsed() >= Duration::from_millis(300) {
+    let mut checkpoint = |totals: &Total, groups: &BTreeMap<Kind, Group>, folders, skipped| {
+        let now = Instant::now();
+        if now.duration_since(last) >= progress_interval {
+            last = now;
             if !progress(Progress {
                 files: totals.files,
                 bytes: totals.bytes,
                 folders,
-                skipped: skipped + linked,
+                skipped,
+                elapsed_ms: now.duration_since(started).as_millis() as u64,
+                categories: leading_categories(groups),
             }) {
-                cancelled = true;
-                break;
+                cancel.store(true, Ordering::Relaxed);
             }
-            last = Instant::now();
         }
-        if started.elapsed() >= MAX_TIME {
-            limited = true;
+        now.duration_since(started) >= MAX_TIME
+    };
+    while let Some(Pending {
+        path: dir,
+        ctx,
+        top,
+        depth,
+        ticket,
+    }) = pending.pop()
+    {
+        limited |= checkpoint(&totals, &groups, folders, skipped + linked);
+        if limited || cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let batch = ticket.and_then(|t| pool.as_mut()?.take(t));
+        if cancel.load(Ordering::Relaxed) {
             break;
         }
         folders += 1;
-        let result = reader.list(&dir, |entry| {
+        let mut visit = |entry: entries::Entry| {
             visited += 1;
             if visited > MAX_ENTRIES || ids.len() >= MAX_IDS || pending.len() > 100_000 {
                 limited = true;
                 return false;
             }
-            if visited % 256 == 0 && cancel.load(Ordering::Relaxed) {
-                return false;
+            if visited % 256 == 0 {
+                limited = checkpoint(&totals, &groups, folders, skipped + linked);
+                if limited || cancel.load(Ordering::Relaxed) {
+                    return false;
+                }
             }
             if entry.skip {
                 linked += 1;
@@ -363,13 +430,19 @@ fn scan(
                     skipped += 1;
                     return true;
                 }
-                let child = dir.join(entry.name);
+                let child = dir.join(&entry.name);
                 let next = ctx.child(&child, &entry.name.to_string_lossy().to_ascii_lowercase());
                 let index = top.unwrap_or_else(|| {
                     dirs.push(Total::default().entry(&child, next.kind, true));
                     dirs.len() - 1
                 });
-                pending.push((child, next, Some(index), depth + 1));
+                pending.push(Pending {
+                    path: child,
+                    ctx: next,
+                    top: Some(index),
+                    depth: depth + 1,
+                    ticket: None,
+                });
                 return true;
             }
             let bytes = entry.bytes;
@@ -378,7 +451,7 @@ fn scan(
                 return true;
             }
             totals.add(bytes);
-            let kind = ctx.file_kind(entry.name);
+            let kind = ctx.file_kind(&entry.name);
             groups.entry(kind).or_default().add(&ctx.anchor, bytes);
             if let Some(i) = top {
                 dirs[i].size_bytes = dirs[i].size_bytes.saturating_add(bytes);
@@ -394,8 +467,14 @@ fn scan(
                 largest.truncate(TOP_FILES);
             }
             true
-        });
-        if let Err(e) = result {
+        };
+        if let Some(rows) = batch.filter(|_| !reader.logical) {
+            for row in rows {
+                if !visit(row) {
+                    break;
+                }
+            }
+        } else if let Err(e) = reader.list(&dir, visit) {
             if top.is_none() {
                 return Err(AppError::System(format!(
                     "无法分析 {} ({e})",
@@ -403,6 +482,14 @@ fn scan(
                 )));
             }
             skipped += 1;
+        }
+        // A short folder scan should not need a device query or worker startup.
+        if !reader.logical
+            && !limited
+            && !cancel.load(Ordering::Relaxed)
+            && (pool.is_some() || pending.len() >= 16 || (pending.len() >= 2 && folders >= 32))
+        {
+            pool.get_or_insert_with(&mut start_pool).fill(&mut pending);
         }
     }
     if local.files > 0 {
@@ -437,7 +524,7 @@ fn scan(
         total_files: totals.files,
         elapsed_ms: started.elapsed().as_millis() as u64,
         truncated: limited,
-        cancelled: cancelled || cancel.load(Ordering::Relaxed),
+        cancelled: cancel.load(Ordering::Relaxed),
         skipped,
         linked,
         hardlinks,
@@ -557,6 +644,110 @@ mod tests {
         assert_eq!(library.file_kind("cutscene.mp4".as_ref()), Kind::Games);
         let chat = ctx.child(root.path(), "xwechat_files");
         assert_eq!(chat.file_kind("slides.pptx".as_ref()), Kind::Chats);
+    }
+
+    #[test]
+    fn sequential_and_prefetched_reports_match_even_with_cross_category_links() {
+        let tmp = Fixture::new();
+        let root = tmp.path();
+        let original = root.join("asset.bin");
+        fs::write(&original, vec![7; 4096]).unwrap();
+        for i in 0..24 {
+            let name = ["Games", "Downloads", "Pictures", "Desktop"][i % 4];
+            let parent = root.join(format!("folder-{i:02}")).join(name);
+            fs::create_dir_all(&parent).unwrap();
+            fs::hard_link(&original, parent.join("shared.jpg")).unwrap();
+            for n in 0..3 {
+                fs::write(
+                    parent.join(format!("素材-{n}.png")),
+                    vec![7; 4096 * (n + 1)],
+                )
+                .unwrap();
+            }
+        }
+        // Force a large listing past the buffer budget. The prefix must be
+        // discarded, not included a second time in the file or link counts.
+        let big = root.join("zz-many");
+        fs::create_dir(&big).unwrap();
+        for i in 0..700 {
+            fs::hard_link(&original, big.join(format!("{i:04}-{}", "x".repeat(160)))).unwrap();
+        }
+        let scan_with = |workers| {
+            let stop = AtomicBool::new(false);
+            let mut report = std::thread::scope(|scope| {
+                inventory(
+                    root,
+                    &stop,
+                    |_| true,
+                    || prefetch::Pool::start(scope, workers, &stop),
+                    Duration::from_secs(1),
+                )
+            })
+            .unwrap();
+            assert!(!report.cancelled && !report.truncated);
+            assert_eq!(report.largest_files.len(), TOP_FILES);
+            #[cfg(windows)]
+            if !report.logical {
+                assert_eq!(report.hardlinks, 724);
+                assert_eq!(report.total_files, 73);
+            }
+            report.elapsed_ms = 0;
+            serde_json::to_value(report).unwrap()
+        };
+        assert_eq!(scan_with(0), scan_with(4));
+    }
+
+    #[test]
+    fn progress_is_bounded_and_disconnect_stops_read_ahead() {
+        let mut groups = BTreeMap::new();
+        for (index, kind) in [
+            Kind::System,
+            Kind::Apps,
+            Kind::Personal,
+            Kind::Builds,
+            Kind::Media,
+            Kind::Other,
+            Kind::Models,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            groups
+                .entry(kind)
+                .or_insert_with(Group::default)
+                .add(Path::new("private"), index as u64);
+        }
+        let preview = leading_categories(&groups);
+        assert_eq!(
+            preview.iter().map(|r| r.size_bytes).collect::<Vec<_>>(),
+            [6, 5, 4, 3, 2]
+        );
+        assert!(!serde_json::to_string(&preview).unwrap().contains("private"));
+        let tmp = Fixture::new();
+        for i in 0..24 {
+            let dir = tmp.path().join(format!("d-{i}"));
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("photo.png"), vec![5; 4096]).unwrap();
+        }
+        let stop = AtomicBool::new(false);
+        let mut callbacks = 0;
+        let r = std::thread::scope(|scope| {
+            inventory(
+                tmp.path(),
+                &stop,
+                |p| {
+                    callbacks += 1;
+                    assert!(p.categories.iter().map(|g| g.size_bytes).sum::<u64>() <= p.bytes);
+                    p.files < 2
+                },
+                || prefetch::Pool::start(scope, 4, &stop),
+                Duration::ZERO,
+            )
+        })
+        .unwrap();
+        assert!(r.cancelled && !r.truncated);
+        assert_eq!(r.total_files, 2);
+        assert_eq!(callbacks, 4);
     }
 
     #[test]

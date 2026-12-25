@@ -4,8 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub struct Entry<'a> {
-    pub name: &'a std::ffi::OsStr,
+pub struct Entry {
+    pub name: std::ffi::OsString,
     pub bytes: u64,
     pub id: u64,
     pub dir: bool,
@@ -82,8 +82,36 @@ fn skip_attr(attr: u32) -> bool {
         != 0
 }
 
+/// Ask Windows about the selected volume, not the system drive. Unknown
+/// devices and disks with a seek penalty stay on the sequential path.
+#[cfg(windows)]
+pub(super) fn can_prefetch(root: &Path) -> bool {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use std::path::{Component, Prefix};
+    use windows::Win32::Foundation::HANDLE;
+
+    let Some(Component::Prefix(prefix)) = root.components().next() else {
+        return false;
+    };
+    let Prefix::Disk(letter) = prefix.kind() else {
+        return false;
+    };
+    std::fs::OpenOptions::new()
+        .read(true)
+        .access_mode(0)
+        .open(format!(r"\\.\{}:", letter as char))
+        .ok()
+        .and_then(|volume| super::super::seek_penalty(HANDLE(volume.as_raw_handle())))
+        == Some(false)
+}
+
+#[cfg(not(windows))]
+pub(super) fn can_prefetch(_: &Path) -> bool {
+    false
+}
+
 impl Reader {
-    pub fn list(&mut self, dir: &Path, mut visit: impl FnMut(Entry<'_>) -> bool) -> io::Result<()> {
+    pub fn list(&mut self, dir: &Path, mut visit: impl FnMut(Entry) -> bool) -> io::Result<()> {
         #[cfg(windows)]
         if !self.logical {
             return self.native(dir, &mut visit);
@@ -92,7 +120,7 @@ impl Reader {
             let item = item?;
             let m = item.metadata()?;
             if !visit(Entry {
-                name: &item.file_name(),
+                name: item.file_name(),
                 bytes: m.len(),
                 id: 0,
                 dir: m.is_dir(),
@@ -105,7 +133,7 @@ impl Reader {
     }
 
     #[cfg(windows)]
-    fn native(&mut self, dir: &Path, visit: &mut dyn FnMut(Entry<'_>) -> bool) -> io::Result<()> {
+    fn native(&mut self, dir: &Path, visit: &mut dyn FnMut(Entry) -> bool) -> io::Result<()> {
         use std::{
             ffi::OsString,
             mem::{offset_of, size_of},
@@ -178,7 +206,7 @@ impl Reader {
                 };
                 if name != [46] && name != [46, 46] {
                     let entry = Entry {
-                        name: &OsString::from_wide(name),
+                        name: OsString::from_wide(name),
                         bytes: row.AllocationSize.max(0) as u64,
                         id: row.FileId as u64,
                         dir: row.FileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0,

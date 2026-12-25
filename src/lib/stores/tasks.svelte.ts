@@ -73,7 +73,7 @@ class TaskStore {
   spaceScanRoot = $state('');
   spaceLoading = $state(false);
   spaceStopping = $state(false);
-  spaceProgress = $state<SpaceProgress | null>(null);
+  spaceProgress = $state.raw<SpaceProgress | null>(null);
   spaceError = $state('');
   spaceRes = $state.raw<SpaceAnalysisResult | null>(null);
   driveReport = $state.raw<SpaceAnalysisResult | null>(null);
@@ -389,6 +389,7 @@ class TaskStore {
     } finally {
       this.spaceLoading = false;
       this.spaceStopping = false;
+      this.spaceProgress = null;
     }
   }
 

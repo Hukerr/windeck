@@ -1156,6 +1156,8 @@ export interface SpaceProgress {
   bytes: number;
   folders: number;
   skipped: number;
+  elapsedMs: number;
+  categories: { category: SpaceKind; sizeBytes: number }[];
 }
 
 export interface SpaceEntry {

@@ -22,6 +22,8 @@
   const report = $derived(task.spaceRes && driveOf(task.spaceRes.root) === disk?.drive ? task.spaceRes : null);
   const whole = $derived(task.driveReport && driveOf(task.driveReport.root) === disk?.drive ? task.driveReport : null);
   const progress = $derived(task.spaceProgress);
+  const elapsed = $derived(Math.floor((progress?.elapsedMs ?? 0) / 1000));
+  const leading = $derived(progress?.categories ?? []);
   const driveRoot = $derived(disk ? disk.drive + '\\' : '');
   // Display the capacity in the same binary units as Explorer without rounding a whole drive to one decimal TB.
   const capacity = (b: number) => b >= 1024 ** 3 ? `${(b / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB` : formatBytes(b);
@@ -138,7 +140,7 @@
         <div class="inset line between">
           <div class="min-w-0 flex-1">
             <div class="line"><Loader2 class="animate-spin text-accent" size={16} /><b>{t('正在分析', 'Analyzing')}</b><span class="truncate max-w-full" title={task.spaceScanRoot}>{task.spaceScanRoot}</span></div>
-            <p class="muted mt-1" role="status">{capacity(progress?.bytes ?? 0)} · {(progress?.files ?? 0).toLocaleString()} {t('个文件', 'files')} · {(progress?.folders ?? 0).toLocaleString()} {t('个文件夹', 'folders')} · {t('可切换页面', 'Runs while you browse')}</p>
+            <p class="muted mt-1">{t('已统计', 'Counted')} {capacity(progress?.bytes ?? 0)} · {(progress?.files ?? 0).toLocaleString()} {t('个文件', 'files')} · {(progress?.folders ?? 0).toLocaleString()} {t('个文件夹', 'folders')} · {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</p>
           </div>
           <button disabled={task.spaceStopping} class="button" onclick={() => task.stopDiskSpaceScan()}><Square size={12} />{task.spaceStopping ? t('正在停止…', 'Stopping…') : t('停止并查看', 'Stop and view')}</button>
         </div>
@@ -172,6 +174,22 @@
         <div class="card wd-glass-card line between" role="alert"><span class="text-warn wrap">{task.spaceError}</span>{#if whole}<button class="button" onclick={viewDrive}>{t('回到整盘报告', 'Drive report')}</button>{/if}</div>
       {:else if report}
         {#key report}<SpaceBreakdown {report} {disk} {scan} {viewDrive} hasDrive={!!whole} />{/key}
+      {:else if task.spaceLoading && progress && leading.length}
+        <section class="card wd-glass-card live-usage">
+          <div class="line between">
+            <h3>{t('当前占用最多的类别', 'Largest categories so far')}</h3>
+            <span class="muted">{t('切换页面后继续分析', 'Scan continues in the background')}</span>
+          </div>
+          <p class="muted">{t('只显示已扫描的部分，排名会随扫描更新。占用大小不代表可清理空间。', 'Rankings update as files are counted. Usage is not a cleanup estimate.')}</p>
+          {#each leading as group (group.category)}
+            {@const info = kindInfo(group.category, en)}
+            <div class="live-row">
+              <span class="truncate" title={info.label}>{info.label}</span>
+              <span class="usage" aria-hidden="true"><span style:background={info.color} style:width={`${100 * group.sizeBytes / leading[0].sizeBytes}%`}></span></span>
+              <b>{capacity(group.sizeBytes)}</b>
+            </div>
+          {/each}
+        </section>
       {:else}
         <div class="card wd-glass-card explanation">
           <ScanSearch size={32} class="text-accent" />
@@ -214,6 +232,13 @@
   strong { font-size: 21px; letter-spacing: -.5px; margin-left: 2px; }
   .usage { background: var(--bg-track); border-radius: 10px; margin: 15px 0 7px; height: 11px; overflow: hidden; display: flex; }
   .usage span { background: var(--accent-main); }
+  .live-usage p { margin: 4px 0 14px; }
+  .live-row { display: grid; align-items: center; grid-template-columns: minmax(148px, 1fr) minmax(32px, 3fr) minmax(96px, auto); column-gap: 12px; min-height: 38px; }
+  .live-row .usage { height: 7px; margin: 0; }
+  .live-row b { text-align: right; }
+  @media (prefers-reduced-motion: no-preference) {
+    .live-row .usage span { transition: width 200ms ease-out; }
+  }
   .inset { margin-top: 16px; padding-top: 15px; border-top: 1px solid var(--line-border); }
   .pathbox { display: flex; gap: 4px; align-items: center; min-width: min(265px,100%); flex: 1; }
   .pathbox input { min-width: 0; flex: 1; padding: 7px 10px; border-radius: 8px; background: var(--bg-panel-alt); border: 1px solid var(--line-border); }
