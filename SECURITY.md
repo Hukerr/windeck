@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
+Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.3, v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
 
 ## Defender report
 
@@ -20,6 +20,10 @@ The cause is unresolved. Matching hashes establish file identity only. [SmartScr
 - **If affected** — Do not install or upgrade to v0.1.34. Keep the file quarantined and protection enabled. Avoid exclusions. If you ran it, update security intelligence and run a full scan. In Windows Security, open **Virus & threat protection → Protection history**. Record the detection name, affected filename, version and time. Redact usernames and private paths.
 - **Maintainers** — Pause distribution while reviewing the affected build. Check the source, dependencies, signing status and provenance. Recheck the final installer, its extracted program and the portable file before distribution. Preserve the original detection record.
 
+### Release checks for v0.2.3
+
+On 2026-12-25, Microsoft Defender (security intelligence 1.467.164.0) reported no threats in the [v0.2.3 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.3) or the extracted application from [build 51774828839](https://github.com/Hukerr/windeck/actions/runs/51774828839). The extracted `windeck.exe` had SHA-256 `5b7f5597edb2a4e7b4220991d75a9388b87b304b0fd59fdbab7124ef15f7253a`. This result applies only to the files checked at the time of the scan.
+
 ### Release checks for v0.2.2
 
 On 2026-12-25, Microsoft Defender (security intelligence 1.467.162.0) reported no threats in the [v0.2.2 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.2) or the extracted application from [build 51765901749](https://github.com/Hukerr/windeck/actions/runs/51765901749). The extracted `windeck.exe` had SHA-256 `a7eebaac1dbbabae1ab7f7de3fd53b61298daacdaa8dbb13c4984b0722c5e0a4`. The result applies only to these files at the time of the scan.
@@ -28,7 +32,7 @@ On 2026-12-25, Microsoft Defender (security intelligence 1.467.162.0) reported n
 
 On 2026-12-25, Microsoft Defender (security intelligence 1.467.162.0) reported no threats in the [v0.2.1 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.1) or the extracted application from [build 51754147962](https://github.com/Hukerr/windeck/actions/runs/51754147962). The extracted `windeck.exe` had SHA-256 `e2ebb7be5f0dbaab0848cae1d4fe04ff744bf510024e4b3aa072e5caacc36cea`. The result applies only to these files at the time of the scan.
 
-### Update permissions in source builds
+### Update permissions starting with v0.2.3
 
 The download and the permission to install it are checked separately. An elevated process cannot write or launch the update script. On explicit request it can reopen the same executable on the update page once using the current account’s linked standard token. The new process checks its own privileges and requires new confirmation. This handoff does not use another desktop user’s token. If the handoff is unavailable or script policy prevents installation, the app offers manual steps. The file picker action rechecks the package name, version, path, PE header and SHA-256 before asking Explorer to select it. A failed check cancels the requested exit.
 

@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-260%20Rust%20%2B%2044%20Node-22c55e?style=flat-square&labelColor=0f1624" alt="260 Rust and 44 Node.js tests passed" />
+  <img src="https://img.shields.io/badge/TESTS-262%20Rust%20%2B%2046%20Node-22c55e?style=flat-square&labelColor=0f1624" alt="262 Rust and 46 Node.js tests passed" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-3b82f6?style=flat-square&labelColor=0f1624" alt="MIT License" /></a>
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
@@ -209,8 +209,8 @@ Mouse freezing during all-core Rust / C++ builds or video encodes? The pure-Rust
       <h4>🔄 Quiet Self-Updater</h4>
       <p>WinDeck checks official GitHub Releases every 24 hours to 7 days. Version 0.2.0 defaults to notifications only. Re-enable background downloads in Settings if desired. The updater checks the source, version, PE headers and SHA-256 before installation. Downloading alone never installs an update.</p>
       <p>Starting with v0.1.33, installed copies running with standard privileges support in-place updates. Manually opening the installer shows a Simplified Chinese wizard. Installed versions up to v0.1.32 may still open that wizard once when upgrading.</p>
-      <p>If v0.2.1 or v0.2.2 keeps asking you to reopen WinDeck as a standard user, use the folder button in Settings under updates, then quit WinDeck from the tray. For an installed copy, open the verified <code>…-setup.exe</code>. For a portable copy, replace the old executable with the verified <code>…-portable.exe</code> in its original folder and keep the old filename. Leave UAC and script policies unchanged.</p>
-      <p>Source builds offer “Reopen as standard user” when available. Confirm installation after the update page reopens. Otherwise choose “Show file and quit WinDeck” and follow the manual instructions.</p>
+      <p>If v0.2.1 or v0.2.2 keeps asking you to reopen WinDeck as a standard user, use the folder button in Settings under updates. Check that the filename shows 0.2.3 or later. If the file is older, download the latest release below. Then quit WinDeck from the tray. For an installed copy, open the verified <code>…-setup.exe</code>. For a portable copy, replace the old executable with the verified <code>…-portable.exe</code> in its original folder and keep the old filename. Leave UAC and script policies unchanged.</p>
+      <p>Starting with v0.2.3, WinDeck offers “Reopen as standard user” when your account supports it. Confirm installation after the update page reopens. Otherwise choose “Show file and quit WinDeck” and follow the manual instructions.</p>
     </td>
   </tr>
 </table>
@@ -381,15 +381,15 @@ Open **Performance & Cleanup → Memory Monitor, Leak Diagnosis & Cleanup** or r
 
 ## Download and Quick Start
 
-[Download WinDeck v0.2.2](https://github.com/Hukerr/windeck/releases/tag/v0.2.2) for Windows 11 x64 with the built-in WebView2 runtime.
+[Download WinDeck v0.2.3](https://github.com/Hukerr/windeck/releases/tag/v0.2.3) for Windows 11 x64 with the built-in WebView2 runtime.
 
 | File | Use | Size |
 | --- | --- | ---: |
-| [`WinDeck-0.2.2-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.2/WinDeck-0.2.2-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `3.68 MiB` |
-| [`WinDeck-0.2.2-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.2/WinDeck-0.2.2-x64-portable.exe) | Portable program, no installation required | `10.66 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.2/SHA256SUMS.txt) | SHA-256 checksums for both packages | `191 B` |
+| [`WinDeck-0.2.3-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.3/WinDeck-0.2.3-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `3.68 MiB` |
+| [`WinDeck-0.2.3-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.3/WinDeck-0.2.3-x64-portable.exe) | Portable program, no installation required | `10.68 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.3/SHA256SUMS.txt) | SHA-256 checksums for both packages | `191 B` |
 
-> v0.2.2 is unsigned. SmartScreen may show an unknown publisher. A SHA-256 match only confirms that the file matches the manifest. If Windows reports a threat, stop installation, keep the file quarantined and check **Windows Security → Virus & threat protection → Protection history**. [See the guidance](./SECURITY.md#defender-report).
+> v0.2.3 is unsigned. SmartScreen may show an unknown publisher. A SHA-256 match only confirms that the file matches the manifest. If Windows reports a threat, stop installation, keep the file quarantined and check **Windows Security → Virus & threat protection → Protection history**. [See the guidance](./SECURITY.md#defender-report).
 
 ### CLI Launch & Deep Links
 
@@ -502,7 +502,7 @@ docs/assets/                      # Dark/light adaptive SVG banners, charts & UI
 
 - **Open Source License**: WinDeck is licensed under the OSI-approved [**MIT License**](./LICENSE). It contains no proprietary components, adware, telemetry, or vulnerable kernel drivers (see [SECURITY.md](./SECURITY.md) for our full privacy & security policy).
 - **Code Signing Policy**:
-  - The v0.2.2 Windows x64 binaries are unsigned. The optional [SignPath](https://signpath.io/) workflow requires approval and configured credentials.
+  - The v0.2.3 Windows x64 binaries are unsigned. The optional [SignPath](https://signpath.io/) workflow requires approval and configured credentials.
   - **Committers, Reviewers, and Approvers**: [@Hukerr](https://github.com/Hukerr)
   - The [Windows build](https://github.com/Hukerr/windeck/actions/runs/51728540703) ran on a GitHub-hosted Windows runner. Defender scanned the final installer, the application inside it and the portable program before release. [Review the scan record](./SECURITY.md#release-checks-and-safeguards-in-v020).
 

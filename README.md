@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/RUST-TAURI%20v2-d97706?style=flat-square&labelColor=0f1624" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/UI-SVELTE%205-6d5dfc?style=flat-square&labelColor=0f1624" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/TRAY-~0.95%20MB-0ea5e9?style=flat-square&labelColor=0f1624" alt="Tray ~0.95 MB" />
-  <img src="https://img.shields.io/badge/TESTS-260%20Rust%20%2B%2044%20Node-22c55e?style=flat-square&labelColor=0f1624" alt="260 Rust and 44 Node.js tests passed" />
+  <img src="https://img.shields.io/badge/TESTS-262%20Rust%20%2B%2046%20Node-22c55e?style=flat-square&labelColor=0f1624" alt="262 Rust and 46 Node.js tests passed" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-3b82f6?style=flat-square&labelColor=0f1624" alt="MIT License" /></a>
   <a href="https://github.com/Hukerr/windeck/releases"><img src="https://img.shields.io/github/downloads/Hukerr/windeck/total?style=flat-square&label=DOWNLOADS&color=475569&labelColor=0f1624" alt="Total Downloads" /></a>
 </p>
@@ -209,8 +209,8 @@
       <h4>🔄 静默克制的自更新</h4>
       <p>每 24 小时至 7 天检查一次官方 GitHub Releases，v0.2.0 默认仅提醒。需要后台预下载时，请在软件设置中重新开启。安装前会核对更新来源、版本、文件格式和 SHA-256，下载后仍需确认安装。</p>
       <p>从 v0.1.33 起，普通权限下的安装版支持原地更新。手动打开安装包时显示简体中文向导。从 v0.1.32 或更早的安装版首次升级时，旧更新器仍可能打开一次向导。</p>
-      <p>若 v0.2.1 或 v0.2.2 反复提示“以普通权限重新打开”，在「软件设置 → 版本与一键更新」中点击「打开文件夹」，再从托盘退出 WinDeck。安装版双击已校验的 <code>…-setup.exe</code>。便携版将已校验的 <code>…-portable.exe</code> 复制到原程序目录，替换旧程序并保留原文件名。无需关闭 UAC 或更改脚本策略。</p>
-      <p>源码版会在可用时提供「切换到普通权限」。切换后确认安装即可。如果无法切换，选择「定位更新包并退出 WinDeck」，按页面提示手动完成更新。</p>
+      <p>若 v0.2.1 或 v0.2.2 反复提示“以普通权限重新打开”，在「软件设置 → 版本与一键更新」中点击「打开文件夹」，确认文件名中的版本是 0.2.3 或更高。若仍是旧包，请从下方下载区获取最新版。然后从托盘退出 WinDeck。安装版双击已校验的 <code>…-setup.exe</code>。便携版将已校验的 <code>…-portable.exe</code> 复制到原程序目录，替换旧程序并保留原文件名。无需关闭 UAC 或更改脚本策略。</p>
+      <p>从 v0.2.3 起，若当前账号可以切换，管理员模式下会提供「切换到普通权限」选项。切换后确认安装即可。如果无法切换，选择「定位更新包并退出 WinDeck」，按页面提示手动完成更新。</p>
     </td>
   </tr>
 </table>
@@ -381,15 +381,15 @@
 
 ## 下载与快速上手
 
-[下载 WinDeck v0.2.2](https://github.com/Hukerr/windeck/releases/tag/v0.2.2)（Windows 11 x64，使用系统内置 WebView2）。
+[下载 WinDeck v0.2.3](https://github.com/Hukerr/windeck/releases/tag/v0.2.3)（Windows 11 x64，使用系统内置 WebView2）。
 
 | 文件 | 用途 | 大小 |
 | --- | --- | ---: |
-| [`WinDeck-0.2.2-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.2/WinDeck-0.2.2-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.68 MiB` |
-| [`WinDeck-0.2.2-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.2/WinDeck-0.2.2-x64-portable.exe) | 单文件便携版，无需安装 | `10.66 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.2/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `191 B` |
+| [`WinDeck-0.2.3-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.3/WinDeck-0.2.3-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.68 MiB` |
+| [`WinDeck-0.2.3-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.3/WinDeck-0.2.3-x64-portable.exe) | 单文件便携版，无需安装 | `10.68 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.3/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `191 B` |
 
-> v0.2.2 未签名，SmartScreen 可能提示发布者未知。SHA-256 一致仅说明文件与清单匹配。若 Windows 报告威胁，请停止安装，保留隔离状态，并查看「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」。[查看处理方法](./SECURITY.md#defender-report)
+> v0.2.3 未签名，SmartScreen 可能提示发布者未知。SHA-256 一致仅说明文件与清单匹配。若 Windows 报告威胁，请停止安装，保留隔离状态，并查看「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」。[查看处理方法](./SECURITY.md#defender-report)
 
 ### 命令行快捷启动与深链
 
