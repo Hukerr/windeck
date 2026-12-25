@@ -932,7 +932,12 @@
         <span class="truncate">SMART · 空间分析</span>
         <button
           type="button"
-          onclick={() => appStore.navigate('hardware', 'caches', '缓存清理')}
+          disabled={!!activeDisk && activeDisk.drive !== taskStore.storageDrive && (taskStore.spaceLoading || taskStore.cacheCleaning)}
+              onclick={() => {
+                if (!activeDisk || taskStore.selectStorageDrive(activeDisk.drive)) {
+                  appStore.navigate('hardware', 'caches', '磁盘空间与缓存清理');
+                }
+              }}
           class="shrink-0 font-medium text-accent hover:underline cursor-pointer"
         >
           清理 →

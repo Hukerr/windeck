@@ -7,6 +7,8 @@ import type {
   NtpProbeResult,
   RouteId,
   SpaceAnalysisResult,
+  SpaceProgress,
+  AppCacheItem,
   SpeedTestResult,
   SystemRepairResult,
 } from '../types';
@@ -49,7 +51,6 @@ class TaskStore {
   // 1. One-click health check (Rust single-flight + streaming progress)
   healthOpen = $state(false);
   healthIncludeWinget = $state(false);
-  healthCleaningSafe = $state(false);
   healthStatus = $state<HealthCheckStatus>({ ...EMPTY_HEALTH_STATUS });
 
   // 2. Speed test
@@ -68,10 +69,15 @@ class TaskStore {
   repairShowRaw = $state(false);
 
   // 4. Disk space & large file analyzer
-  spaceScanRoot = $state('C:\\');
+  storageDrive = $state('');
+  spaceScanRoot = $state('');
   spaceLoading = $state(false);
-  spaceRes = $state<SpaceAnalysisResult | null>(null);
-  spaceView = $state<'dirs' | 'files'>('dirs');
+  spaceStopping = $state(false);
+  spaceProgress = $state<SpaceProgress | null>(null);
+  spaceError = $state('');
+  spaceRes = $state.raw<SpaceAnalysisResult | null>(null);
+  driveReport = $state.raw<SpaceAnalysisResult | null>(null);
+  spaceView = $state<'summary' | 'dirs' | 'files'>('summary');
 
   // 5. Hardware cache cleaning
   cacheCleaning = $state(false);
@@ -114,15 +120,6 @@ class TaskStore {
         onCancel: () => void this.cancelHealthCheck(),
       });
     }
-    if (this.healthCleaningSafe) {
-      list.push({
-        id: 'health-clean',
-        label: '正在清理安全缓存',
-        route: 'overview',
-        tab: 'health',
-        navLabel: '一键综合体检',
-      });
-    }
     if (this.speedRunning) {
       list.push({
         id: 'speedtest',
@@ -148,6 +145,8 @@ class TaskStore {
         id: 'disk-space',
         label: '分析磁盘空间',
         detail: this.spaceScanRoot,
+        cancellable: !this.spaceStopping,
+        onCancel: () => void this.stopDiskSpaceScan(),
         route: 'hardware',
         tab: 'space',
         navLabel: '空间与大文件分析',
@@ -287,26 +286,6 @@ class TaskStore {
     }
   }
 
-  async cleanHealthSafeCaches() {
-    const rep = this.healthStatus.report;
-    if (!appStore.inTauri || !rep || rep.safeCacheIds.length === 0 || this.healthCleaningSafe) {
-      return;
-    }
-    this.healthCleaningSafe = true;
-    try {
-      const res = await api.executeAction('hardware.cache.clean', {
-        ids: rep.safeCacheIds,
-      });
-      appStore.pushToast('ok', res.message);
-      await appStore.refreshAudits();
-      await this.startHealthCheck(this.healthIncludeWinget);
-    } catch (err) {
-      appStore.pushToast('warn', formatApiError(err));
-    } finally {
-      this.healthCleaningSafe = false;
-    }
-  }
-
   async startSpeedTest() {
     if (!appStore.inTauri || this.speedRunning) return;
     const node = this.speedSelectedNode;
@@ -359,42 +338,79 @@ class TaskStore {
     }
   }
 
-  async runDiskSpaceScan(target = this.spaceScanRoot) {
-    const clean = target.trim();
-    if (!appStore.inTauri || !clean) return;
-    this.spaceScanRoot = clean;
-    const seq = ++this.spaceReqSeq;
-    this.spaceLoading = true;
+  selectStorageDrive(drive: string) {
+    if (this.storageDrive === drive) return true;
+    if (this.spaceLoading || this.cacheCleaning) return false;
+    this.storageDrive = drive;
+    this.spaceRes = null;
+    this.driveReport = null;
+    this.spaceError = '';
+    this.spaceScanRoot = drive ? drive + '\\' : '';
+    return true;
+  }
+
+  async stopDiskSpaceScan() {
+    if (!this.spaceLoading || this.spaceStopping) return;
+    this.spaceStopping = true;
     try {
-      const res = await api.analyzeDiskSpace(clean);
-      if (seq === this.spaceReqSeq) {
-        this.spaceRes = res;
-      }
+      await api.cancelDiskSpace();
     } catch (err) {
-      if (seq === this.spaceReqSeq) {
-        appStore.pushToast('error', `空间分析失败：${formatApiError(err)}`);
-      }
-    } finally {
-      if (seq === this.spaceReqSeq) {
-        this.spaceLoading = false;
-      }
+      this.spaceStopping = false;
+      appStore.pushToast('warn', formatApiError(err));
     }
   }
 
-  async cleanSelectedCaches(ids: string[], onDone?: () => Promise<void>) {
-    if (!appStore.inTauri || ids.length === 0 || this.cacheCleaning) return;
-    this.cacheCleaning = true;
-    this.cacheCleaningCount = ids.length;
+  async runDiskSpaceScan(target = this.spaceScanRoot) {
+    const clean = target.trim();
+    if (!appStore.inTauri || !clean || this.spaceLoading || this.cacheCleaning) return;
+    const drive = clean.slice(0, 2).toUpperCase();
+    if (drive !== this.storageDrive || /^[a-z]:[\\/]?$/i.test(clean)) this.driveReport = null;
+    this.storageDrive = drive;
+    this.spaceScanRoot = clean;
+    const seq = ++this.spaceReqSeq;
+    this.spaceRes = null;
+    this.spaceError = '';
+    this.spaceProgress = null;
+    this.spaceView = 'summary';
+    this.spaceLoading = true;
     try {
-      const res = await api.executeAction('hardware.cache.clean', { ids });
-      appStore.pushToast('ok', res.message);
-      await Promise.all([appStore.refreshElevation(), appStore.refreshAudits()]);
-      if (onDone) await onDone();
+      const res = await api.analyzeDiskSpace(clean, (value) => {
+        if (seq === this.spaceReqSeq && this.spaceLoading) this.spaceProgress = value;
+      });
+      if (seq === this.spaceReqSeq) {
+        this.spaceRes = res;
+        this.spaceScanRoot = res.root;
+        if (/^[a-z]:[\\/]?$/i.test(res.root) && !res.cancelled && !res.truncated) {
+          this.driveReport = res;
+        }
+      }
+    } catch (err) {
+      this.spaceError = formatApiError(err);
+    } finally {
+      this.spaceLoading = false;
+      this.spaceStopping = false;
+    }
+  }
+
+  async cleanSelectedCaches(drive: string, items: AppCacheItem[], confirmBin: boolean) {
+    if (!appStore.inTauri || !drive || !items.length || this.cacheCleaning || this.spaceLoading) return;
+    this.cacheCleaning = true;
+    this.cacheCleaningCount = items.length;
+    try {
+      const res = await api.executeAction('hardware.cache.clean', {
+        ids: items.map(c => c.id), drive, confirmBin,
+        reviewedPaths: Object.fromEntries(items.map(c => [c.id, c.paths])),
+      });
+      const data = res.after as { freedBytes?: number; skipped?: number } | undefined;
+      return { bytes: data?.freedBytes ?? 0, skipped: data?.skipped ?? 0 };
     } catch (err) {
       appStore.pushToast('error', formatApiError(err));
     } finally {
+      this.spaceRes = null;
+      this.driveReport = null;
       this.cacheCleaning = false;
       this.cacheCleaningCount = 0;
+      void Promise.all([appStore.refreshElevation(), appStore.refreshAudits()]);
     }
   }
 

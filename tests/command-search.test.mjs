@@ -28,6 +28,7 @@ test('common problems and mixed Chinese/English aliases go straight to a destina
     ['网慢', 'net-diag'], ['测网速', 'net-diag'], ['speed-test', 'net-diag'],
     ['ＤＮＳ 测速', 'diag-dns'], ['dns延迟', 'diag-dns'], ['网页打不开', 'diag-repair'],
     ['关闭右键菜单', 'context-menu'], ['清垃圾', 'app-caches'], ['C 盘满了', 'disk-space'],
+    ['空间都去哪了', 'disk-space'], ['哪些能删', 'app-caches'],
   ]) {
     assert.equal(searchCommands(items, query)[0]?.id, 'feat:' + id, query);
   }

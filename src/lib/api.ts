@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import {
   cachedInvoke,
   clearAllCache,
@@ -90,6 +90,8 @@ import type {
   SecuritySnapshot,
   ServicesSnapshot,
   SpaceAnalysisResult,
+  SpaceProgress,
+  DiskUsageInfo,
   SpeedTestNode,
   SpeedTestResult,
   StartupInventory,
@@ -318,14 +320,14 @@ export const api = {
       () => invoke<DiskHealthSnapshot>('get_disk_health'),
       force,
     ),
-  analyzeDiskSpace: (root: string) => invoke<SpaceAnalysisResult>('analyze_disk_space', { root }),
-  scanAppCaches: (force = false) =>
-    cachedInvoke(
-      'caches:scan',
-      TTL_MED,
-      () => invoke<AppCacheItem[]>('scan_app_caches'),
-      force,
-    ),
+  storageDrives: () => invoke<DiskUsageInfo[]>('storage_drives'),
+  analyzeDiskSpace: (root: string, update: (value: SpaceProgress) => void) => {
+    const onProgress = new Channel<SpaceProgress>();
+    onProgress.onmessage = update;
+    return invoke<SpaceAnalysisResult>('analyze_disk_space', { root, onProgress });
+  },
+  cancelDiskSpace: () => invoke<void>('cancel_disk_space'),
+  scanAppCaches: (drive: string) => invoke<AppCacheItem[]>('scan_app_caches', { drive }),
   getMemorySnapshot: () => invoke<MemorySnapshot>('get_memory_snapshot'),
   findFileLocks: (path: string) => invoke<FileLockReport>('find_file_locks', { path }),
   listWindows: () => invoke<WindowManagerSnapshot>('list_windows'),

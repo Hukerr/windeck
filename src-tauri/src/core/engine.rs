@@ -562,15 +562,8 @@ impl ActionEngine {
         crate::core::hardware::get_disk_health()
     }
 
-    pub fn analyze_disk_space(
-        &self,
-        root: &str,
-    ) -> AppResult<crate::core::types::SpaceAnalysisResult> {
-        crate::core::hardware::analyze_disk_space(root)
-    }
-
-    pub fn scan_app_caches(&self) -> AppResult<Vec<crate::core::types::AppCacheItem>> {
-        crate::core::hardware::scan_app_caches()
+    pub fn scan_app_caches(&self, drive: &str) -> AppResult<Vec<crate::core::types::AppCacheItem>> {
+        crate::core::hardware::scan_app_caches(drive)
     }
 
     pub fn get_memory_snapshot(&self) -> AppResult<crate::core::types::MemorySnapshot> {

@@ -311,6 +311,16 @@ The local city index is checked against [2025 administrative codes](https://gith
 
 Weather data by [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The widget rounds temperatures to whole degrees Celsius and illustrates the forecast with pixel art. The free API is for non-commercial use under the [service terms](https://open-meteo.com/en/terms).
 
+## Storage & cache cleanup (source build)
+
+Open **Performance & Cleanup → Storage & cache cleanup** and select a fixed local drive. You can also press **Ctrl + K** and search for “disk full” or “cache cleanup”.
+
+1. **Find the largest items.** Choose **Analyze drive** to explore categories, folders and large files. Expand a category for its main locations and advice. Move games through their launcher, back up personal files and uninstall apps through the app manager. The report offers inspection only.
+2. **Estimate how much cleanup can help.** **Low impact** covers selected caches and logs. **Review first** explains possible downloads, slow first launches and loss of recovery files. **Keep** is read-only. These estimates cover known locations and can overlap.
+3. **Check the list.** Nothing is preselected. Close affected apps and inspect the paths before confirming permanent deletion of eligible contents. Emptying the selected drive’s Recycle Bin requires a separate confirmation. Compare free space before and after cleanup.
+
+The scan runs locally, reads file and folder metadata, and can be stopped. Where supported, WinDeck counts allocated bytes and deduplicates hard links by file ID within a volume. Categories are inferred from paths, project markers and extensions. Permissions, links, cloud placeholders, scan limits and changes during scanning can affect totals. Separate built-in rules determine cleanup eligibility.
+
 ## App cleanup and uninstall (v0.1.32 and later)
 
 Open **Apps & Privacy → App Cleanup & Uninstall** or run `windeck.exe --open software:cleanup`.

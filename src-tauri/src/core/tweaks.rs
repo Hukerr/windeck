@@ -7,10 +7,10 @@ use crate::core::actions::{ActionHandler, ExecutionContext};
 use crate::core::error::{AppError, AppResult};
 use crate::core::types::{
     ActionPreview, ActionSpec, AppearanceTweaks, ElevatedCommand, PathEntry, RegHive, RiskLevel,
-    StorageItem, SystemPerfTweaks, TweaksSnapshot, WslConfigData, WslDistro, WslSnapshot,
+    SystemPerfTweaks, TweaksSnapshot, WslConfigData, WslDistro, WslSnapshot,
 };
 use crate::core::win_util::{
-    broadcast_setting_change, dir_size_limited, locked_file_size, run_hidden_oem,
+    broadcast_setting_change, run_hidden_oem,
 };
 
 const CLASSIC_MENU_CLSID: &str =
@@ -705,242 +705,64 @@ pub fn write_appearance_tweak(key: &str, enabled: bool) -> AppResult<&'static st
     }
 }
 
-fn query_recycle_bin() -> (u64, u64) {
-    #[cfg(windows)]
-    {
-        use std::mem::size_of;
-        use windows::core::PCWSTR;
-        use windows::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
-        let mut info = SHQUERYRBINFO {
-            cbSize: size_of::<SHQUERYRBINFO>() as u32,
-            ..Default::default()
-        };
-        let hr = unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) };
-        if hr.is_ok() {
-            (info.i64Size.max(0) as u64, info.i64NumItems.max(0) as u64)
-        } else {
-            (0, 0)
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        (0, 0)
-    }
-}
-
-fn clean_dir_contents(dir: &Path) -> (u64, u64, u64) {
-    // Defense-in-depth entry guard: never touch empty, relative, drive-root, or symlink/junction directories.
-    if dir.as_os_str().is_empty()
-        || !dir.is_absolute()
-        || dir.parent().is_none()
-        || crate::core::win_util::is_reparse_point_or_symlink(dir)
-    {
-        return (0, 0, 0);
-    }
-    let mut freed_bytes = 0u64;
-    let mut removed = 0u64;
-    let mut skipped = 0u64;
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return (0, 0, 0);
-    };
-    for entry in rd.flatten() {
-        let p = entry.path();
-        if crate::core::win_util::is_reparse_point_or_symlink(&p) {
-            skipped += 1;
-            continue;
-        }
-        let Ok(meta) = std::fs::symlink_metadata(&p) else {
-            continue;
-        };
-        if meta.is_dir() {
-            let (sub_b, sub_r, sub_s) = clean_dir_contents(&p);
-            freed_bytes = freed_bytes.saturating_add(sub_b);
-            removed = removed.saturating_add(sub_r);
-            skipped = skipped.saturating_add(sub_s);
-            if std::fs::remove_dir(&p).is_ok() {
-                removed = removed.saturating_add(1);
-            } else {
-                skipped = skipped.saturating_add(1);
-            }
-        } else {
-            let sz = meta.len();
-            if std::fs::remove_file(&p).is_ok() {
-                freed_bytes = freed_bytes.saturating_add(sz);
-                removed = removed.saturating_add(1);
-            } else {
-                skipped = skipped.saturating_add(1);
-            }
-        }
-    }
-    (freed_bytes, removed, skipped)
-}
-
-pub fn clean_storage_target_direct(target: &str) -> AppResult<Value> {
-    let win_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    match target {
-        "windows_temp" => {
-            let dir = PathBuf::from(&win_root).join("Temp");
-            let (freed, removed, skipped) = clean_dir_contents(&dir);
-            Ok(json!({ "target": target, "freedBytes": freed, "removed": removed, "skipped": skipped }))
-        }
-        "wu_cache" => {
-            // Abort if TrustedInstaller is actively servicing updates.
-            if let Ok(Some(ti_state)) =
-                crate::core::services::query_service_state_native("TrustedInstaller")
+pub fn clean_storage_target_direct(target: &str, reviewed_path: &str) -> AppResult<Value> {
+    let dir = crate::core::hardware::reviewed_system_cache(target, reviewed_path)?;
+    if target == "wu_cache" {
+        // Abort if TrustedInstaller is actively servicing updates.
+        if let Ok(Some(ti_state)) =
+            crate::core::services::query_service_state_native("TrustedInstaller")
+        {
+            if ti_state.eq_ignore_ascii_case("running")
+                || ti_state.eq_ignore_ascii_case("start pending")
             {
-                if ti_state.eq_ignore_ascii_case("running")
-                    || ti_state.eq_ignore_ascii_case("start pending")
-                {
-                    return Err(AppError::System(
-                        "Windows 模块安装程序 (TrustedInstaller) 正在安装更新，为避免损坏系统更新，已中止清理缓存"
-                            .into(),
-                    ));
-                }
+                return Err(AppError::System(
+                    "Windows 模块安装程序 (TrustedInstaller) 正在安装更新，为避免损坏系统更新，已中止清理缓存"
+                        .into(),
+                ));
             }
+        }
 
-            let orig_wu_state = crate::core::services::query_service_state_native("wuauserv")
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "Stopped".to_string());
-            let was_running = orig_wu_state.eq_ignore_ascii_case("running")
-                || orig_wu_state.eq_ignore_ascii_case("start pending")
-                || orig_wu_state.eq_ignore_ascii_case("continue pending");
+        let orig_wu_state = crate::core::services::query_service_state_native("wuauserv")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "Stopped".to_string());
+        let was_running = orig_wu_state.eq_ignore_ascii_case("running")
+            || orig_wu_state.eq_ignore_ascii_case("start pending")
+            || orig_wu_state.eq_ignore_ascii_case("continue pending");
 
-            if was_running {
-                let stop_out = run_hidden_oem("sc.exe", &["stop", "wuauserv"])?;
-                if stop_out.code != 0 && !stop_out.stdout.contains("1062") {
-                    return Err(AppError::System(format!(
-                        "无法停止 Windows Update 服务 (wuauserv)，已中止清理缓存: {} {}",
-                        stop_out.stdout.trim(),
-                        stop_out.stderr.trim()
-                    )));
-                }
-                let mut stopped = false;
-                for _ in 0..32 {
-                    if let Ok(Some(st)) = crate::core::services::query_service_state_native("wuauserv") {
-                        if st.eq_ignore_ascii_case("stopped") {
-                            stopped = true;
-                            break;
-                        }
+        if was_running {
+            let stop_out = run_hidden_oem("sc.exe", &["stop", "wuauserv"])?;
+            if stop_out.code != 0 && !stop_out.stdout.contains("1062") {
+                return Err(AppError::System(format!(
+                    "无法停止 Windows Update 服务 (wuauserv)，已中止清理缓存: {} {}",
+                    stop_out.stdout.trim(),
+                    stop_out.stderr.trim()
+                )));
+            }
+            let mut stopped = false;
+            for _ in 0..32 {
+                if let Ok(Some(st)) = crate::core::services::query_service_state_native("wuauserv") {
+                    if st.eq_ignore_ascii_case("stopped") {
+                        stopped = true;
+                        break;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(250));
                 }
-                if !stopped {
-                    return Err(AppError::System(
-                        "等待 Windows Update 服务 (wuauserv) 停止超时，已安全中止清理缓存".into(),
-                    ));
-                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
             }
-
-            let dir = PathBuf::from(&win_root)
-                .join("SoftwareDistribution")
-                .join("Download");
-            let (freed, removed, skipped) = clean_dir_contents(&dir);
-
-            if was_running {
-                let _ = run_hidden_oem("sc.exe", &["start", "wuauserv"]);
-            }
-            Ok(json!({ "target": target, "freedBytes": freed, "removed": removed, "skipped": skipped }))
-        }
-        _ => {
-            if let Some(res) = crate::core::hardware::clean_extra_elevated_target(target) {
-                res
-            } else {
-                Err(AppError::InvalidInput(format!("不允许的清理目标: {target}")))
+            if !stopped {
+                return Err(AppError::System(
+                    "等待 Windows Update 服务 (wuauserv) 停止超时，已安全中止清理缓存".into(),
+                ));
             }
         }
+        let (freed, skipped) = crate::core::hardware::clear_dir_contents(&dir);
+        if was_running {
+            let _ = run_hidden_oem("sc.exe", &["start", "wuauserv"]);
+        }
+        return Ok(json!({ "target": target, "freedBytes": freed, "skipped": skipped }));
     }
-}
-
-fn inspect_storage() -> Vec<StorageItem> {
-    let user_temp = std::env::temp_dir();
-    let (ut_bytes, ut_files) = dir_size_limited(&user_temp, 4, 15_000);
-
-    let (rb_bytes, rb_count) = query_recycle_bin();
-
-    let win_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let win_temp = PathBuf::from(&win_root).join("Temp");
-    let (wt_bytes, wt_files) = dir_size_limited(&win_temp, 3, 10_000);
-
-    let wu_dl = PathBuf::from(&win_root)
-        .join("SoftwareDistribution")
-        .join("Download");
-    let (wu_bytes, wu_files) = dir_size_limited(&wu_dl, 4, 10_000);
-
-    let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-    let pagefile_path = format!(r"{sys_drive}\pagefile.sys");
-    let hiber_path = format!(r"{sys_drive}\hiberfil.sys");
-    let pagefile_bytes = locked_file_size(&pagefile_path).unwrap_or(0);
-    let hiber_bytes = locked_file_size(&hiber_path).unwrap_or(0);
-
-    vec![
-        StorageItem {
-            id: "user_temp".into(),
-            label: "用户临时文件 (%TEMP%)".into(),
-            friendly_desc: "日常安装软件、解压或运行程序留下的临时垃圾，正在使用的文件会自动跳过。".into(),
-            path: user_temp.display().to_string(),
-            size_bytes: ut_bytes,
-            file_count: ut_files,
-            can_clean: true,
-            needs_elevation: false,
-            advice: "可放心清理".into(),
-        },
-        StorageItem {
-            id: "recycle_bin".into(),
-            label: "Windows 回收站".into(),
-            friendly_desc: "平时删除但尚未彻底清空的文件；清空后无法直接从回收站还原。".into(),
-            path: "shell:RecycleBinFolder".into(),
-            size_bytes: rb_bytes,
-            file_count: rb_count,
-            can_clean: true,
-            needs_elevation: false,
-            advice: "确认无误后清空".into(),
-        },
-        StorageItem {
-            id: "windows_temp".into(),
-            label: "系统临时目录".into(),
-            friendly_desc: "系统服务和驱动安装程序产生的临时文件，清理需要管理员权限。".into(),
-            path: win_temp.display().to_string(),
-            size_bytes: wt_bytes,
-            file_count: wt_files,
-            can_clean: true,
-            needs_elevation: true,
-            advice: "可放心清理".into(),
-        },
-        StorageItem {
-            id: "wu_cache".into(),
-            label: "Windows 更新下载缓存".into(),
-            friendly_desc: "系统更新已下载的安装包缓存；清理时会短暂重启更新服务。".into(),
-            path: wu_dl.display().to_string(),
-            size_bytes: wu_bytes,
-            file_count: wu_files,
-            can_clean: true,
-            needs_elevation: true,
-            advice: "空间紧张时清理".into(),
-        },
-        StorageItem {
-            id: "pagefile".into(),
-            label: "虚拟内存文件 (pagefile.sys)".into(),
-            friendly_desc: "内存不够时 Windows 用来救急的交换文件，仅作体积展示，不建议手动关闭。".into(),
-            path: pagefile_path,
-            size_bytes: pagefile_bytes,
-            file_count: if pagefile_bytes > 0 { 1 } else { 0 },
-            can_clean: false,
-            needs_elevation: false,
-            advice: "仅查看".into(),
-        },
-        StorageItem {
-            id: "hiberfil".into(),
-            label: "深度休眠文件 (hiberfil.sys)".into(),
-            friendly_desc: "如需释放这部分空间，请到左侧「电源与休眠唤醒」关闭深度休眠功能。".into(),
-            path: hiber_path,
-            size_bytes: hiber_bytes,
-            file_count: if hiber_bytes > 0 { 1 } else { 0 },
-            can_clean: false,
-            needs_elevation: false,
-            advice: "前往电源页管理".into(),
-        },
-    ]
+    let (freed, skipped) = crate::core::hardware::clear_dir_contents(&dir);
+    Ok(json!({ "target": target, "freedBytes": freed, "skipped": skipped }))
 }
 
 fn wslconfig_path_checked() -> AppResult<PathBuf> {
@@ -1354,7 +1176,6 @@ pub fn get_tweaks_snapshot() -> AppResult<TweaksSnapshot> {
         system_path: parse_path_entries(&sys_raw),
         appearance: read_appearance_tweaks(),
         perf: read_system_perf_tweaks(),
-        storage: inspect_storage(),
         wsl: inspect_wsl(),
     })
 }
@@ -1775,104 +1596,6 @@ impl ActionHandler for TweaksExplorerRestartAction {
     }
 }
 
-pub struct TweaksStorageCleanAction;
-impl ActionHandler for TweaksStorageCleanAction {
-    fn spec(&self) -> ActionSpec {
-        ActionSpec {
-            id: "tweaks.storage.clean".into(),
-            module: "system".into(),
-            title: "清理系统临时缓存 / 回收站".into(),
-            description: "清理用户临时目录、回收站、系统临时目录或 Windows 更新缓存（自动跳过占用文件）".into(),
-            risk: RiskLevel::Elevated,
-            requires_elevation: false,
-            reversible: false,
-        }
-    }
-    fn read_state(&self, _ctx: &ExecutionContext<'_>) -> AppResult<Value> {
-        Ok(json!({}))
-    }
-    fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
-        let target = input["target"].as_str().unwrap_or("");
-        let (label, elev) = match target {
-            "user_temp" => ("用户临时文件 (%TEMP%)", false),
-            "recycle_bin" => ("Windows 回收站", false),
-            "windows_temp" => ("系统临时目录", true),
-            "wu_cache" => ("Windows 更新下载缓存", true),
-            _ => return Err(AppError::InvalidInput("不支持的清理目标".into())),
-        };
-        Ok(ActionPreview {
-            action_id: self.spec().id,
-            title: self.spec().title,
-            summary: format!("清理 {label}"),
-            risk: if elev { RiskLevel::Elevated } else { RiskLevel::Safe },
-            requires_elevation: elev,
-            changed: true,
-            before: json!({ "target": target }),
-            after: json!({ "target": target, "cleaned": true }),
-        })
-    }
-    fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let target = input["target"].as_str().unwrap_or("");
-        match target {
-            "user_temp" => {
-                let (freed, removed, skipped) = clean_dir_contents(&std::env::temp_dir());
-                let mb = freed as f64 / (1024.0 * 1024.0);
-                Ok((
-                    format!("已清理用户临时文件：释放 {mb:.1} MB（删除 {removed} 项，跳过占用 {skipped} 项）"),
-                    json!({ "freedBytes": freed, "removed": removed, "skipped": skipped }),
-                    false,
-                ))
-            }
-            "recycle_bin" => {
-                #[cfg(windows)]
-                {
-                    use windows::core::PCWSTR;
-                    use windows::Win32::Foundation::HWND;
-                    use windows::Win32::UI::Shell::{
-                        SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
-                    };
-                    let (before_b, _) = query_recycle_bin();
-                    if let Err(e) = unsafe {
-                        SHEmptyRecycleBinW(
-                            HWND::default(),
-                            PCWSTR::null(),
-                            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
-                        )
-                    } {
-                        // Windows returns E_UNEXPECTED (0x8000FFFF) when the Recycle Bin is already empty.
-                        if (e.code().0 as u32) != 0x8000_FFFF {
-                            return Err(AppError::System(format!("清空回收站失败: {e}")));
-                        }
-                    }
-                    let mb = before_b as f64 / (1024.0 * 1024.0);
-                    Ok((
-                        format!("已清空回收站（约释放 {mb:.1} MB）"),
-                        json!({ "freedBytes": before_b }),
-                        false,
-                    ))
-                }
-                #[cfg(not(windows))]
-                Err(AppError::System("仅支持 Windows".into()))
-            }
-            "windows_temp" | "wu_cache" => {
-                let res = ctx.elevated.execute(ElevatedCommand::CleanStorageTarget {
-                    target: target.to_string(),
-                })?;
-                let freed = res["freedBytes"].as_u64().unwrap_or(0);
-                let removed = res["removed"].as_u64().unwrap_or(0);
-                let mb = freed as f64 / (1024.0 * 1024.0);
-                let lbl = if target == "windows_temp" { "系统临时目录" } else { "Windows 更新缓存" };
-                Ok((
-                    format!("已清理{lbl}：释放 {mb:.1} MB（删除 {removed} 项）"),
-                    res,
-                    true,
-                ))
-            }
-            _ => Err(AppError::InvalidInput("不支持的清理目标".into())),
-        }
-    }
-}
-
 pub struct TweaksWslShutdownAction;
 impl ActionHandler for TweaksWslShutdownAction {
     fn spec(&self) -> ActionSpec {
@@ -2111,9 +1834,12 @@ appendWindowsPath=false
     }
 
     #[test]
-    fn clean_dir_contents_rejects_drive_root_and_empty_path() {
-        assert_eq!(clean_dir_contents(Path::new("")), (0, 0, 0));
-        assert_eq!(clean_dir_contents(Path::new("relative_dir")), (0, 0, 0));
-        assert_eq!(clean_dir_contents(Path::new(r"C:\")), (0, 0, 0));
+    fn elevated_cleaner_rejects_unreviewed_and_non_system_locations() {
+        use crate::core::hardware::reviewed_system_cache;
+        for target in ["windows_temp", "wu_cache", "delivery_opt", "wer_programdata", "user_temp", "recycle_bin"] {
+            for path in ["", "relative_dir", r"C:\", r"D:\SomeOtherLocation"] {
+                assert!(reviewed_system_cache(target, path).is_err());
+            }
+        }
     }
 }

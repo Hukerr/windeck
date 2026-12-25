@@ -354,6 +354,8 @@ pub enum NativeToolId {
     WindowsSecurity,
     BluetoothSettings,
     InstalledApps,
+    RecycleBin,
+    StorageSettings,
     InputLanguages,
     AdvancedKeyboard,
     KeyboardAccessibility,
@@ -742,6 +744,7 @@ pub enum ElevatedCommand {
     /// Module H: Clean a strictly whitelisted elevated cache directory (`windows_temp` | `wu_cache` | `delivery_opt` | `wer_programdata`).
     CleanStorageTarget {
         target: String,
+        reviewed_path: String,
     },
     /// Module H: Create, update, or delete a system environment variable under `HKLM\...\Environment`.
     SetSystemEnvVar {
@@ -1310,20 +1313,6 @@ pub struct SystemPerfTweaks {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StorageItem {
-    pub id: String,
-    pub label: String,
-    pub friendly_desc: String,
-    pub path: String,
-    pub size_bytes: u64,
-    pub file_count: u64,
-    pub can_clean: bool,
-    pub needs_elevation: bool,
-    pub advice: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct WslDistro {
     pub name: String,
     pub state: String,
@@ -1362,7 +1351,6 @@ pub struct TweaksSnapshot {
     pub system_path: Vec<PathEntry>,
     pub appearance: AppearanceTweaks,
     pub perf: SystemPerfTweaks,
-    pub storage: Vec<StorageItem>,
     pub wsl: WslSnapshot,
 }
 
@@ -1875,7 +1863,16 @@ pub struct DiskHealthSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SpaceGroup {
+    pub category: crate::core::hardware::space::Kind,
+    pub size_bytes: u64,
+    pub locations: Vec<SpaceEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SpaceEntry {
+    pub category: crate::core::hardware::space::Kind,
     pub name: String,
     pub path: String,
     pub size_bytes: u64,
@@ -1893,6 +1890,12 @@ pub struct SpaceAnalysisResult {
     pub total_files: u64,
     pub elapsed_ms: u64,
     pub truncated: bool,
+    pub cancelled: bool,
+    pub skipped: u64,
+    pub linked: u64,
+    pub hardlinks: u64,
+    pub logical: bool,
+    pub categories: Vec<SpaceGroup>,
     pub directories: Vec<SpaceEntry>,
     pub largest_files: Vec<SpaceEntry>,
 }
@@ -1900,6 +1903,8 @@ pub struct SpaceAnalysisResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppCacheItem {
+    pub paths: Vec<String>,
+    pub partial: bool,
     pub id: String,
     pub category: String,
     pub label: String,

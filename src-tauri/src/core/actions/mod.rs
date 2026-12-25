@@ -143,7 +143,6 @@ pub fn build_registry() -> Vec<Arc<dyn ActionHandler>> {
         Arc::new(tweaks::TweaksPathSetAction),
         Arc::new(tweaks::TweaksAppearanceSetAction),
         Arc::new(tweaks::TweaksExplorerRestartAction),
-        Arc::new(tweaks::TweaksStorageCleanAction),
         Arc::new(tweaks::TweaksWslShutdownAction),
         Arc::new(tweaks::TweaksWslConfigSaveAction),
         // Module G: Security & Windows Update

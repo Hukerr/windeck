@@ -51,6 +51,7 @@
   import { MODULES, SUB_TOOL_SHORTCUTS } from '../../lib/catalog';
   import { formatBytes, formatUptime } from '../../lib/format';
   import { appStore } from '../../lib/stores/app.svelte';
+  import { taskStore } from '../../lib/stores/tasks.svelte';
   import {
     exeFileName,
     NATIVE_TOOL_CATALOG,
@@ -1528,7 +1529,15 @@
                           : pct > 75
                             ? 'var(--status-warn)'
                             : 'var(--accent-main)'}
-                      <div class="wd-sub-tile rounded-[10px] px-2.5 py-2">
+                      <button
+                        type="button"
+                        disabled={editing || (taskStore.storageDrive !== d.drive && (taskStore.spaceLoading || taskStore.cacheCleaning))}
+                        class="wd-sub-tile rounded-[10px] px-2.5 py-2 text-left enabled:cursor-pointer enabled:hover:bg-panel-alt"
+                        title={appStore.settings.language === 'en-US' ? `View storage on ${d.drive}` : `查看 ${d.drive} 空间去向`}
+                        onclick={() => {
+                          if (taskStore.selectStorageDrive(d.drive)) appStore.navigate('hardware', 'space');
+                        }}
+                      >
                         <div class="flex items-baseline justify-between gap-1.5">
                           <span class="font-mono text-[12px] font-semibold text-ink">
                             {normalizeDriveLabel(d.drive)}
@@ -1546,7 +1555,7 @@
                             style="width:{pct}%;background:{clr};"
                           ></div>
                         </div>
-                      </div>
+                      </button>
                     {/each}
                   </div>
                 {/if}

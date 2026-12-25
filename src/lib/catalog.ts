@@ -251,7 +251,7 @@ export const MODULES: ModuleMeta[] = [
     plannedFeatures: [
       { title: '环境变量 PATH 可视化编辑', detail: '按行拆分、去重、无效路径标红，改前自动生成回滚快照', risk: 'elevated' },
       { title: 'Win11 常用外观偏好', detail: '经典右键菜单（兼容 Win11 26H2 双引擎）、右键在终端中打开、文件扩展名、隐藏文件、任务栏与深浅色切换', risk: 'safe' },
-      { title: '存储与缓存清理', detail: '页面文件/休眠文件体积查看，%TEMP% / 更新缓存 / 回收站一键清理', risk: 'elevated' },
+      { title: '存储与缓存清理', detail: '按磁盘查看临时文件、更新缓存与回收站，确认后清理', risk: 'elevated' },
       { title: 'WSL2 快捷控制面板', detail: '查看运行中发行版、一键 wsl --shutdown 释放内存、可视化编辑 .wslconfig', risk: 'safe' },
     ],
     nativeTools: [
@@ -362,8 +362,8 @@ export const SUB_TOOL_SHORTCUTS: SubToolShortcut[] = [
   { id: 'sub:features', route: 'software', tab: 'features', label: 'Windows 可选功能与运行库', desc: '开关 WSL/沙盒/Hyper-V 与检测 VC++/.NET/DirectX 缺失', keywords: ['可选功能', 'hyper-v', '沙盒', '运行库', 'vc++', 'dotnet', 'dx9'] },
   { id: 'sub:specs', route: 'hardware', tab: 'specs', label: '本机完整硬件配置单', desc: 'CPU/主板/BIOS/内存条/显卡/硬盘/显示器/网卡汇总，一键复制导出', keywords: ['硬件', '配置单', '规格', 'specs', '主板', '内存条', 'bios', '显卡'] },
   { id: 'sub:smart', route: 'hardware', tab: 'smart', label: '硬盘 SMART 健康与 TRIM', desc: '查看 NVMe 温度、剩余寿命、通电小时并执行 SSD TRIM', keywords: ['smart', '硬盘', '温度', '寿命', 'nvme', 'ssd', 'trim'] },
-  { id: 'sub:space', route: 'hardware', tab: 'space', label: '空间占用与大文件分析', desc: '快速扫描任意盘符或目录的文件夹体积与 Top 40 大文件', keywords: ['空间', '大文件', '占满', 'c盘', '体积', '分析'] },
-  { id: 'sub:caches', route: 'hardware', tab: 'caches', label: '应用、国产软件与 AI 缓存', desc: '清理浏览器/IDE/Steam/NVIDIA 缓存，只读查看微信/QQ/Ollama/WSL 体积', keywords: ['缓存', '清理', '垃圾', '微信', 'qq', 'ollama', 'cursor', 'claude', 'steam', 'nvidia', 'chrome', 'vscode'] },
+  { id: 'sub:space', route: 'hardware', tab: 'space', label: '空间占用与大文件分析', desc: '按用途查看整盘或文件夹，定位大文件并了解处理建议', keywords: ['空间', '大文件', '占满', 'c盘', '体积', '分析'] },
+  { id: 'sub:caches', route: 'hardware', tab: 'caches', label: '磁盘空间与缓存清理', desc: '按清理影响分组，查看每项的用途和清理后果', keywords: ['缓存', '清理', '垃圾', '微信', 'qq', 'ollama', 'cursor', 'claude', 'steam', 'nvidia', 'chrome', 'vscode'] },
   { id: 'sub:memory', route: 'hardware', tab: 'memory', label: '内存异常守护与泄漏诊断', desc: '提交内存预警、进程增长排行、历史快照与物理内存释放', keywords: ['内存', 'ram', 'commit', 'oom', '内存耗尽', '泄漏', '泄露', '提交', '内存不足', '快照', '释放', 'standby', '备用列表', '卡顿', '悬浮球'] },
   { id: 'sub:cpuguard', route: 'hardware', tab: 'cpu', label: 'CPU 防卡顿守护与真凶诊断', desc: '高负载自动降权留核（ProBalance）、按进程名分组排行、压缩内存透视与 Cargo 并发核数', keywords: ['cpu', '防卡顿', '卡顿', '鼠标卡顿', '卡顿诊断', 'probalance', '亲和性', '留核', 'cargo', '编译', '压缩内存', 'msmpeng'] },
   { id: 'sub:defender', route: 'security', tab: 'defender', label: 'Microsoft Defender 防护状态', desc: '查看实时防护状态，按需只读查看排除项', keywords: ['defender', '杀毒', '白名单', '排除目录', 'msmpeng', '隔离', '防护'] },

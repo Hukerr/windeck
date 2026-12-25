@@ -197,8 +197,8 @@ pub fn dispatch_elevated_command(cmd: ElevatedCommand) -> AppResult<Value> {
 
         ElevatedCommand::SetSystemPath { value } => tweaks::set_system_path_direct(&value),
 
-        ElevatedCommand::CleanStorageTarget { target } => {
-            tweaks::clean_storage_target_direct(&target)
+        ElevatedCommand::CleanStorageTarget { target, reviewed_path } => {
+            tweaks::clean_storage_target_direct(&target, &reviewed_path)
         }
 
         ElevatedCommand::QueryDefender => Ok(serde_json::to_value(security::read_defender_info(true))?),

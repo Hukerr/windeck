@@ -170,6 +170,8 @@ export type NativeToolId =
   | 'windows_security'
   | 'bluetooth_settings'
   | 'installed_apps'
+  | 'recycle_bin'
+  | 'storage_settings'
   | 'input_languages'
   | 'advanced_keyboard'
   | 'keyboard_accessibility'
@@ -704,18 +706,6 @@ export interface SystemPerfTweaks {
   hvciEnabled: boolean | null;
 }
 
-export interface StorageItem {
-  id: string;
-  label: string;
-  friendlyDesc: string;
-  path: string;
-  sizeBytes: number;
-  fileCount: number;
-  canClean: boolean;
-  needsElevation: boolean;
-  advice: string;
-}
-
 export interface WslDistro {
   name: string;
   state: string;
@@ -748,7 +738,6 @@ export interface TweaksSnapshot {
   systemPath: PathEntry[];
   appearance: AppearanceTweaks;
   perf: SystemPerfTweaks;
-  storage: StorageItem[];
   wsl: WslSnapshot;
 }
 
@@ -1159,7 +1148,18 @@ export interface DiskHealthSnapshot {
   volumes: LogicalVolumeTrimInfo[];
 }
 
+export type SpaceKind = 'system' | 'apps' | 'games' | 'downloads' | 'media' | 'builds' | 'packages'
+  | 'projects' | 'chats' | 'virtual' | 'models' | 'personal' | 'data' | 'trash' | 'other';
+
+export interface SpaceProgress {
+  files: number;
+  bytes: number;
+  folders: number;
+  skipped: number;
+}
+
 export interface SpaceEntry {
+  category: SpaceKind;
   name: string;
   path: string;
   sizeBytes: number;
@@ -1175,11 +1175,19 @@ export interface SpaceAnalysisResult {
   totalFiles: number;
   elapsedMs: number;
   truncated: boolean;
+  cancelled: boolean;
+  skipped: number;
+  linked: number;
+  hardlinks: number;
+  logical: boolean;
+  categories: { category: SpaceKind; sizeBytes: number; locations: SpaceEntry[] }[];
   directories: SpaceEntry[];
   largestFiles: SpaceEntry[];
 }
 
 export interface AppCacheItem {
+  paths: string[];
+  partial: boolean;
   id: string;
   category: string;
   label: string;

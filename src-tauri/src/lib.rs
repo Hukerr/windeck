@@ -709,12 +709,29 @@ async fn get_disk_health(
 }
 
 #[tauri::command]
+async fn storage_drives() -> AppResult<Vec<crate::core::types::DiskUsageInfo>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut drives = crate::core::profiles::list_fixed_disks();
+        if let Ok(system) = std::env::var("SystemDrive") {
+            drives.sort_by_key(|d| !d.drive.eq_ignore_ascii_case(&system));
+        }
+        drives
+    }).await.map_err(|e| AppError::System(format!("读取本地磁盘异常: {e}")))
+}
+
+#[tauri::command]
+fn cancel_disk_space(scanner: State<'_, Arc<crate::core::hardware::space::Controller>>) {
+    scanner.cancel();
+}
+
+#[tauri::command]
 async fn analyze_disk_space(
-    state: State<'_, AppState>,
+    scanner: State<'_, Arc<crate::core::hardware::space::Controller>>,
     root: String,
+    on_progress: tauri::ipc::Channel<crate::core::hardware::space::Progress>,
 ) -> AppResult<crate::core::types::SpaceAnalysisResult> {
-    let engine = state.engine.clone();
-    tauri::async_runtime::spawn_blocking(move || engine.analyze_disk_space(&root))
+    let runner = scanner.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || runner.run(&root, |p| on_progress.send(p).is_ok()))
         .await
         .map_err(|e| AppError::System(format!("分析空间占用异常: {e}")))?
 }
@@ -722,9 +739,10 @@ async fn analyze_disk_space(
 #[tauri::command]
 async fn scan_app_caches(
     state: State<'_, AppState>,
+    drive: String,
 ) -> AppResult<Vec<crate::core::types::AppCacheItem>> {
     let engine = state.engine.clone();
-    tauri::async_runtime::spawn_blocking(move || engine.scan_app_caches())
+    tauri::async_runtime::spawn_blocking(move || engine.scan_app_caches(&drive))
         .await
         .map_err(|e| AppError::System(format!("扫描应用缓存异常: {e}")))?
 }
@@ -1903,6 +1921,7 @@ pub fn run() {
             }
         }))
         .manage(state)
+        .manage(Arc::new(crate::core::hardware::space::Controller::default()))
         .setup(move |app| {
             let handles = tray::setup_tray(app.handle())?;
             *app.state::<AppState>().tray.lock() = Some(handles);
@@ -2101,6 +2120,8 @@ pub fn run() {
             list_driver_store,
             get_features_and_runtimes,
             get_disk_health,
+            storage_drives,
+            cancel_disk_space,
             analyze_disk_space,
             scan_app_caches,
             get_memory_snapshot,

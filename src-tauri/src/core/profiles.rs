@@ -191,7 +191,7 @@ fn sample_cpu_usage_and_cores() -> (u32, u32) {
     }
 }
 
-fn list_fixed_disks() -> Vec<DiskUsageInfo> {
+pub(crate) fn list_fixed_disks() -> Vec<DiskUsageInfo> {
     #[cfg(windows)]
     {
         use windows::core::PCWSTR;

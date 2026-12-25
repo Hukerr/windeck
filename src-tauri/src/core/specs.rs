@@ -839,7 +839,7 @@ fn build_caches_item(caches: &[AppCacheItem]) -> (HealthCheckItem, u64, Vec<Stri
             "很干净".into()
         },
         summary: format!(
-            "可清理缓存总计 {}（{non_empty_count} 项超过 1 MB，其中免管理员安全项 {}）",
+            "缓存等候选项约 {}（{non_empty_count} 项超过 1 MB，低影响缓存共 {}）",
             fmt_bytes_human(total_clean),
             fmt_bytes_human(safe_bytes)
         ),

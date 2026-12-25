@@ -494,6 +494,8 @@ mod win {
             NativeToolId::WindowsSecurity => ("ms-settings:windowsdefender".into(), "".into()),
             NativeToolId::BluetoothSettings => ("ms-settings:bluetooth".into(), "".into()),
             NativeToolId::InstalledApps => ("ms-settings:appsfeatures".into(), "".into()),
+            NativeToolId::RecycleBin => ("explorer.exe".into(), "shell:RecycleBinFolder".into()),
+            NativeToolId::StorageSettings => ("ms-settings:storagesense".into(), "".into()),
             NativeToolId::InputLanguages => ("ms-settings:regionlanguage".into(), "".into()),
             NativeToolId::AdvancedKeyboard => ("ms-settings:keyboard-advanced".into(), "".into()),
             NativeToolId::KeyboardAccessibility => ("ms-settings:easeofaccess-keyboard".into(), "".into()),

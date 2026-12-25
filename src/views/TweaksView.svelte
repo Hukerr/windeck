@@ -25,9 +25,9 @@
   import SystemRepairPanel from '../components/panels/SystemRepairPanel.svelte';
   import TweaksExtraPanels from '../components/panels/TweaksExtraPanels.svelte';
   import { api, formatApiError } from '../lib/api';
-  import { formatBytes } from '../lib/format';
+  import StoragePanel from '../components/panels/StoragePanel.svelte';
   import { appStore } from '../lib/stores/app.svelte';
-  import type { StorageItem, TweaksSnapshot, WslConfigData } from '../lib/types';
+  import type { TweaksSnapshot, WslConfigData } from '../lib/types';
 
   let twData = $state<TweaksSnapshot | null>(null);
   let loading = $state(false);
@@ -42,9 +42,6 @@
     else if (req === 'env' || req === 'path') activeTab = 'path';
     else if (req === 'appearance' || req === 'storage' || req === 'wsl') activeTab = req;
   });
-
-  // Cleanup confirm
-  let confirmCleanId = $state<string | null>(null);
 
   // PATH editor draft
   let pathScope = $state<'user' | 'system'>('user');
@@ -181,7 +178,6 @@
       pathLines = (pathScope === 'user' ? snap.userPath : snap.systemPath).map((e) => e.raw);
       wslDraft = { ...snap.wsl.config };
       wslRaw = snap.wsl.config.rawContent;
-      confirmCleanId = null;
     } catch (err) {
       appStore.pushToast('error', `读取系统偏好失败：${formatApiError(err)}`);
     } finally {
@@ -221,20 +217,6 @@
     appStore.busyLabel = '正在重启桌面与资源管理器…';
     try {
       const res = await api.executeAction('tweaks.explorer.restart', {});
-      appStore.pushToast('ok', res.message);
-    } catch (err) {
-      appStore.pushToast('warn', formatApiError(err));
-    } finally {
-      appStore.busyLabel = null;
-    }
-  }
-
-  async function cleanStorage(item: StorageItem) {
-    confirmCleanId = null;
-    appStore.busyLabel = `正在清理「${item.label}」…`;
-    try {
-      const res = await api.executeAction('tweaks.storage.clean', { target: item.id });
-      await Promise.all([refresh(), appStore.refreshElevation()]);
       appStore.pushToast('ok', res.message);
     } catch (err) {
       appStore.pushToast('warn', formatApiError(err));
@@ -363,14 +345,8 @@
     return map;
   });
 
-  let cleanableTotal = $derived(
-    twData
-      ? twData.storage.filter((s) => s.canClean).reduce((acc, s) => acc + s.sizeBytes, 0)
-      : 0,
-  );
-
   $effect(() => {
-    if (!['ime', 'repair', 'context'].includes(activeTab) && !twData) {
+    if (!['ime', 'repair', 'context', 'storage'].includes(activeTab) && !twData) {
       untrack(() => {
         if (!loading) void refresh();
       });
@@ -380,21 +356,18 @@
 
 <div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}">
   <!-- Header -->
-  {#if !appStore.isFocusedDetail || (activeTab !== 'repair' && activeTab !== 'context' && activeTab !== 'ime')}
+  {#if !appStore.isFocusedDetail || (activeTab !== 'repair' && activeTab !== 'context' && activeTab !== 'ime' && activeTab !== 'storage')}
     <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-panel px-5 py-3.5">
       <div class="space-y-0.5">
         {#if appStore.isFocusedDetail}
           <h2 class="text-[14.5px] font-semibold text-ink">
             {#if activeTab === 'appearance'}Win11 顺手设置与外观
-            {:else if activeTab === 'storage'}系统临时文件与快捷存储清理（{formatBytes(cleanableTotal)} 可清理）
             {:else if activeTab === 'wsl'}WSL2 内存回收与配置
             {:else}环境变量与 PATH 管理{/if}
           </h2>
           <p class="text-[12px] text-ink-subtle">
             {#if activeTab === 'appearance'}
               所有系统外观与交互修改均自动记录备份快照，不顺手随时一键撤销。
-            {:else if activeTab === 'storage'}
-              只清理临时目录、系统更新缓存与回收站，绝不误删个人文档。
             {:else if activeTab === 'wsl'}
               查看运行中的 WSL2 发行版、一键释放内存并编辑 <code class="font-mono">.wslconfig</code>。
             {:else}
@@ -434,7 +407,7 @@
       { id: 'ime', label: '输入法与键盘修复', icon: 'ime' },
       { id: 'repair', label: isSimple ? '系统一键修复' : '系统修复 (SFC/DISM)', icon: 'rep' },
       { id: 'context', label: isSimple ? '右键菜单管理' : '完整右键 / SendTo / WinX', icon: 'ctx' },
-      { id: 'storage', label: `快速缓存 (${formatBytes(cleanableTotal)})`, icon: 'hd' },
+      { id: 'storage', label: '系统缓存与回收站', icon: 'hd' },
       { id: 'wsl', label: 'WSL2 内存与配置', icon: 'term' },
       { id: 'path', label: isSimple ? '环境变量与 PATH' : '全量环境变量 & PATH', icon: 'folder' },
     ] as tab}
@@ -464,8 +437,10 @@
     <ContextMenuPanel />
   {:else if activeTab === 'ime'}
     <InputMethodPanel />
+  {:else if activeTab === 'storage'}
+    <StoragePanel section="caches" systemOnly />
   {:else if !twData}
-    <div class="rounded-xl border border-border bg-panel py-14 text-center text-[13px] text-ink-subtle">正在扫描系统偏好与存储空间…</div>
+    <div class="rounded-xl border border-border bg-panel py-14 text-center text-[13px] text-ink-subtle">正在读取系统偏好…</div>
 
   <!-- TAB 1: APPEARANCE -->
   {:else if activeTab === 'appearance'}
@@ -702,55 +677,6 @@
       </section>
     </div>
 
-  <!-- TAB 2: STORAGE CLEANUP -->
-  {:else if activeTab === 'storage'}
-    <section class="overflow-hidden rounded-xl border border-border bg-panel">
-      <div class="border-b border-border px-5 py-4">
-        <h3 class="text-[14.5px] font-semibold text-ink">存储占用查看与安全清理</h3>
-        <p class="text-[12px] text-ink-subtle">只清理安全的系统临时缓存与回收站，绝不会碰你的文档、照片或软件存档；正在使用的文件会自动跳过。</p>
-      </div>
-      <div class="divide-y divide-border">
-        {#each twData.storage as s (s.id)}
-          <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 hover:bg-panel-alt/60">
-            <div class="min-w-0 flex-1 space-y-0.5">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-[13.5px] font-semibold text-ink">{s.label}</span>
-                <span class="rounded-full bg-surface px-2 py-0.5 text-[10.5px] text-ink-muted ring-1 ring-border">{s.advice}</span>
-                {#if s.needsElevation && !isSimple}
-                  <span class="rounded bg-warn/15 px-1.5 py-0.5 text-[10px] text-warn">UAC</span>
-                {/if}
-              </div>
-              <p class="text-[12px] text-ink-muted">{s.friendlyDesc}</p>
-              {#if !isSimple}
-                <div class="font-mono text-[10.5px] text-ink-subtle">{s.path} · {s.fileCount} 个文件</div>
-              {/if}
-            </div>
-
-            <div class="flex shrink-0 items-center gap-3">
-              <span class="font-mono text-[14px] font-semibold tabular-nums text-ink">{formatBytes(s.sizeBytes)}</span>
-              {#if s.canClean}
-                {#if confirmCleanId === s.id}
-                  <button type="button" onclick={() => void cleanStorage(s)} class="rounded-lg bg-danger px-3 py-1.5 text-[12px] font-medium text-white cursor-pointer">确定清理</button>
-                  <button type="button" onclick={() => (confirmCleanId = null)} class="rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[12px] text-ink-subtle cursor-pointer">取消</button>
-                {:else}
-                  <button
-                    type="button"
-                    onclick={() => (confirmCleanId = s.id)}
-                    disabled={!!appStore.busyLabel}
-                    class="rounded-lg border border-border bg-panel-alt px-3 py-1.5 text-[12px] font-medium text-ink hover:border-accent hover:text-accent cursor-pointer"
-                  >
-                    {s.id === 'recycle_bin' ? '清空' : '清理'}
-                  </button>
-                {/if}
-              {:else if s.id === 'hiberfil'}
-                <button type="button" onclick={() => appStore.navigate('power')} class="rounded-lg border border-border bg-panel px-2.5 py-1 text-[11.5px] text-accent hover:border-accent cursor-pointer">去电源页</button>
-              {/if}
-            </div>
-          </div>
-        {/each}
-      </div>
-    </section>
-
   <!-- TAB 3: WSL2 -->
   {:else if activeTab === 'wsl'}
     <div class="space-y-4">
@@ -911,9 +837,9 @@
     <TweaksExtraPanels mode="env" />
   {/if}
 
-  {#if isSimple && ['appearance', 'storage', 'wsl'].includes(activeTab)}
+  {#if isSimple && ['appearance', 'wsl'].includes(activeTab)}
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-surface/50 px-4 py-3 text-[12px] text-ink-subtle">
-      <span>{activeTab === 'appearance' ? '专业模式可分别设置应用和任务栏的外观。' : activeTab === 'storage' ? '专业模式可查看磁盘路径。' : '专业模式可配置 WSL2 镜像网络与稀疏磁盘。'}</span>
+      <span>{activeTab === 'appearance' ? '专业模式可分别设置应用和任务栏的外观。' : '专业模式可配置 WSL2 镜像网络与稀疏磁盘。'}</span>
       <button type="button" onclick={() => void appStore.setUiMode('expert')} class="shrink-0 font-medium text-accent hover:underline cursor-pointer">
         需要时点此切换到专业模式 →
       </button>

@@ -1,7 +1,4 @@
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -9,8 +6,7 @@ use crate::core::actions::{ActionHandler, ExecutionContext};
 use crate::core::error::{AppError, AppResult};
 use crate::core::types::{
     ActionPreview, ActionSpec, AppCacheItem, DiskHealthSnapshot, DiskSmartInfo, ElevatedCommand,
-    LogicalVolumeTrimInfo, MemorySnapshot, ProcessMemoryItem, RiskLevel, SpaceAnalysisResult,
-    SpaceEntry,
+    LogicalVolumeTrimInfo, MemorySnapshot, ProcessMemoryItem, RiskLevel,
 };
 use crate::core::win_util::{self, is_protected_process_name};
 
@@ -1027,413 +1023,7 @@ impl ActionHandler for DiskTrimAction {
 
 // ==================== Space Usage & Large File Analyzer ====================
 
-#[derive(Eq, PartialEq)]
-struct FileRank {
-    size: u64,
-    path: String,
-    name: String,
-    ext: String,
-}
-
-impl Ord for FileRank {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.size.cmp(&other.size).then_with(|| self.path.cmp(&other.path))
-    }
-}
-
-impl PartialOrd for FileRank {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-pub fn analyze_disk_space(raw_root: &str) -> AppResult<SpaceAnalysisResult> {
-    let clean = raw_root.trim().trim_matches('"');
-    if clean.is_empty() {
-        return Err(AppError::InvalidInput("请选择要分析的盘符或文件夹".into()));
-    }
-    let normalized = if clean.len() == 2 && clean.ends_with(':') {
-        format!("{clean}\\")
-    } else if clean.len() == 1 && clean.chars().all(|c| c.is_ascii_alphabetic()) {
-        format!("{}:\\", clean.to_uppercase())
-    } else {
-        win_util::expand_env_vars(clean)
-    };
-    let root = PathBuf::from(&normalized);
-    if !root.is_dir() {
-        return Err(AppError::InvalidInput(format!("目录不存在: {normalized}")));
-    }
-
-    let started = Instant::now();
-    let deadline = Duration::from_secs(8);
-    let max_entries: usize = 400_000;
-    let top_n_files: usize = 40;
-
-    let mut total_bytes = 0u64;
-    let mut total_files = 0u64;
-    let mut top_heap: BinaryHeap<Reverse<FileRank>> = BinaryHeap::with_capacity(top_n_files + 1);
-
-    let mut dir_entries: Vec<SpaceEntry> = Vec::new();
-    let mut root_files_bytes = 0u64;
-    let mut root_files_count = 0u64;
-
-    let rd = std::fs::read_dir(&root)
-        .map_err(|e| AppError::System(format!("无法读取目录 {normalized}: {e}")))?;
-
-    let mut child_dirs: Vec<(String, PathBuf)> = Vec::new();
-    for entry in rd.flatten() {
-        let p = entry.path();
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if (meta.file_attributes() & 0x0400) != 0 {
-                continue;
-            }
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if meta.is_dir() {
-            child_dirs.push((name, p));
-        } else {
-            let sz = meta.len();
-            root_files_bytes = root_files_bytes.saturating_add(sz);
-            root_files_count = root_files_count.saturating_add(1);
-            total_bytes = total_bytes.saturating_add(sz);
-            total_files = total_files.saturating_add(1);
-            let ext = p
-                .extension()
-                .and_then(|s| s.to_str())
-                .map(|s| format!(".{}", s.to_ascii_lowercase()))
-                .unwrap_or_default();
-            push_top_file(&mut top_heap, top_n_files, sz, p.to_string_lossy().into_owned(), name, ext);
-        }
-    }
-
-    let truncated: bool;
-    #[cfg(windows)]
-    {
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-        const ATTR_DIR: u32 = 0x0010;
-        const ATTR_REPARSE: u32 = 0x0400;
-
-        let visited_global = AtomicUsize::new(0);
-        let trunc_flag = AtomicBool::new(false);
-        let cursor = AtomicUsize::new(0);
-        let workers = child_dirs.len().clamp(1, 6);
-
-        let worker_results: Vec<(Vec<SpaceEntry>, BinaryHeap<Reverse<FileRank>>)> =
-            if child_dirs.is_empty() {
-                Vec::new()
-            } else {
-                std::thread::scope(|s| {
-                    let handles: Vec<_> = (0..workers)
-                        .map(|_| {
-                            let dirs_ref = &child_dirs;
-                            let cur_ref = &cursor;
-                            let vis_ref = &visited_global;
-                            let tr_ref = &trunc_flag;
-                            s.spawn(move || {
-                                let mut local_dirs = Vec::new();
-                                let mut local_heap: BinaryHeap<Reverse<FileRank>> =
-                                    BinaryHeap::with_capacity(top_n_files + 1);
-                                let mut query_buf = Vec::<u16>::with_capacity(384);
-                                loop {
-                                    if tr_ref.load(Ordering::Relaxed)
-                                        || started.elapsed() >= deadline
-                                    {
-                                        tr_ref.store(true, Ordering::Relaxed);
-                                        break;
-                                    }
-                                    let idx = cur_ref.fetch_add(1, Ordering::Relaxed);
-                                    if idx >= dirs_ref.len() {
-                                        break;
-                                    }
-                                    let (ref child_name, ref child_path) = dirs_ref[idx];
-                                    let mut sub_bytes = 0u64;
-                                    let mut sub_files = 0u64;
-                                    let mut local_vis = 0usize;
-                                    let mut stack =
-                                        vec![(win_util::path_to_wide_no_nul(child_path), 0usize)];
-                                    while let Some((dir, depth)) = stack.pop() {
-                                        if tr_ref.load(Ordering::Relaxed) {
-                                            break;
-                                        }
-                                        let has_slash = dir.last().copied() == Some(b'\\' as u16);
-                                        win_util::walk_dir_entries_fast(
-                                            &dir,
-                                            &mut query_buf,
-                                            |name, attrs, sz| {
-                                                local_vis += 1;
-                                                if (local_vis & 255) == 0 {
-                                                    let total_v =
-                                                        vis_ref.fetch_add(256, Ordering::Relaxed)
-                                                            + 256;
-                                                    if total_v >= max_entries
-                                                        || started.elapsed() >= deadline
-                                                    {
-                                                        tr_ref.store(true, Ordering::Relaxed);
-                                                        return false;
-                                                    }
-                                                }
-                                                if (attrs & ATTR_REPARSE) != 0 {
-                                                    return true;
-                                                }
-                                                if (attrs & ATTR_DIR) != 0 {
-                                                    if depth < 14 {
-                                                        let mut child = Vec::with_capacity(
-                                                            dir.len() + name.len() + 2,
-                                                        );
-                                                        child.extend_from_slice(&dir);
-                                                        if !has_slash {
-                                                            child.push(b'\\' as u16);
-                                                        }
-                                                        child.extend_from_slice(name);
-                                                        stack.push((child, depth + 1));
-                                                    }
-                                                } else {
-                                                    sub_bytes = sub_bytes.saturating_add(sz);
-                                                    sub_files = sub_files.saturating_add(1);
-                                                    let min_in_heap = local_heap
-                                                        .peek()
-                                                        .map(|r| r.0.size)
-                                                        .unwrap_or(0);
-                                                    if (local_heap.len() < top_n_files
-                                                        || sz > min_in_heap)
-                                                        && (sz >= 10 * 1024 * 1024
-                                                            || local_heap.len() < top_n_files)
-                                                    {
-                                                        let fname = String::from_utf16_lossy(name);
-                                                        let mut full_dir =
-                                                            String::from_utf16_lossy(&dir);
-                                                        if let Some(stripped) =
-                                                            full_dir.strip_prefix(r"\\?\UNC\")
-                                                        {
-                                                            full_dir = format!(r"\\{stripped}");
-                                                        } else if let Some(stripped) =
-                                                            full_dir.strip_prefix(r"\\?\")
-                                                        {
-                                                            full_dir = stripped.to_string();
-                                                        }
-                                                        let full_path = if has_slash {
-                                                            format!("{full_dir}{fname}")
-                                                        } else {
-                                                            format!(r"{full_dir}\{fname}")
-                                                        };
-                                                        let ext = Path::new(&fname)
-                                                            .extension()
-                                                            .and_then(|s| s.to_str())
-                                                            .map(|s| {
-                                                                format!(
-                                                                    ".{}",
-                                                                    s.to_ascii_lowercase()
-                                                                )
-                                                            })
-                                                            .unwrap_or_default();
-                                                        push_top_file(
-                                                            &mut local_heap,
-                                                            top_n_files,
-                                                            sz,
-                                                            full_path,
-                                                            fname,
-                                                            ext,
-                                                        );
-                                                    }
-                                                }
-                                                true
-                                            },
-                                        );
-                                    }
-                                    let rem = local_vis & 255;
-                                    if rem > 0 {
-                                        vis_ref.fetch_add(rem, Ordering::Relaxed);
-                                    }
-                                    local_dirs.push(SpaceEntry {
-                                        name: child_name.clone(),
-                                        path: child_path.to_string_lossy().into_owned(),
-                                        size_bytes: sub_bytes,
-                                        file_count: sub_files,
-                                        percent_of_parent: 0.0,
-                                        is_dir: true,
-                                        extension: String::new(),
-                                    });
-                                }
-                                (local_dirs, local_heap)
-                            })
-                        })
-                        .collect();
-                    handles.into_iter().filter_map(|h| h.join().ok()).collect()
-                })
-            };
-
-        truncated = trunc_flag.load(Ordering::Relaxed);
-        for (l_dirs, l_heap) in worker_results {
-            for d in l_dirs {
-                total_bytes = total_bytes.saturating_add(d.size_bytes);
-                total_files = total_files.saturating_add(d.file_count);
-                dir_entries.push(d);
-            }
-            for Reverse(item) in l_heap {
-                push_top_file(
-                    &mut top_heap,
-                    top_n_files,
-                    item.size,
-                    item.path,
-                    item.name,
-                    item.ext,
-                );
-            }
-        }
-    }
-
-    #[cfg(not(windows))]
-    {
-        let mut visited = 0usize;
-        let mut trunc_local = false;
-        for (child_name, child_path) in child_dirs {
-            if started.elapsed() >= deadline || visited >= max_entries {
-                trunc_local = true;
-                break;
-            }
-            let mut sub_bytes = 0u64;
-            let mut sub_files = 0u64;
-            let mut stack = vec![(child_path.clone(), 0usize)];
-            while let Some((dir, depth)) = stack.pop() {
-                if visited >= max_entries || (visited & 1023 == 0 && started.elapsed() >= deadline)
-                {
-                    trunc_local = true;
-                    break;
-                }
-                let Ok(iter) = std::fs::read_dir(&dir) else {
-                    continue;
-                };
-                for ent in iter.flatten() {
-                    visited += 1;
-                    if visited >= max_entries {
-                        trunc_local = true;
-                        break;
-                    }
-                    let ep = ent.path();
-                    let Ok(meta) = std::fs::symlink_metadata(&ep) else {
-                        continue;
-                    };
-                    if meta.file_type().is_symlink() {
-                        continue;
-                    }
-                    if meta.is_dir() {
-                        if depth < 14 {
-                            stack.push((ep, depth + 1));
-                        }
-                    } else {
-                        let sz = meta.len();
-                        sub_bytes = sub_bytes.saturating_add(sz);
-                        sub_files = sub_files.saturating_add(1);
-                        if sz >= 10 * 1024 * 1024 || top_heap.len() < top_n_files {
-                            let fname = ent.file_name().to_string_lossy().into_owned();
-                            let ext = ep
-                                .extension()
-                                .and_then(|s| s.to_str())
-                                .map(|s| format!(".{}", s.to_ascii_lowercase()))
-                                .unwrap_or_default();
-                            push_top_file(
-                                &mut top_heap,
-                                top_n_files,
-                                sz,
-                                ep.to_string_lossy().into_owned(),
-                                fname,
-                                ext,
-                            );
-                        }
-                    }
-                }
-            }
-            total_bytes = total_bytes.saturating_add(sub_bytes);
-            total_files = total_files.saturating_add(sub_files);
-            dir_entries.push(SpaceEntry {
-                name: child_name,
-                path: child_path.to_string_lossy().into_owned(),
-                size_bytes: sub_bytes,
-                file_count: sub_files,
-                percent_of_parent: 0.0,
-                is_dir: true,
-                extension: String::new(),
-            });
-        }
-        truncated = trunc_local;
-    }
-
-    if root_files_count > 0 {
-        dir_entries.push(SpaceEntry {
-            name: "（当前目录散落文件）".into(),
-            path: normalized.clone(),
-            size_bytes: root_files_bytes,
-            file_count: root_files_count,
-            percent_of_parent: 0.0,
-            is_dir: false,
-            extension: String::new(),
-        });
-    }
-
-    dir_entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
-    dir_entries.truncate(50);
-    for d in &mut dir_entries {
-        d.percent_of_parent = if total_bytes > 0 {
-            ((d.size_bytes as f64 / total_bytes as f64) * 100.0) as f32
-        } else {
-            0.0
-        };
-    }
-
-    let mut largest_files: Vec<SpaceEntry> = top_heap
-        .into_iter()
-        .map(|Reverse(r)| SpaceEntry {
-            name: r.name,
-            path: r.path,
-            size_bytes: r.size,
-            file_count: 1,
-            percent_of_parent: if total_bytes > 0 {
-                ((r.size as f64 / total_bytes as f64) * 100.0) as f32
-            } else {
-                0.0
-            },
-            is_dir: false,
-            extension: r.ext,
-        })
-        .collect();
-    largest_files.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
-
-    Ok(SpaceAnalysisResult {
-        root: normalized,
-        total_scanned_bytes: total_bytes,
-        total_files,
-        elapsed_ms: started.elapsed().as_millis() as u64,
-        truncated,
-        directories: dir_entries,
-        largest_files,
-    })
-}
-
-fn push_top_file(
-    heap: &mut BinaryHeap<Reverse<FileRank>>,
-    cap: usize,
-    size: u64,
-    path: String,
-    name: String,
-    ext: String,
-) {
-    if heap.len() < cap {
-        heap.push(Reverse(FileRank { size, path, name, ext }));
-    } else if let Some(Reverse(min_item)) = heap.peek() {
-        if size > min_item.size {
-            heap.pop();
-            heap.push(Reverse(FileRank { size, path, name, ext }));
-        }
-    }
-}
+pub mod space;
 
 // ==================== App Cache Scanner & Cleaner ====================
 
@@ -1451,96 +1041,74 @@ struct CacheRule {
     advice: &'static str,
 }
 
-fn detect_steam_dir() -> Option<PathBuf> {
+
+fn wechat_dirs(profile: &str, drive: Option<&str>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
     #[cfg(windows)]
-    {
-        use crate::core::types::RegHive;
-        use crate::core::win_util::reg;
-        if let Some((raw, _)) =
-            reg::read_string(RegHive::Hkcu, r"Software\Valve\Steam", "SteamPath", false)
-        {
-            let p = PathBuf::from(raw.replace('/', "\\"));
-            if p.is_dir() {
-                return Some(p);
+    if let Some((raw, _)) = win_util::reg::read_string(
+        crate::core::types::RegHive::Hkcu, r"Software\Tencent\WeChat", "FileSavePath", false,
+    ) {
+        let custom = PathBuf::from(raw.trim());
+        // A parent configured as e.g. D:\Documents must not be counted as chat history.
+        if custom.is_absolute() {
+            if custom.file_name().is_some_and(|s| {
+                matches!(s.to_string_lossy().to_ascii_lowercase().as_str(), "wechat files" | "xwechat_files")
+            }) {
+                candidates.push(custom);
+            } else {
+                candidates.push(custom.join("WeChat Files"));
+                candidates.push(custom.join("xwechat_files"));
             }
         }
     }
-    let fallback = PathBuf::from(r"C:\Program Files (x86)\Steam");
-    fallback.is_dir().then_some(fallback)
+    candidates.extend(env_paths(&[
+        (profile, r"Documents\WeChat Files"),
+        (profile, r"Documents\xwechat_files"),
+    ]));
+    let mut seen = std::collections::HashSet::new();
+    candidates.retain(|p| on_drive(p, drive) && seen.insert(normalize_cmp_path(p)) && is_safe_clean_root(p));
+    candidates
 }
 
-fn detect_wechat_files_dir(profile: &str) -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        use crate::core::types::RegHive;
-        use crate::core::win_util::reg;
-        if let Some((raw, _)) =
-            reg::read_string(RegHive::Hkcu, r"Software\Tencent\WeChat", "FileSavePath", false)
-        {
-            let trimmed = raw.trim();
-            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("MyDocument:") {
-                let p = PathBuf::from(trimmed).join("WeChat Files");
-                if p.is_dir() {
-                    return Some(p);
-                }
-                let direct = PathBuf::from(trimmed);
-                if direct.is_dir() {
-                    return Some(direct);
-                }
-            }
-        }
-    }
-    let docs = PathBuf::from(profile).join(r"Documents\WeChat Files");
-    if docs.is_dir() {
-        return Some(docs);
-    }
-    let xwechat = PathBuf::from(profile).join(r"Documents\xwechat_files");
-    xwechat.is_dir().then_some(xwechat)
-}
-
-fn collect_wsl_vhdx_files(local: &str) -> (u64, u64, String) {
+// Record every disk that contributes to the estimate. Only inspect known
+// locations and one level of distribution folders, without following links.
+fn collect_wsl_vhdx_files(local: &str) -> (u64, Vec<String>) {
     let mut total = 0u64;
-    let mut count = 0u64;
-    let mut first_dir = String::new();
-
-    let pkgs = PathBuf::from(local).join("Packages");
-    if let Ok(rd) = std::fs::read_dir(&pkgs) {
-        for ent in rd.flatten() {
-            let ls = ent.path().join("LocalState");
-            let vhdx = ls.join("ext4.vhdx");
-            if vhdx.is_file() {
-                if let Ok(m) = std::fs::metadata(&vhdx) {
+    let mut files = Vec::new();
+    let mut dirs = env_paths(&[
+        (local, r"Docker\wsl\disk"), (local, r"Docker\wsl\data"), (local, "wsl"),
+    ]);
+    for sub in ["Packages", "wsl"] {
+        let Some(parent) = env_join(local, sub) else { continue };
+        if !is_safe_clean_root(&parent) { continue; }
+        if let Ok(rd) = std::fs::read_dir(parent) {
+            for entry in rd.flatten() {
+                if entry.file_type().is_ok_and(|f| f.is_dir()) {
+                    dirs.push(if sub == "Packages" { entry.path().join("LocalState") } else { entry.path() });
+                }
+            }
+        }
+    }
+    for dir in dirs {
+        if !is_safe_clean_root(&dir) { continue; }
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.extension().is_some_and(|s| s.eq_ignore_ascii_case("vhdx"))
+                || (dir.ends_with("LocalState") && !p.ends_with("ext4.vhdx"))
+            {
+                continue;
+            }
+            if let Ok(m) = std::fs::symlink_metadata(&p) {
+                if m.is_file() && !win_util::is_reparse_point_or_symlink(&p) {
                     total = total.saturating_add(m.len());
-                    count += 1;
-                    if first_dir.is_empty() {
-                        first_dir = ls.to_string_lossy().into_owned();
-                    }
+                    files.push(p.to_string_lossy().into_owned());
                 }
             }
         }
     }
-    for sub in [r"Docker\wsl\disk", r"Docker\wsl\data", r"wsl"] {
-        let dir = PathBuf::from(local).join(sub);
-        if let Ok(rd) = std::fs::read_dir(&dir) {
-            for ent in rd.flatten() {
-                let p = ent.path();
-                if p.extension()
-                    .and_then(|s| s.to_str())
-                    .map(|e| e.eq_ignore_ascii_case("vhdx"))
-                    .unwrap_or(false)
-                {
-                    if let Ok(m) = std::fs::metadata(&p) {
-                        total = total.saturating_add(m.len());
-                        count += 1;
-                        if first_dir.is_empty() {
-                            first_dir = dir.to_string_lossy().into_owned();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    (total, count, first_dir)
+    files.sort();
+    (total, files)
 }
 
 fn env_join(base: &str, rel: &str) -> Option<PathBuf> {
@@ -1574,25 +1142,25 @@ fn build_cache_rules() -> Vec<CacheRule> {
     let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let progdata = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
 
-    let mut steam_paths = env_paths(&[(&local, r"Steam\htmlcache")]);
-    if let Some(sd) = detect_steam_dir() {
-        if sd.is_absolute() {
-            steam_paths.push(sd.join(r"appcache\httpcache"));
-            steam_paths.push(sd.join(r"depotcache"));
-        }
-    }
+    let steam_paths = env_paths(&[
+        (&local, r"Steam\htmlcache\Cache"),
+        (&local, r"Steam\htmlcache\Code Cache"),
+        (&local, r"Steam\htmlcache\GPUCache"),
+    ]);
 
     vec![
         CacheRule {
             id: "user_temp",
             category: "system",
             label: "用户临时文件 (%TEMP%)",
-            friendly_desc: "软件安装和运行留下的临时文件，清理不影响已安装程序与个人文档。",
-            paths: env_paths(&[(&temp, "")]),
+            friendly_desc: "包含安装及运行时的临时数据。先保存工作，退出程序并检查目录。",
+            paths: env_paths(&[(&temp, "")]).into_iter().filter(|p|
+                p.file_name().is_some_and(|n| matches!(n.to_string_lossy().to_ascii_lowercase().as_str(), "temp" | "tmp"))
+            ).collect(),
             can_clean: true,
             needs_elevation: false,
-            safe_default: true,
-            advice: "推荐安全清理",
+            safe_default: false,
+            advice: "请先检查是否有待恢复文件",
         },
         CacheRule {
             id: "chrome_cache",
@@ -1627,7 +1195,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
         CacheRule {
             id: "vscode_cache",
             category: "dev",
-            label: "VS Code 缓存与历史数据",
+            label: "VS Code 界面与扩展包缓存",
             friendly_desc: "编辑器界面与 V8 编译缓存，清理后不会丢失插件、代码和设置。",
             paths: env_paths(&[
                 (&roaming, r"Code\Cache"),
@@ -1645,7 +1213,7 @@ fn build_cache_rules() -> Vec<CacheRule> {
             category: "dev",
             label: "npm 下载缓存",
             friendly_desc: "Node.js 安装依赖时缓存的压缩包，清理后下次装包会重新下载。",
-            paths: env_paths(&[(&local, "npm-cache")]),
+            paths: env_paths(&[(&local, r"npm-cache\_cacache")]),
             can_clean: true,
             needs_elevation: false,
             safe_default: false,
@@ -1691,8 +1259,8 @@ fn build_cache_rules() -> Vec<CacheRule> {
         CacheRule {
             id: "steam_cache",
             category: "game",
-            label: "Steam 商店网页与下载缓存",
-            friendly_desc: "自动识别 Steam 安装路径，仅清理内置浏览器缓存与临时下载包，绝不删已装游戏与存档。",
+            label: "Steam 商店网页缓存",
+            friendly_desc: "仅清理内置浏览器的网页和脚本缓存，保留登录数据、下载、游戏与存档。",
             paths: steam_paths,
             can_clean: true,
             needs_elevation: false,
@@ -1806,8 +1374,8 @@ fn build_cache_rules() -> Vec<CacheRule> {
             ]),
             can_clean: true,
             needs_elevation: false,
-            safe_default: true,
-            advice: "推荐安全清理",
+            safe_default: false,
+            advice: "排查崩溃时请保留",
         },
         CacheRule {
             id: "windows_temp",
@@ -1817,8 +1385,8 @@ fn build_cache_rules() -> Vec<CacheRule> {
             paths: env_paths(&[(&sysroot, "Temp")]),
             can_clean: true,
             needs_elevation: true,
-            safe_default: true,
-            advice: "需管理员授权，可安全清理",
+            safe_default: false,
+            advice: "需管理员授权，请按需清理",
         },
         CacheRule {
             id: "wu_cache",
@@ -1842,8 +1410,8 @@ fn build_cache_rules() -> Vec<CacheRule> {
             )]),
             can_clean: true,
             needs_elevation: true,
-            safe_default: true,
-            advice: "需管理员授权，可安全清理",
+            safe_default: false,
+            advice: "需管理员授权，请按需清理",
         },
         CacheRule {
             id: "wer_programdata",
@@ -1853,13 +1421,66 @@ fn build_cache_rules() -> Vec<CacheRule> {
             paths: env_paths(&[(&progdata, r"Microsoft\Windows\WER")]),
             can_clean: true,
             needs_elevation: true,
-            safe_default: true,
-            advice: "需管理员授权，可安全清理",
+            safe_default: false,
+            advice: "需管理员授权，请按需清理",
         },
     ]
 }
 
-fn query_recycle_bin() -> (u64, u64) {
+fn cache_drive(drive: &str) -> AppResult<String> {
+    let letter = validate_drive_letter(drive)?;
+    let root = format!(r"{letter}:\");
+    if !crate::core::profiles::list_fixed_disks().iter().any(|d| d.drive == format!("{letter}:")) {
+        return Err(AppError::InvalidInput("请选择可用的本地磁盘".into()));
+    }
+    Ok(root)
+}
+
+fn on_drive(path: &Path, drive: Option<&str>) -> bool {
+    drive.is_none_or(|d| path.to_string_lossy().replace('/', "\\")
+        .get(..d.len()).is_some_and(|s| s.eq_ignore_ascii_case(d)))
+}
+
+fn available_paths(rule: &CacheRule, drive: Option<&str>) -> Vec<String> {
+    rule.paths.iter().filter(|p| on_drive(p, drive) && is_safe_clean_root(p))
+        .filter_map(|p| p.to_str().map(str::to_owned)).collect()
+}
+
+struct ReviewedCleanup {
+    ids: Vec<String>,
+    drive: String,
+    rules: Vec<CacheRule>,
+}
+
+// Only use paths built by the backend. Compare the whole scope again before
+// applying so a new directory or a moved cache cannot widen a confirmed action.
+fn reviewed_cleanup(input: &Value) -> AppResult<ReviewedCleanup> {
+    let ids: Vec<String> = serde_json::from_value(input["ids"].clone())?;
+    let drive = cache_drive(input["drive"].as_str().unwrap_or_default())?;
+    let mut rules = build_cache_rules();
+    let mut seen = std::collections::HashSet::new();
+    if ids.is_empty() {
+        return Err(AppError::InvalidInput("请至少勾选一项缓存".into()));
+    }
+    for id in &ids {
+        if !seen.insert(id) {
+            return Err(AppError::InvalidInput("清单中有重复项目".into()));
+        }
+        if id == "recycle_bin" && input["confirmBin"] == true {
+            continue;
+        }
+        let rule = rules.iter_mut().find(|r| r.id == id && r.can_clean)
+            .ok_or_else(|| AppError::InvalidInput(format!("不允许的缓存项: {id}")))?;
+        let actual = available_paths(rule, Some(&drive));
+        if actual.is_empty() || input["reviewedPaths"][id] != json!(actual) {
+            return Err(AppError::InvalidInput("缓存位置已变化，请重新扫描并确认清单".into()));
+        }
+        rule.paths = actual.into_iter().map(PathBuf::from).collect();
+    }
+    Ok(ReviewedCleanup { ids, drive, rules })
+}
+
+fn query_recycle_bin(drive: Option<&str>) -> (u64, u64) {
     #[cfg(windows)]
     {
         use std::mem::{size_of, zeroed};
@@ -1867,15 +1488,17 @@ fn query_recycle_bin() -> (u64, u64) {
         use windows::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
         let mut info: SHQUERYRBINFO = unsafe { zeroed() };
         info.cbSize = size_of::<SHQUERYRBINFO>() as u32;
-        if unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }.is_ok() {
+        let root = drive.map(win_util::to_wide);
+        let ptr = root.as_ref().map_or(PCWSTR::null(), |s| PCWSTR(s.as_ptr()));
+        if unsafe { SHQueryRecycleBinW(ptr, &mut info) }.is_ok() {
             return (info.i64Size.max(0) as u64, info.i64NumItems.max(0) as u64);
         }
     }
     (0, 0)
 }
 
-pub fn scan_app_caches() -> AppResult<Vec<AppCacheItem>> {
-    scan_app_caches_with_options(true, None)
+pub fn scan_app_caches(drive: &str) -> AppResult<Vec<AppCacheItem>> {
+    scan_caches(true, None, Some(&cache_drive(drive)?))
 }
 
 /// Scans application & system caches. Pass `include_readonly = false` during one-click health check
@@ -1884,12 +1507,20 @@ pub fn scan_app_caches_with_options(
     include_readonly: bool,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> AppResult<Vec<AppCacheItem>> {
+    scan_caches(include_readonly, cancel, None)
+}
+
+fn scan_caches(
+    include_readonly: bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    drive: Option<&str>,
+) -> AppResult<Vec<AppCacheItem>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let rules = build_cache_rules();
     let profile = std::env::var("USERPROFILE").unwrap_or_default();
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    let mut readonly_dirs: Vec<(&str, &str, &str, PathBuf, &str)> = Vec::new();
+    let mut readonly_dirs = Vec::new();
     if include_readonly {
         let ollama_dir = std::env::var("OLLAMA_MODELS")
             .ok()
@@ -1898,7 +1529,7 @@ pub fn scan_app_caches_with_options(
             .unwrap_or_else(|| PathBuf::from(&profile).join(r".ollama\models"));
         let lmstudio_dir = {
             let a = PathBuf::from(&profile).join(r".lmstudio\models");
-            if a.is_dir() {
+            if on_drive(&a, drive) && is_safe_clean_root(&a) {
                 a
             } else {
                 PathBuf::from(&profile).join(r".cache\lm-studio")
@@ -1909,32 +1540,33 @@ pub fn scan_app_caches_with_options(
                 "ollama_models",
                 "Ollama 本地大模型权重（只读）",
                 "本地下载的 LLM 模型文件（常占几十 GB）；如需删除请用 ollama rm 或手动打开目录。",
-                ollama_dir,
+                vec![ollama_dir],
                 "只读展示 · 防误删模型",
             ),
             (
                 "lmstudio_models",
                 "LM Studio 本地模型目录（只读）",
                 "LM Studio 下载的 GGUF/MLX 模型权重目录；仅统计体积供定位。",
-                lmstudio_dir,
+                vec![lmstudio_dir],
                 "只读展示 · 防误删模型",
             ),
             (
                 "antigravity_data",
                 "Antigravity 对话与缓存目录（只读）",
                 "包含本地会话记录、产物与插件缓存；请按需手动检查。",
-                PathBuf::from(&profile).join(r".gemini\antigravity"),
+                vec![PathBuf::from(&profile).join(r".gemini\antigravity")],
                 "只读展示 · 防误删记录",
             ),
             (
                 "qq_files",
                 "QQ 聊天记录与文件目录（只读）",
                 "包含 QQ 接收的图片、视频与文件，建议在 QQ 设置 → 存储空间中清理。",
-                PathBuf::from(&profile).join(r"Documents\Tencent Files"),
+                vec![PathBuf::from(&profile).join(r"Documents\Tencent Files")],
                 "只读展示 · 绝不自动删除",
             ),
         ];
-        if let Some(wc) = detect_wechat_files_dir(&profile) {
+        let wc = wechat_dirs(&profile, drive);
+        if !wc.is_empty() {
             readonly_dirs.push((
                 "wechat_files",
                 "微信聊天记录与文件目录（只读）",
@@ -1948,8 +1580,8 @@ pub fn scan_app_caches_with_options(
     // Parallel bounded NVMe directory scan (~4x-8x faster than serial traversal, capped at 6 workers).
     let rule_cursor = AtomicUsize::new(0);
     let (rb, rule_items, ro_items, wsl_res) = std::thread::scope(|s| {
-        let h_rb = s.spawn(query_recycle_bin);
-        let h_wsl = if include_readonly {
+        let h_rb = s.spawn(|| query_recycle_bin(drive));
+        let h_wsl = if include_readonly && on_drive(Path::new(&local), drive) {
             Some(s.spawn(|| collect_wsl_vhdx_files(&local)))
         } else {
             None
@@ -1973,35 +1605,34 @@ pub fn scan_app_caches_with_options(
                         let rule = &rules_ref[idx];
                         let mut total = 0u64;
                         let mut count = 0u64;
-                        let mut any_exists = false;
-                        let mut primary_path = String::new();
-                        for p in &rule.paths {
+                        let paths = available_paths(rule, drive);
+                        if paths.is_empty() { continue; }
+                        let mut partial = false;
+                        for p in &paths {
                             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                                 break;
                             }
-                            if primary_path.is_empty() {
-                                primary_path = p.to_string_lossy().into_owned();
-                            }
-                            if p.exists() {
-                                any_exists = true;
-                                let (b, c) =
-                                    win_util::dir_size_limited_cancelable(p, 8, 50_000, cancel);
-                                total = total.saturating_add(b);
-                                count = count.saturating_add(c);
-                            }
+                            let (b, c, hit_limit) = win_util::measure_cache(
+                                Path::new(p), MAX_CLEAN_DEPTH, if drive.is_some() { 500_000 } else { 50_000 }, cancel,
+                            );
+                            partial |= hit_limit;
+                            total = total.saturating_add(b);
+                            count = count.saturating_add(c);
                         }
                         local_out.push(AppCacheItem {
                             id: rule.id.into(),
                             category: rule.category.into(),
                             label: rule.label.into(),
                             friendly_desc: rule.friendly_desc.into(),
-                            path: primary_path,
+                            path: paths[0].clone(),
+                            paths,
+                            partial,
                             size_bytes: total,
                             file_count: count,
-                            exists: any_exists,
-                            can_clean: rule.can_clean && any_exists,
+                            exists: true,
+                            can_clean: rule.can_clean,
                             needs_elevation: rule.needs_elevation,
-                            safe_default: rule.safe_default && total > 0,
+                            safe_default: rule.safe_default && !rule.needs_elevation && !partial && total > 0,
                             advice: rule.advice.into(),
                         });
                     }
@@ -2012,22 +1643,32 @@ pub fn scan_app_caches_with_options(
 
         let ro_handles: Vec<_> = readonly_dirs
             .iter()
-            .filter(|(_, _, _, path, _)| path.is_dir())
-            .map(|(id, label, desc, path, advice)| {
+            .map(|(id, label, desc, dirs, advice)| {
                 let id = *id;
                 let label = *label;
                 let desc = *desc;
                 let advice = *advice;
                 s.spawn(move || {
-                    let (sz, cnt) =
-                        win_util::dir_size_limited_cancelable(path, 6, 40_000, cancel);
+                    let paths: Vec<String> = dirs.iter()
+                        .filter(|p| on_drive(p, drive) && is_safe_clean_root(p))
+                        .map(|p| p.to_string_lossy().into_owned()).collect();
+                    if paths.is_empty() { return None; }
+                    let (mut sz, mut cnt, mut partial) = (0u64, 0u64, false);
+                    for path in &paths {
+                        let (bytes, files, limited) = win_util::measure_cache(Path::new(path), 6, 40_000, cancel);
+                        sz = sz.saturating_add(bytes);
+                        cnt = cnt.saturating_add(files);
+                        partial |= limited;
+                    }
                     if sz >= 10 * 1024 * 1024 {
                         Some(AppCacheItem {
                             id: id.into(),
                             category: "readonly_app".into(),
                             label: label.into(),
                             friendly_desc: desc.into(),
-                            path: path.to_string_lossy().into_owned(),
+                        path: paths[0].clone(),
+                        paths,
+                            partial,
                             size_bytes: sz,
                             file_count: cnt,
                             exists: true,
@@ -2061,7 +1702,7 @@ pub fn scan_app_caches_with_options(
             all_ro,
             h_wsl
                 .and_then(|h| h.join().ok())
-                .unwrap_or_else(|| (0, 0, String::new())),
+                .unwrap_or_default(),
         )
     });
 
@@ -2073,6 +1714,8 @@ pub fn scan_app_caches_with_options(
         label: "回收站".into(),
         friendly_desc: "已删除但尚未彻底释放空间的文件（清空后无法从回收站还原）。".into(),
         path: r"shell:RecycleBinFolder".into(),
+        paths: vec![],
+        partial: false,
         size_bytes: rb_bytes,
         file_count: rb_count,
         exists: true,
@@ -2084,17 +1727,19 @@ pub fn scan_app_caches_with_options(
     items.extend(rule_items);
     items.extend(ro_items);
 
-    let (wsl_sz, wsl_cnt, wsl_dir) = wsl_res;
-    if wsl_sz > 0 {
+    let (wsl_sz, wsl_files) = wsl_res;
+    if let Some(first) = wsl_files.first() {
         items.push(AppCacheItem {
             id: "wsl_vhdx".into(),
             category: "readonly_app".into(),
             label: "WSL2 / Docker 虚拟磁盘 (.vhdx)".into(),
             friendly_desc: "Linux 子系统与 Docker 镜像虚拟磁盘（只增不减），可在「系统偏好 → WSL2」启用 sparseVhd 或压缩释放。".into(),
-            path: wsl_dir,
-            size_bytes: wsl_sz,
-            file_count: wsl_cnt,
+            path: first.clone(),
+            file_count: wsl_files.len() as u64,
+            paths: wsl_files,
             exists: true,
+            partial: false,
+            size_bytes: wsl_sz,
             can_clean: false,
             needs_elevation: false,
             safe_default: false,
@@ -2102,31 +1747,36 @@ pub fn scan_app_caches_with_options(
         });
     }
 
-    // Read-only system giant files hint
+    // These system files may be on a drive other than C:.
+    let selected_drive = drive.unwrap_or_default();
     for (id, label, desc, path, advice) in [
         (
             "hiberfil",
             "休眠文件 (hiberfil.sys)",
             "用于休眠和快速启动的系统镜像文件；如需释放请到「电源与休眠唤醒」关闭休眠。",
-            r"C:\hiberfil.sys",
+            "hiberfil.sys",
             "只读展示 · 不可直接删除",
         ),
         (
             "pagefile",
             "虚拟内存页面文件 (pagefile.sys)",
             "物理内存吃紧时的系统交换文件，由 Windows 自动托管。",
-            r"C:\pagefile.sys",
+            "pagefile.sys",
             "只读展示 · 建议保持系统托管",
         ),
     ] {
-        let sz = win_util::locked_file_size(path).unwrap_or(0);
+        if selected_drive.is_empty() { continue; }
+        let path = format!("{selected_drive}{path}");
+        let sz = win_util::locked_file_size(&path).unwrap_or(0);
         if sz > 0 {
             items.push(AppCacheItem {
                 id: id.into(),
                 category: "readonly".into(),
                 label: label.into(),
                 friendly_desc: desc.into(),
-                path: path.into(),
+                paths: vec![path.clone()],
+                path,
+                partial: false,
                 size_bytes: sz,
                 file_count: 1,
                 exists: true,
@@ -2205,14 +1855,15 @@ pub(crate) fn is_safe_clean_root(dir: &Path) -> bool {
         }
     }
 
-    // Refuse symlinks, NTFS junctions, and any Windows reparse point on the root itself.
-    if win_util::is_reparse_point_or_symlink(dir) {
-        return false;
+    // A normal-looking directory below a junction can point outside the reviewed scope.
+    for ancestor in dir.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        if !ancestor.symlink_metadata().is_ok_and(|m| m.is_dir())
+            || win_util::is_reparse_point_or_symlink(ancestor)
+        {
+            return false;
+        }
     }
-    match std::fs::symlink_metadata(dir) {
-        Ok(meta) => meta.is_dir(),
-        Err(_) => false,
-    }
+    true
 }
 
 fn clear_dir_contents_bounded(dir: &Path, canon_root: &Path, depth: usize) -> (u64, u64) {
@@ -2267,35 +1918,27 @@ fn clear_dir_contents_bounded(dir: &Path, canon_root: &Path, depth: usize) -> (u
     (freed, skipped)
 }
 
-fn clear_dir_contents(dir: &Path) -> (u64, u64) {
+pub(super) fn clear_dir_contents(dir: &Path) -> (u64, u64) {
     if !is_safe_clean_root(dir) {
-        return (0, 0);
+        return (0, 1);
     }
     let Ok(canon_root) = std::fs::canonicalize(dir) else {
-        return (0, 0);
+        return (0, 1);
     };
     clear_dir_contents_bounded(dir, &canon_root, 0)
 }
 
-pub fn clean_extra_elevated_target(target: &str) -> Option<AppResult<Value>> {
-    let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let progdata = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
-    let dir = match target {
-        "delivery_opt" => env_join(
-            &sysroot,
-            r"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
-        )?,
-        "wer_programdata" => env_join(&progdata, r"Microsoft\Windows\WER")?,
-        _ => return None,
-    };
-    if dir.exists() && !is_safe_clean_root(&dir) {
-        return Some(Err(AppError::InvalidInput(format!(
-            "拒绝清理符号链接、重解析点或非法目录: {}",
-            dir.display()
-        ))));
+// Rebuild the allowlist in the elevated process. The reviewed path only
+// narrows the scope and is never used as the source of a deletion path.
+pub(super) fn reviewed_system_cache(target: &str, reviewed_path: &str) -> AppResult<PathBuf> {
+    let rule = build_cache_rules()
+        .into_iter()
+        .find(|r| r.id == target && r.needs_elevation && r.can_clean)
+        .ok_or_else(|| AppError::InvalidInput(format!("不允许的系统清理目标: {target}")))?;
+    match rule.paths.as_slice() {
+        [dir] if dir.to_str() == Some(reviewed_path) && is_safe_clean_root(dir) => Ok(dir.clone()),
+        _ => Err(AppError::InvalidInput("系统缓存位置已变化，请重新扫描并确认清单".into())),
     }
-    let (freed, skipped) = clear_dir_contents(&dir);
-    Some(Ok(json!({ "target": target, "freedBytes": freed, "skipped": skipped })))
 }
 
 pub struct AppCacheCleanAction;
@@ -2318,21 +1961,7 @@ impl ActionHandler for AppCacheCleanAction {
     }
 
     fn preview(&self, input: &Value, _ctx: &ExecutionContext<'_>) -> AppResult<ActionPreview> {
-        let ids: Vec<String> = serde_json::from_value(
-            input
-                .get("ids")
-                .cloned()
-                .ok_or_else(|| AppError::InvalidInput("请至少勾选一项缓存".into()))?,
-        )?;
-        if ids.is_empty() {
-            return Err(AppError::InvalidInput("请至少勾选一项缓存".into()));
-        }
-        let rules = build_cache_rules();
-        for id in &ids {
-            if id != "recycle_bin" && !rules.iter().any(|r| r.id == id) {
-                return Err(AppError::InvalidInput(format!("不允许的缓存项: {id}")));
-            }
-        }
+        let ReviewedCleanup { ids, rules, .. } = reviewed_cleanup(input)?;
         let needs_elev = ids.iter().any(|id| {
             rules
                 .iter()
@@ -2353,23 +1982,7 @@ impl ActionHandler for AppCacheCleanAction {
     }
 
     fn apply(&self, input: &Value, ctx: &ExecutionContext<'_>) -> AppResult<(String, Value, bool)> {
-        let ids: Vec<String> = serde_json::from_value(
-            input
-                .get("ids")
-                .cloned()
-                .ok_or_else(|| AppError::InvalidInput("请至少勾选一项缓存".into()))?,
-        )?;
-        if ids.is_empty() {
-            return Err(AppError::InvalidInput("请至少勾选一项缓存".into()));
-        }
-        let rules = build_cache_rules();
-        // Validate ALL requested IDs up front BEFORE mutating the Recycle Bin or any directory.
-        for id in &ids {
-            if id != "recycle_bin" && !rules.iter().any(|r| r.id == id) {
-                return Err(AppError::InvalidInput(format!("不允许的缓存项: {id}")));
-            }
-        }
-
+        let ReviewedCleanup { ids, rules, drive } = reviewed_cleanup(input)?;
         let mut total_freed = 0u64;
         let mut total_skipped = 0u64;
         let mut used_elev = false;
@@ -2377,7 +1990,8 @@ impl ActionHandler for AppCacheCleanAction {
 
         for id in ids {
             if id == "recycle_bin" {
-                let (before_b, before_items) = query_recycle_bin();
+                let root = drive.as_str();
+                let (before_b, before_items) = query_recycle_bin(Some(root));
                 if before_items > 0 || before_b > 0 {
                     #[cfg(windows)]
                     {
@@ -2390,7 +2004,7 @@ impl ActionHandler for AppCacheCleanAction {
                         let res = unsafe {
                             SHEmptyRecycleBinW(
                                 None,
-                                PCWSTR::null(),
+                                PCWSTR(win_util::to_wide(root).as_ptr()),
                                 SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
                             )
                         };
@@ -2405,7 +2019,7 @@ impl ActionHandler for AppCacheCleanAction {
                         }
                     }
                 }
-                let (after_b, _) = query_recycle_bin();
+                let (after_b, _) = query_recycle_bin(Some(root));
                 total_freed = total_freed.saturating_add(before_b.saturating_sub(after_b));
                 cleaned_names.push("回收站".to_string());
                 continue;
@@ -2418,8 +2032,12 @@ impl ActionHandler for AppCacheCleanAction {
                 continue;
             }
             if rule.needs_elevation {
+                let [dir] = rule.paths.as_slice() else {
+                    return Err(AppError::InvalidInput("请重新确认系统缓存位置".into()));
+                };
                 let val = ctx.elevated.execute(ElevatedCommand::CleanStorageTarget {
                     target: rule.id.into(),
+                    reviewed_path: dir.display().to_string(),
                 })?;
                 used_elev = true;
                 total_freed = total_freed
@@ -2446,14 +2064,14 @@ impl ActionHandler for AppCacheCleanAction {
         let mb = total_freed as f64 / (1024.0 * 1024.0);
         let msg = if mb >= 1024.0 {
             format!(
-                "已清理 {} 项，共释放 {:.2} GB（跳过 {} 个正在使用中的文件）",
+                "已清理 {} 项，处理约 {:.2} GB（跳过 {} 项）",
                 cleaned_names.len(),
                 mb / 1024.0,
                 total_skipped
             )
         } else {
             format!(
-                "已清理 {} 项，共释放 {:.1} MB（跳过 {} 个正在使用中的文件）",
+                "已清理 {} 项，处理约 {:.1} MB（跳过 {} 项）",
                 cleaned_names.len(),
                 mb,
                 total_skipped
@@ -2880,6 +2498,94 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn virtual_disk_inventory_lists_each_file_without_deleting_any() {
+        let root = std::env::temp_dir().join(format!("windeck_disks_{}", uuid::Uuid::new_v4()));
+        let folders = [r"Packages\Example\LocalState", r"Docker\wsl\disk", r"wsl\Example"];
+        for folder in folders {
+            let dir = root.join(folder);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("ext4.vhdx"), b"sample").unwrap();
+            std::fs::write(dir.join("unrelated.log"), b"ignore").unwrap();
+        }
+        let (bytes, paths) = collect_wsl_vhdx_files(root.to_str().unwrap());
+        assert_eq!((bytes, paths.len()), (18, 3));
+        assert!(paths.iter().all(|p| Path::new(p).is_file() && p.ends_with("ext4.vhdx")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Read-only cache inventory on local drives, with no cleanup"]
+    fn inspect_cache_review() {
+        for volume in crate::core::profiles::list_fixed_disks() {
+            let drive = &volume.drive;
+            let items = scan_app_caches(drive).unwrap();
+            let mut low = 0;
+            let mut review = 0;
+            let mut keep = 0;
+            for item in items.iter().filter(|i| i.size_bytes > 0) {
+                assert!(item.paths.iter().all(|p| on_drive(Path::new(p), Some(&format!("{drive}\\")))));
+                if !item.can_clean {
+                    assert!(!item.safe_default);
+                    keep += 1;
+                    continue;
+                }
+                let mut input = json!({
+                    "ids":[item.id], "drive":drive,
+                    "reviewedPaths": { (item.id.clone()): item.paths },
+                    "confirmBin": item.id == "recycle_bin",
+                });
+                reviewed_cleanup(&input).expect("a stable inventory must be reviewable");
+                if item.needs_elevation {
+                    assert_eq!(item.paths.len(), 1);
+                    assert_eq!(reviewed_system_cache(&item.id, &item.paths[0]).unwrap(), PathBuf::from(&item.paths[0]));
+                }
+                input["confirmBin"] = json!(false);
+                input["reviewedPaths"] = json!({});
+                assert!(reviewed_cleanup(&input).is_err());
+                if item.safe_default {
+                    assert!(!item.needs_elevation && !item.partial && item.id != "recycle_bin");
+                    low += 1;
+                } else {
+                    review += 1;
+                }
+            }
+            println!("{} low impact, {} review, {} read only", low, review, keep);
+        }
+    }
+
+    #[test]
+    fn drive_scoped_cleanup_is_fail_closed() {
+        assert!(on_drive(Path::new(r"e:\Cache"), Some(r"E:\")));
+        assert!(!on_drive(Path::new(r"F:\Cache"), Some(r"E:\")));
+        assert!(!on_drive(Path::new(r"\\server\share"), Some(r"E:\")));
+        let rules = build_cache_rules();
+        for rule in &rules {
+            if rule.needs_elevation || matches!(rule.id, "user_temp" | "win_crash_user") {
+                assert!(!rule.safe_default, "{}",rule.id);
+            }
+            if rule.id == "npm_cache" {
+                assert!(rule.paths.iter().all(|p| p.ends_with("_cacache")));
+            }
+            if rule.id == "steam_cache" {
+                assert!(rule.paths.iter().all(|p| !p.ends_with("htmlcache") && !p.ends_with("depotcache")));
+            }
+        }
+        for input in [
+            json!({"ids":["recycle_bin"]}),
+            json!({"ids":["chrome_cache"]}),
+            json!({"ids":["recycle_bin"],"drive":"C:"}),
+            json!({"ids":["recycle_bin"],"drive":"C:\\Windows","confirmBin":true}),
+            json!({"ids":["user_temp"]}),
+            json!({"ids":["npm_cache"],"drive":"C:","reviewedPaths":{"npm_cache":["C:\\Users"]}}),
+            json!({"ids":["wsl_vhdx"]}),
+        ] {
+            assert!(reviewed_cleanup(&input).is_err());
+        }
+    }
+
     #[test]
     fn cache_cleaner_rejects_unsafe_roots_and_symlinks() {
         assert!(!is_safe_clean_root(Path::new("")));
@@ -2927,6 +2633,8 @@ mod tests {
             );
             if mk_out.is_ok_and(|o| o.code == 0) && junction_root.exists() {
                 assert!(!is_safe_clean_root(&junction_root));
+                std::fs::create_dir(real_victim.join("inside")).unwrap();
+                assert!(!is_safe_clean_root(&junction_root.join("inside")));
                 let (f2, _) = clear_dir_contents(&junction_root);
                 assert_eq!(f2, 0);
                 assert!(victim_file.exists(), "junction target file must NEVER be deleted");

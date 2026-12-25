@@ -10,7 +10,6 @@
     ShieldAlert,
     Sparkles,
     Square,
-    Trash2,
   } from 'lucide-svelte';
   import { formatBytes } from '../../lib/format';
   import { appStore } from '../../lib/stores/app.svelte';
@@ -20,7 +19,6 @@
   let status = $derived(taskStore.healthStatus);
   let scanning = $derived(status.running);
   let report = $derived(status.report);
-  let cleaningSafe = $derived(taskStore.healthCleaningSafe);
   let displayItems = $derived(
     scanning && status.partialItems.length > 0
       ? status.partialItems
@@ -201,19 +199,11 @@
         {#if report.safeCacheIds.length > 0 && report.safeCacheBytes >= 1024 * 1024}
           <button
             type="button"
-            onclick={() => void taskStore.cleanHealthSafeCaches()}
-            disabled={cleaningSafe}
-            class="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 py-1.5 text-[12px] font-medium text-accent transition hover:brightness-95 disabled:opacity-60 cursor-pointer"
+            onclick={() => appStore.navigate('hardware', 'caches')}
+            class="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 py-1.5 text-[12px] font-medium text-accent hover:brightness-95 cursor-pointer"
           >
-            {#if cleaningSafe}
-              <Loader2 class="h-3.5 w-3.5 animate-spin" />
-              <span>正在清理安全缓存…</span>
-            {:else}
-              <Trash2 class="h-3.5 w-3.5" />
-              <span>
-                一键清理 {report.safeCacheIds.length} 项安全缓存（免弹窗 · 约 {formatBytes(report.safeCacheBytes)}）
-              </span>
-            {/if}
+            {appStore.settings.language === 'en-US' ? 'Review low-impact caches by drive' : '按磁盘查看低影响缓存'}
+            · {formatBytes(report.safeCacheBytes)} <ArrowRight size={14} />
           </button>
         {/if}
       </div>

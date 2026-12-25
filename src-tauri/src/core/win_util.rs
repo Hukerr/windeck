@@ -1657,15 +1657,16 @@ pub(crate) fn path_to_wide_no_nul(path: &Path) -> Vec<u16> {
 /// `FindExInfoBasic` (skips 8.3 short names) and `FIND_FIRST_EX_LARGE_FETCH` (64 KB batch buffer),
 /// avoiding extra `symlink_metadata` / `CreateFileW` syscalls per file.
 /// Callback receives `(name_utf16, file_attributes, file_size_bytes)` and returns `false` to stop early.
+/// Returns false for incomplete enumeration, including an inaccessible directory.
 #[cfg(windows)]
-pub(crate) fn walk_dir_entries_fast<F>(dir_wide: &[u16], query_buf: &mut Vec<u16>, mut on_entry: F)
+fn walk_dir_entries_fast<F>(dir_wide: &[u16], query_buf: &mut Vec<u16>, mut on_entry: F) -> bool
 where
     F: FnMut(&[u16], u32, u64) -> bool,
 {
     use std::ffi::c_void;
     use std::mem::MaybeUninit;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, HANDLE, INVALID_HANDLE_VALUE};
     use windows::Win32::Storage::FileSystem::{
         FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW,
         FIND_FIRST_EX_LARGE_FETCH, WIN32_FIND_DATAW,
@@ -1681,7 +1682,7 @@ where
     }
 
     if dir_wide.is_empty() {
-        return;
+        return false;
     }
     query_buf.clear();
     query_buf.reserve(dir_wide.len() + 3);
@@ -1704,7 +1705,8 @@ where
         )
     } {
         Ok(h) if !h.is_invalid() && h != INVALID_HANDLE_VALUE => h,
-        _ => return,
+        Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => return true,
+        _ => return false,
     };
     let _guard = FindGuard(handle);
     let data = unsafe { data.assume_init_mut() };
@@ -1720,11 +1722,11 @@ where
                 .unwrap_or(name_arr.len());
             let size = ((data.nFileSizeHigh as u64) << 32) | (data.nFileSizeLow as u64);
             if !on_entry(&name_arr[..name_len], data.dwFileAttributes, size) {
-                break;
+                return false;
             }
         }
-        if unsafe { FindNextFileW(handle, data) }.is_err() {
-            break;
+        if let Err(e) = unsafe { FindNextFileW(handle, data) } {
+            return e.code() == ERROR_NO_MORE_FILES.to_hresult();
         }
     }
 }
@@ -1737,6 +1739,17 @@ pub fn dir_size_limited_cancelable(
     max_entries: usize,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> (u64, u64) {
+    let (bytes, count, _) = measure_cache(root, max_depth, max_entries, cancel);
+    (bytes, count)
+}
+
+pub(crate) fn measure_cache(
+    root: &Path,
+    max_depth: usize,
+    max_entries: usize,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> (u64, u64, bool) {
+    let mut partial = false;
     use std::sync::atomic::Ordering;
 
     #[cfg(windows)]
@@ -1752,11 +1765,11 @@ pub fn dir_size_limited_cancelable(
 
         while let Some((dir, depth)) = stack.pop() {
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                return (total_bytes, file_count);
+                return (total_bytes, file_count, true);
             }
             let mut stopped = false;
             let has_slash = dir.last().copied() == Some(b'\\' as u16);
-            walk_dir_entries_fast(&dir, &mut query_buf, |name, attrs, size| {
+            let complete = walk_dir_entries_fast(&dir, &mut query_buf, |name, attrs, size| {
                 visited += 1;
                 if visited > max_entries
                     || ((visited & 255) == 0 && cancel.is_some_and(|c| c.load(Ordering::Relaxed)))
@@ -1776,6 +1789,8 @@ pub fn dir_size_limited_cancelable(
                         }
                         child.extend_from_slice(name);
                         stack.push((child, depth + 1));
+                    } else {
+                        partial = true;
                     }
                 } else {
                     total_bytes = total_bytes.saturating_add(size);
@@ -1784,10 +1799,11 @@ pub fn dir_size_limited_cancelable(
                 true
             });
             if stopped {
-                return (total_bytes, file_count);
+                return (total_bytes, file_count, true);
             }
+            partial |= !complete;
         }
-        (total_bytes, file_count)
+        (total_bytes, file_count, partial)
     }
 
     #[cfg(not(windows))]
@@ -1798,17 +1814,20 @@ pub fn dir_size_limited_cancelable(
         let mut stack = vec![(root.to_path_buf(), 0usize)];
         while let Some((dir, depth)) = stack.pop() {
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                return (total_bytes, file_count);
+                return (total_bytes, file_count, true);
             }
             let Ok(rd) = std::fs::read_dir(&dir) else {
+                partial = true;
                 continue;
             };
-            for entry in rd.flatten() {
+            for entry in rd {
+                let Ok(entry) = entry else { partial = true; continue; };
                 visited += 1;
                 if visited > max_entries {
-                    return (total_bytes, file_count);
+                    return (total_bytes, file_count, true);
                 }
                 let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                    partial = true;
                     continue;
                 };
                 if meta.file_type().is_symlink() {
@@ -1817,6 +1836,8 @@ pub fn dir_size_limited_cancelable(
                 if meta.is_dir() {
                     if depth < max_depth {
                         stack.push((entry.path(), depth + 1));
+                    } else {
+                        partial = true;
                     }
                 } else {
                     total_bytes = total_bytes.saturating_add(meta.len());
@@ -1824,7 +1845,7 @@ pub fn dir_size_limited_cancelable(
                 }
             }
         }
-        (total_bytes, file_count)
+        (total_bytes, file_count, partial)
     }
 }
 
@@ -3381,6 +3402,10 @@ mod tests {
         let (bytes, count) = dir_size_limited(&root, 4, 1000);
         assert_eq!(bytes, 579);
         assert_eq!(count, 2);
+        assert_eq!(measure_cache(&root, 4, 1000, None), (579, 2, false));
+        assert_eq!(measure_cache(&root, 0, 1000, None), (123, 1, true));
+        assert!(measure_cache(&root, 4, 1, None).2);
+        assert!(measure_cache(&root.join("missing"), 4, 1000, None).2);
 
         let cancelled = AtomicBool::new(true);
         let (c_bytes, c_count) = dir_size_limited_cancelable(&root, 4, 1000, Some(&cancelled));
