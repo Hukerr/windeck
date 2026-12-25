@@ -319,7 +319,7 @@ Open **Performance & Cleanup → Storage & cache cleanup** and select a fixed lo
 2. **Estimate how much cleanup can help.** **Low impact** covers selected caches and logs. **Review first** explains possible downloads, slow first launches and loss of recovery files. **Keep** is read-only. These estimates cover known locations and can overlap.
 3. **Check the list.** Nothing is preselected. Close affected apps and inspect the paths before confirming permanent deletion of eligible contents. Emptying the selected drive’s Recycle Bin requires a separate confirmation. Compare free space before and after cleanup.
 
-While the scan runs, WinDeck shows elapsed time and the five largest categories counted so far. Select **Stop and view** to keep a partial report. When Windows confirms the selected volume has no seek penalty, WinDeck can read ahead with up to six workers. Mechanical drives and drives with unknown seek characteristics use sequential reads.
+Starting with v0.2.2, WinDeck shows elapsed time and the five largest categories counted so far during a scan. Select **Stop and view** to keep a partial report. When Windows confirms the selected volume has no seek penalty, WinDeck can read ahead with up to six workers. Mechanical drives and drives with unknown seek characteristics use sequential reads.
 
 The scan runs locally and reads file and folder metadata. Where supported, WinDeck counts allocated bytes and deduplicates hard links by file ID within a volume. Categories are inferred from paths, project markers and extensions. Permissions, links, cloud placeholders, scan limits and changes during scanning can affect totals. Separate built-in rules determine cleanup eligibility.
 

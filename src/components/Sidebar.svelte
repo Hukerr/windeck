@@ -40,7 +40,7 @@
     <div class="flex min-w-0 flex-col items-start leading-tight min-[1190px]:flex-row min-[1190px]:items-baseline min-[1190px]:gap-1.5 pointer-events-none">
       <span class="text-[17px] font-semibold tracking-tight text-ink">WinDeck</span>
       <span class="font-mono text-[11px] text-ink-subtle">
-        v{appStore.overview?.appVersion ?? '0.2.1'}
+        v{appStore.overview?.appVersion ?? '0.2.2'}
       </span>
     </div>
     {#if appStore.decoration}
