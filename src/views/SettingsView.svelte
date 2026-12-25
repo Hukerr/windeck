@@ -29,6 +29,7 @@
   import { api, formatApiError } from '../lib/api';
   import { formatBytes, formatCountdown } from '../lib/format';
   import { appStore } from '../lib/stores/app.svelte';
+  import { readyAction } from '../lib/update-action';
   import type {
     AppSettings,
     ElevationMode,
@@ -54,7 +55,8 @@
   let updateError = $state<string | null>(null);
   let showReleaseNotes = $state(false);
   let dlStatus = $state<UpdateDownloadStatus | null>(null);
-  let applyBusy = $state(false);
+  let folderBusy = $state(false);
+  let applyBusy = $derived(appStore.updateApplyBusy || folderBusy);
   let justUpdated = $state(false);
   let autoApplySecs = $state<number | null>(null);
   let dlPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -98,9 +100,12 @@
       !!updateResult &&
       appStore.updateStatus.latest?.latestTag === updateResult.latestTag,
   );
+  let activeDownload = $derived(isStagedReady ? appStore.updateStatus?.download : dlStatus);
+  let action = $derived(readyAction(activeDownload));
+  let direct = $derived((activeDownload ?? appStore.updateStatus?.download)?.access === 'direct');
   // A portable user may explicitly download the installer instead of updating in place.
   let manualSetup = $derived(
-    installMode !== 'nsis' && (dlStatus ?? appStore.updateStatus?.download)?.applyMode === 'nsis',
+    installMode !== 'nsis' && activeDownload?.applyMode === 'nsis',
   );
   let applyLabel = $derived(manualSetup ? '打开安装程序' : '立即更新并重启');
   let updatePolicyBadge = $derived.by(() => {
@@ -143,10 +148,11 @@
   }
 
   function scheduleAutoApply() {
-    if (autoApplyTimer !== null || applyBusy) return;
+    if (autoApplyTimer !== null || applyBusy || readyAction(dlStatus) !== 'install') return;
+    const asset = dlStatus?.assetName;
     autoApplySecs = 2;
     autoApplyTimer = setInterval(() => {
-      if (autoApplySecs === null) {
+      if (autoApplySecs === null || action !== 'install' || asset !== activeDownload?.assetName) {
         cancelAutoApplyCountdown();
         return;
       }
@@ -184,7 +190,7 @@
         if (st.phase !== lastNotifiedPhase) {
           lastNotifiedPhase = st.phase;
           if (st.phase === 'ready') {
-            if (appStore.updateAutoApply && st.canApply) {
+            if (appStore.updateAutoApply && readyAction(st) === 'install') {
               appStore.pushToast(
                 'ok',
                 st.sha256Verified
@@ -193,6 +199,7 @@
               );
               scheduleAutoApply();
             } else {
+              appStore.updateAutoApply = false;
               appStore.pushToast(
                 'ok',
                 st.sha256Verified ? '更新包已下载并通过 SHA-256 校验' : '更新包已下载',
@@ -217,9 +224,9 @@
   }
 
   async function beginInAppDownload(asset: ReleaseAssetInfo, autoApply = true) {
-    if (!appStore.inTauri || !updateResult || isDownloading) return;
+    if (!appStore.inTauri || !updateResult || isDownloading || applyBusy) return;
     cancelAutoApplyCountdown();
-    appStore.updateAutoApply = autoApply && !(asset.kind === 'installer' && installMode !== 'nsis');
+    appStore.updateAutoApply = autoApply && direct && !(asset.kind === 'installer' && installMode !== 'nsis');
     lastNotifiedPhase = '';
     try {
       const st = await api.startUpdateDownload({
@@ -251,47 +258,65 @@
   }
 
   async function applyUpdateNow() {
-    if (!appStore.inTauri || applyBusy || appStore.updateApplyBusy) return;
-    if (!dlStatus?.canApply && !isStagedReady) return;
+    if (!appStore.inTauri || applyBusy || (action !== 'install' && action !== 'switch')) return;
     cancelAutoApplyCountdown();
-    applyBusy = true;
-    appStore.updateApplyBusy = true;
-    try {
-      const msg = await api.applyDownloadedUpdate();
-      appStore.pushToast('ok', msg);
-    } catch (err) {
-      applyBusy = false;
-      appStore.updateApplyBusy = false;
-      appStore.pushToast('error', formatApiError(err));
-    }
+    await appStore.applyReadyUpdateNow(action === 'switch');
   }
 
-  async function revealDownloadedFile() {
-    if (!appStore.inTauri || !dlStatus?.savedPath) return;
+  async function revealDownloadedFile(quit: boolean) {
+    if (!appStore.inTauri || applyBusy || !activeDownload?.savedPath) return;
+    cancelAutoApplyCountdown();
+    folderBusy = true;
     try {
-      await api.revealInExplorer(dlStatus.savedPath);
+      // Rust resolves the current package and rechecks its digest before revealing it.
+      await api.revealDownloadedUpdate();
+      if (quit) await appStore.quitApp();
     } catch (err) {
+      await appStore.refreshUpdateOverview();
       appStore.pushToast('error', formatApiError(err));
+    } finally {
+      folderBusy = false;
     }
   }
 
   $effect(() => {
     const bgDl = appStore.updateStatus?.download;
-    if (!bgDl || bgDl.phase === 'idle') return;
+    if (!bgDl) return;
+    if (bgDl.phase === 'idle') {
+      if (dlStatus?.phase === 'ready') {
+        cancelAutoApplyCountdown();
+        dlStatus = null;
+      }
+      return;
+    }
     if (['fetching_checksum', 'downloading', 'verifying'].includes(bgDl.phase)) {
       dlStatus = bgDl;
       if (dlPollTimer === null) {
         startDlPolling();
       }
-    } else if (bgDl.phase === 'ready' && (!dlStatus || dlStatus.phase !== 'ready' || dlStatus.tag !== bgDl.tag)) {
+    } else if (bgDl.phase === 'failed' && dlStatus?.phase === 'ready') {
+      cancelAutoApplyCountdown();
+      dlStatus = bgDl;
+    } else if (bgDl.phase === 'ready' && (
+      dlStatus?.phase !== 'ready' || dlStatus.assetName !== bgDl.assetName || dlStatus.access !== bgDl.access
+    )) {
       dlStatus = bgDl;
       // The active poller owns the countdown for a user-initiated update.
       if (!appStore.updateAutoApply) lastNotifiedPhase = 'ready';
     }
   });
 
+  let updateCard = $state<HTMLDivElement>();
+  $effect(() => {
+    if (appStore.activeTab === 'update' && updateCard) {
+      appStore.consumeTabFor('settings');
+      updateCard.scrollIntoView({ block: 'center' });
+    }
+  });
+
   onMount(() => {
-    if (appStore.consumeTabFor('settings') === 'updated') {
+    if (appStore.activeTab === 'updated') {
+      appStore.consumeTabFor('settings');
       justUpdated = true;
       appStore.pushToast('ok', `已完成更新并重启，当前版本 v${currentVersion}`);
     }
@@ -305,7 +330,7 @@
           lastNotifiedPhase = st.phase;
           if (['fetching_checksum', 'downloading', 'verifying'].includes(st.phase)) {
             startDlPolling();
-          } else if (st.phase === 'ready' && st.canApply && appStore.updateAutoApply) {
+          } else if (readyAction(st) === 'install' && appStore.updateAutoApply) {
             scheduleAutoApply();
           }
         }
@@ -408,6 +433,80 @@
   }
 </script>
 
+{#snippet readyButtons()}
+  {#if action === 'install' || action === 'switch'}
+    <button
+      type="button"
+      onclick={() => void applyUpdateNow()}
+      disabled={applyBusy}
+      class="inline-flex items-center gap-1.5 rounded-lg bg-ok px-3.5 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+    >
+      <RotateCcw size={13.5} class={applyBusy ? 'animate-spin' : ''} />
+      <span>{applyBusy ? '正在处理…' : action === 'switch' ? '切换到普通权限' : applyLabel}</span>
+    </button>
+  {/if}
+  {#if autoApplySecs !== null && !applyBusy}
+    <button
+      type="button"
+      onclick={cancelAutoApplyCountdown}
+      class="inline-flex items-center gap-1 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11.5px] font-medium text-ink hover:border-warn cursor-pointer"
+    >
+      <X size={12.5} />
+      <span>取消自动重启</span>
+    </button>
+  {/if}
+  {#if activeDownload?.savedPath && action !== 'none'}
+    {#if action === 'manual'}
+      <button
+        type="button" disabled={applyBusy}
+        onclick={() => void revealDownloadedFile(true)}
+        class="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[12px] font-medium text-accent-ink hover:opacity-90 disabled:opacity-50 cursor-pointer"
+      >
+        <FolderOpen size={13.5} />
+        <span>定位更新包并退出 WinDeck</span>
+      </button>
+    {/if}
+    <button
+      type="button" disabled={applyBusy}
+      onclick={() => void revealDownloadedFile(false)}
+      class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11.5px] font-medium text-ink-muted hover:border-accent hover:text-ink disabled:opacity-50 cursor-pointer"
+    >
+      <FolderOpen size={12.5} />
+      <span>{action === 'manual' ? '仅打开文件夹' : '打开文件夹'}</span>
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet updateHelp()}
+  {#if action === 'switch' || action === 'manual'}
+    <div class="space-y-1.5 text-[12px] leading-relaxed text-ink-muted" role="status">
+      {#if action === 'switch'}
+        <p>WinDeck 正以管理员身份运行。切换后会用当前账号的普通权限重新打开此页，请再次确认安装，无需重新下载。</p>
+      {:else}
+        <p class="font-medium text-ink">
+          {#if activeDownload?.access === 'policy'}
+            系统脚本策略不允许自动更新或无法读取策略。请保留现有安全设置。
+          {:else if activeDownload?.access === 'readOnly'}
+            {activeDownload.assetKind === 'installer'
+              ? '当前安装目录不可写，请联系管理员完成安装。'
+              : '当前目录不可写，请把便携版放在你有写入权限的文件夹。'}
+          {:else if activeDownload?.access === 'launchFailed'}
+            自动更新程序未能启动，已保留更新包。
+          {:else}
+            无法使用普通权限自动安装。无需反复重启，直接使用已下载的文件即可。
+          {/if}
+        </p>
+      {/if}
+      {#if activeDownload?.assetKind === 'installer'}
+        <p>手动更新时，先定位安装包并退出 WinDeck，再双击选中的安装包，按向导完成安装。</p>
+      {:else}
+        <p>手动更新时，先定位文件并退出 WinDeck。将新版复制到原目录，替换旧程序并保留原文件名，再打开。</p>
+      {/if}
+      <p class="break-all select-text font-mono text-[11.5px] text-ink">{activeDownload?.assetName}</p>
+    </div>
+  {/if}
+{/snippet}
+
 <div class="mx-auto max-w-4xl space-y-4">
   <!-- Mode Header -->
   <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-panel px-5 py-4">
@@ -436,7 +535,7 @@
             v{currentVersion}
           </span>
           <span class="rounded-full bg-surface px-2 py-0.5 text-[10.5px] text-ink-muted ring-1 ring-border">
-            {installMode === 'nsis' ? '安装版 · NSIS' : '便携版 · 静默替换重启'}
+            {installMode === 'nsis' ? '安装版 · NSIS' : '便携版'}
           </span>
           <span class="rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-medium text-accent">
             {updatePolicyBadge}
@@ -448,14 +547,15 @@
             </span>
           {/if}
         </div>
-        <p class="text-[12px] text-ink-subtle">
-          {installMode === 'nsis'
-            ? '安装版会在原目录更新并自动重启 WinDeck，保留设置和快捷方式。仅下载不会安装。'
-            : '便携版更新会核对文件完整性、备份旧程序并重启。仅下载不会安装。'}
-        </p>
-        <p class="text-[12px] text-ink-subtle">
-          更新需要普通用户权限。如果系统策略不允许，WinDeck 会停止更新并保留原有策略。
-        </p>
+        {#if direct}
+          <p class="text-[12px] text-ink-subtle">
+            {installMode === 'nsis'
+              ? '安装版会在原目录更新并自动重启 WinDeck，保留设置和快捷方式。仅下载不会安装。'
+              : '便携版更新会核对文件完整性、备份旧程序并重启。仅下载不会安装。'}
+          </p>
+        {:else}
+          <p class="text-[12px] text-ink-muted">应用内安装需要普通权限。下载和校验不会退出 WinDeck。</p>
+        {/if}
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <button
@@ -605,6 +705,7 @@
 
     {#if updateResult}
       <div
+        bind:this={updateCard}
         class="space-y-3 rounded-xl border px-4 py-3.5 {isStagedReady
           ? 'border-ok/45 bg-ok/10'
           : updateResult.hasUpdate
@@ -616,10 +717,11 @@
             {#if isStagedReady}
               <ShieldCheck size={16} class="shrink-0 text-ok" />
               <span>
-                新版本 <span class="font-mono text-ok">{updateResult.latestTag}</span> 已就绪
+                新版本 <span class="font-mono text-ok">{updateResult.latestTag}</span>
+                <span>{action === 'install' ? '已就绪' : '已下载'}</span>
               </span>
               <span class="rounded-full bg-ok px-2 py-0.5 text-[10.5px] font-medium text-white">
-                {dlStatus?.sha256Verified ? '已预下载 · SHA-256 校验通过' : '已预下载'}
+                SHA-256 ✓
               </span>
             {:else if updateResult.hasUpdate}
               <ArrowUpCircle size={16} class="shrink-0 text-accent" />
@@ -627,7 +729,7 @@
                 发现新版本 <span class="font-mono text-accent">{updateResult.latestTag}</span>
               </span>
               <span class="rounded-full bg-accent px-2 py-0.5 text-[10.5px] font-medium text-accent-ink">
-                可一键更新
+                {direct ? '可一键更新' : '可下载更新'}
               </span>
             {:else if updateResult.isAhead}
               <CheckCircle2 size={16} class="shrink-0 text-accent" />
@@ -651,30 +753,7 @@
 
         <div class="flex flex-wrap items-center gap-2">
           {#if updateResult.hasUpdate && isStagedReady}
-            <button
-              type="button"
-              onclick={() => void applyUpdateNow()}
-              disabled={applyBusy || appStore.updateApplyBusy}
-              class="inline-flex items-center gap-1.5 rounded-lg bg-ok px-3.5 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
-            >
-              <RotateCcw size={13.5} class={applyBusy || appStore.updateApplyBusy ? 'animate-spin' : ''} />
-              <span>
-                {applyBusy || appStore.updateApplyBusy
-                  ? '正在退出并应用更新…'
-                  : applyLabel}
-              </span>
-            </button>
-            {#if dlStatus?.savedPath}
-              <button
-                type="button"
-                onclick={() => void revealDownloadedFile()}
-                disabled={applyBusy || appStore.updateApplyBusy}
-                class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11.5px] font-medium text-ink-muted hover:border-border-strong hover:text-ink disabled:opacity-50 cursor-pointer"
-              >
-                <FolderOpen size={12.5} />
-                <span>打开文件夹</span>
-              </button>
-            {/if}
+            {@render readyButtons()}
           {:else if updateResult.hasUpdate && recommendedAsset}
             <button
               type="button"
@@ -684,29 +763,31 @@
             >
               <Download size={13.5} />
               <span>
-                <span>{recommendedAsset.kind === 'installer' && installMode !== 'nsis'
+                <span>{!direct ? '下载并校验' : recommendedAsset.kind === 'installer' && installMode !== 'nsis'
                   ? '下载安装包'
                   : '一键更新并重启'}</span> ({formatBytes(recommendedAsset.sizeBytes)})
               </span>
             </button>
-            <button
-              type="button"
-              onclick={() => void beginInAppDownload(recommendedAsset, false)}
-              disabled={isDownloading || applyBusy}
-              class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11.5px] font-medium text-ink hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
-            >
-              <span>仅下载不重启</span>
-            </button>
-          {:else if recommendedAsset}
+            {#if direct}
+              <button
+                type="button"
+                onclick={() => void beginInAppDownload(recommendedAsset, false)}
+                disabled={isDownloading || applyBusy}
+                class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11.5px] font-medium text-ink hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
+              >
+                <span>仅下载不重启</span>
+              </button>
+            {/if}
+          {:else if recommendedAsset && !updateResult.isAhead}
             <button
               type="button"
               onclick={() => void beginInAppDownload(recommendedAsset, true)}
               disabled={isDownloading || applyBusy}
-              title="重新下载当前版本，通过校验后更新并重启 WinDeck"
+              title={direct ? '重新下载当前版本，通过校验后更新并重启 WinDeck' : '下载并校验'}
               class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-3 py-1.5 text-[11.5px] font-medium text-ink hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
             >
               <RotateCcw size={12.5} />
-              <span>重新下载当前版并重启 ({formatBytes(recommendedAsset.sizeBytes)})</span>
+              <span>{direct ? '重新下载当前版并重启' : '下载并校验'} ({formatBytes(recommendedAsset.sizeBytes)})</span>
             </button>
           {/if}
           {#if updateResult.hasUpdate && alternateExeAsset}
@@ -757,21 +838,25 @@
           {/if}
         </div>
 
-        <p class="text-[11.5px] text-ink-subtle">
-          {#if isStagedReady}
-            {manualSetup
-              ? '这是安装包。打开后可在简体中文向导中选择安装位置。'
-              : dlStatus?.applyMode === 'nsis'
-                ? '安装包已通过校验。点击「立即更新并重启」后，WinDeck 会退出，在原目录更新并自动重新打开。'
-                : '新版便携程序已通过校验。更新时会先备份旧程序，再替换并重启 WinDeck。'}
-          {:else if updateResult.hasUpdate}
-            {recommendedAsset?.kind === 'installer' && installMode !== 'nsis'
-              ? '这是安装包。打开后可在简体中文向导中选择安装位置。'
-              : '选择「一键更新并重启」后，校验通过时会开始 2 秒倒计时，期间可取消。仅下载不会启动安装。'}
-          {:else}
-            可点击「重新下载当前版并重启」直接实测完整自更新流程，也可用于修复当前可执行文件。
-          {/if}
-        </p>
+        {#if isStagedReady && action !== 'install'}
+          {@render updateHelp()}
+        {:else if direct && !updateResult.isAhead}
+          <p class="text-[11.5px] text-ink-subtle">
+            {#if isStagedReady}
+              {manualSetup
+                ? '这是安装包。打开后可在简体中文向导中选择安装位置。'
+                : activeDownload?.applyMode === 'nsis'
+                  ? '安装包已通过校验。点击「立即更新并重启」后，WinDeck 会退出，在原目录更新并自动重新打开。'
+                  : '新版便携程序已通过校验。更新时会先备份旧程序，再替换并重启 WinDeck。'}
+            {:else if updateResult.hasUpdate}
+              {recommendedAsset?.kind === 'installer' && installMode !== 'nsis'
+                ? '这是安装包。打开后可在简体中文向导中选择安装位置。'
+                : '选择「一键更新并重启」后，校验通过时会开始 2 秒倒计时，期间可取消。仅下载不会启动安装。'}
+            {:else}
+              可点击「重新下载当前版并重启」直接实测完整自更新流程，也可用于修复当前可执行文件。
+            {/if}
+          </p>
+        {/if}
 
         {#if showReleaseNotes && updateResult.releaseNotes}
           <pre class="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-surface/85 px-3.5 py-2.5 font-sans text-[12px] leading-relaxed text-ink-muted select-text">{updateResult.releaseNotes}</pre>
@@ -817,6 +902,18 @@
           </div>
         {/if}
       </div>
+    {/if}
+
+    {#if action !== 'none' && activeDownload?.savedPath && (!isSimple || action === 'manual')}
+      <details class="text-[11.5px] text-ink-muted">
+        <summary class="w-fit cursor-pointer hover:text-ink">更新包位置与校验值</summary>
+        <div class="space-y-1 pt-1 font-mono select-text break-all">
+          <div>{activeDownload.savedPath}</div>
+          {#if activeDownload.sha256Actual}
+            <div>SHA-256: {activeDownload.sha256Actual}</div>
+          {/if}
+        </div>
+      </details>
     {/if}
 
     {#if dlStatus && dlStatus.phase !== 'idle' && !(isStagedReady && dlStatus.phase === 'ready' && autoApplySecs === null)}
@@ -901,55 +998,11 @@
           </div>
         {/if}
 
-        {#if dlStatus.phase === 'ready' && dlStatus.canApply}
+        {#if dlStatus.phase === 'ready' && action !== 'none' && !isStagedReady}
           <div class="flex flex-wrap items-center gap-2 pt-0.5">
-            <button
-              type="button"
-              onclick={() => void applyUpdateNow()}
-              disabled={applyBusy}
-              class="inline-flex items-center gap-1.5 rounded-lg bg-ok px-3.5 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
-            >
-              <RotateCcw size={13.5} class={applyBusy ? 'animate-spin' : ''} />
-              <span>
-                {#if applyBusy}
-                  正在退出并应用更新…
-                {:else}
-                  {applyLabel}
-                {/if}
-              </span>
-            </button>
-            {#if autoApplySecs !== null && !applyBusy}
-              <button
-                type="button"
-                onclick={cancelAutoApplyCountdown}
-                class="inline-flex items-center gap-1 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11.5px] font-medium text-ink hover:border-warn hover:text-warn cursor-pointer"
-              >
-                <X size={12.5} />
-                <span>取消自动重启</span>
-              </button>
-            {/if}
-            {#if dlStatus.savedPath}
-              <button
-                type="button"
-                onclick={() => void revealDownloadedFile()}
-                disabled={applyBusy}
-                class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel px-2.5 py-1.5 text-[11.5px] font-medium text-ink-muted hover:border-border-strong hover:text-ink disabled:opacity-50 cursor-pointer"
-              >
-                <FolderOpen size={12.5} />
-                <span>打开所在文件夹</span>
-              </button>
-            {/if}
+            {@render readyButtons()}
           </div>
-          {#if !isSimple && (dlStatus.sha256Actual || dlStatus.savedPath)}
-            <div class="space-y-0.5 pt-1 font-mono text-[10.5px] text-ink-subtle select-text break-all">
-              {#if dlStatus.sha256Actual}
-                <div>SHA-256: {dlStatus.sha256Actual}</div>
-              {/if}
-              {#if dlStatus.savedPath}
-                <div>Path: {dlStatus.savedPath}</div>
-              {/if}
-            </div>
-          {/if}
+          {@render updateHelp()}
         {/if}
       </div>
     {/if}

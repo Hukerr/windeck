@@ -208,7 +208,9 @@ Mouse freezing during all-core Rust / C++ builds or video encodes? The pure-Rust
     <td width="33.3%" valign="top">
       <h4>🔄 Quiet Self-Updater</h4>
       <p>WinDeck checks official GitHub Releases every 24 hours to 7 days. Version 0.2.0 defaults to notifications only. Re-enable background downloads in Settings if desired. The updater checks the source, version, PE headers and SHA-256 before installation. Downloading alone never installs an update.</p>
-      <p>Starting with v0.1.33, choose Update &amp; Restart Now to update an installed copy in place and reopen WinDeck automatically. Manually opening the installer shows a Simplified Chinese wizard. Installed versions up to v0.1.32 may still open that wizard once when upgrading.</p>
+      <p>Starting with v0.1.33, installed copies running with standard privileges support in-place updates. Manually opening the installer shows a Simplified Chinese wizard. Installed versions up to v0.1.32 may still open that wizard once when upgrading.</p>
+      <p>If v0.2.1 or v0.2.2 keeps asking you to reopen WinDeck as a standard user, use the folder button in Settings under updates, then quit WinDeck from the tray. For an installed copy, open the verified <code>…-setup.exe</code>. For a portable copy, replace the old executable with the verified <code>…-portable.exe</code> in its original folder and keep the old filename. Leave UAC and script policies unchanged.</p>
+      <p>Source builds offer “Reopen as standard user” when available. Confirm installation after the update page reopens. Otherwise choose “Show file and quit WinDeck” and follow the manual instructions.</p>
     </td>
   </tr>
 </table>

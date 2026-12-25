@@ -787,9 +787,13 @@ impl ActionEngine {
         )
     }
 
-    pub fn launch_downloaded_update(&self) -> AppResult<String> {
+    pub fn launch_downloaded_update(&self, switch_to_standard: bool) -> AppResult<String> {
         let data_dir = self.data_dir_path()?;
-        crate::core::updater::launch_downloaded_update(&data_dir)
+        crate::core::updater::launch_downloaded_update(&self.store, &data_dir, switch_to_standard)
+    }
+
+    pub fn reveal_downloaded_update(&self) -> AppResult<()> {
+        crate::core::updater::reveal_downloaded_update(&self.store, &self.data_dir_path()?)
     }
 
     pub fn get_inspector_config(&self) -> crate::core::types::InspectorConfigStatus {

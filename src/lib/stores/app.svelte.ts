@@ -1007,14 +1007,20 @@ class AppStore {
     }
   }
 
-  async applyReadyUpdateNow() {
+  async applyReadyUpdateNow(switchToStandard = false) {
     if (!this.inTauri || this.updateApplyBusy) return;
     this.updateApplyBusy = true;
     try {
-      const msg = await api.applyDownloadedUpdate();
+      const msg = await api.applyDownloadedUpdate(switchToStandard);
       this.pushToast('ok', msg);
     } catch (err) {
+      await this.refreshUpdateOverview();
       this.updateApplyBusy = false;
+      const dl = this.updateStatus?.download;
+      if (dl?.phase === 'ready' && !dl.canApply && dl.access !== 'switchToStandard') {
+        if (this.activeRoute !== 'settings') this.navigate('settings', 'update');
+        return;
+      }
       this.pushToast('error', formatApiError(err));
     }
   }

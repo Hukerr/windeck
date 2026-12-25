@@ -66,8 +66,7 @@ pub struct AppState {
     weather_intro: AtomicBool,
 }
 
-/// Optional handoff helper (`--wait-pid <pid>`) used when relaunching elevated so the previous
-/// non-elevated instance exits cleanly before `tauri_plugin_single_instance` acquires its lock.
+/// Wait for the old instance when switching privilege levels in either direction.
 fn wait_for_previous_pid_if_requested(args: &[String]) {
     let mut target_pid: Option<u32> = None;
     for (i, a) in args.iter().enumerate() {
@@ -97,6 +96,10 @@ fn wait_for_previous_pid_if_requested(args: &[String]) {
                 let _ = WaitForSingleObject(h, 5_000);
                 let _ = CloseHandle(h);
             }
+        } else if args.iter().any(|a| a == "--update-reopen") {
+            // Some medium integrity sessions cannot open an elevated PID.
+            // Allow the bounded tray cleanup to finish before taking the lock.
+            std::thread::sleep(std::time::Duration::from_millis(4_000));
         }
         std::thread::sleep(std::time::Duration::from_millis(120));
     }
@@ -1140,14 +1143,25 @@ fn cancel_update_download(state: State<'_, AppState>) -> crate::core::types::Upd
 }
 
 #[tauri::command]
+async fn reveal_downloaded_update(state: State<'_, AppState>) -> AppResult<()> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.reveal_downloaded_update())
+        .await
+        .map_err(|e| AppError::System(format!("定位更新包异常: {e}")))?
+}
+
+#[tauri::command]
 async fn apply_downloaded_update(
     app: AppHandle,
     state: State<'_, AppState>,
+    switch_to_standard: bool,
 ) -> AppResult<String> {
     let engine = state.engine.clone();
-    let msg = tauri::async_runtime::spawn_blocking(move || engine.launch_downloaded_update())
-        .await
-        .map_err(|e| AppError::System(format!("应用更新任务异常: {e}")))??;
+    let msg = tauri::async_runtime::spawn_blocking(move || {
+        engine.launch_downloaded_update(switch_to_standard)
+    })
+    .await
+    .map_err(|e| AppError::System(format!("应用更新任务异常: {e}")))??;
 
     // Delay exit briefly so the IPC Ok(msg) response flushes cleanly to the UI before shutdown.
     let app_handle = app.clone();
@@ -2169,6 +2183,7 @@ pub fn run() {
             get_update_download_status,
             cancel_update_download,
             apply_downloaded_update,
+            reveal_downloaded_update,
             get_commit_guard_status,
             save_commit_guard_config,
             inspect_commit_now,

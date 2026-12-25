@@ -1128,6 +1128,26 @@ pub(crate) fn restart_explorer(_while_stopped: impl FnOnce()) -> AppResult<Explo
 }
 
 #[cfg(windows)]
+pub(crate) fn can_reopen_for_update() -> bool {
+    medium_il::update_launcher().is_some()
+}
+
+/// Reopen this exact executable on Settings. A command line must never install
+/// anything, even if another application can supply the same arguments.
+#[cfg(windows)]
+pub(crate) fn reopen_for_update() -> AppResult<()> {
+    let exe = std::env::current_exe()
+        .map_err(|e| AppError::System(format!("无法获取当前程序路径: {e}")))?;
+    let launcher = medium_il::update_launcher()
+        .ok_or_else(|| AppError::System("无法切换到当前账号的普通权限".into()))?;
+    let args = format!(
+        "--wait-pid {} --update-reopen --open=settings:update",
+        std::process::id()
+    );
+    launcher.launch(&exe, Some(&args))
+}
+
+#[cfg(windows)]
 pub fn launch_process_medium_il(exe_path: &Path, args: Option<&str>) -> AppResult<()> {
     medium_il::Launcher::prepare(explorer::shell_pid())?.launch(exe_path, args)
 }
@@ -2259,10 +2279,12 @@ pub fn read_exe_version_info(path: &str) -> ExeVersionInfo {
 /// Reveals a local file or folder in Windows Explorer via `SHOpenFolderAndSelectItems`
 /// (handles spaces/commas safely and delegates to the existing Medium-IL Explorer shell).
 pub fn reveal_in_explorer(path: &str) -> AppResult<()> {
-    let expanded = expand_env_vars(path.trim());
-    let p = Path::new(&expanded);
+    reveal_literal_path(Path::new(&expand_env_vars(path.trim())))
+}
+
+pub(crate) fn reveal_literal_path(p: &Path) -> AppResult<()> {
     if !p.exists() {
-        return Err(AppError::NotFound(format!("文件不存在: {expanded}")));
+        return Err(AppError::NotFound(format!("文件不存在: {}", p.display())));
     }
     #[cfg(windows)]
     {

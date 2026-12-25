@@ -9,6 +9,7 @@
     X,
   } from 'lucide-svelte';
   import { api } from '../lib/api';
+  import { readyAction } from '../lib/update-action';
   import { appStore } from '../lib/stores/app.svelte';
   import type { UpdateDownloadStatus } from '../lib/types';
 
@@ -26,6 +27,7 @@
       ['fetching_checksum', 'downloading', 'verifying'].includes(effectiveDl.phase),
   );
   let isStagedReady = $derived(!!status?.isStagedReady);
+  let action = $derived(readyAction(status?.download));
   let dlPercent = $derived.by(() => {
     if (!effectiveDl || effectiveDl.totalBytes <= 0) return 0;
     return Math.min(100, Math.round((effectiveDl.downloadedBytes / effectiveDl.totalBytes) * 100));
@@ -85,12 +87,18 @@
       {#if isStagedReady}
         <ShieldCheck size={14.5} class="shrink-0 text-ok" />
         <span class="font-medium text-ink">
-          WinDeck <span class="font-mono text-ok">{latest.latestTag}</span> 已后台预下载并通过校验
+          WinDeck <span class="font-mono text-ok">{latest.latestTag}</span> <span>已下载并通过校验</span>
         </span>
         <span class="hidden text-[11.5px] text-ink-subtle lg:inline">
-          {status?.download.applyMode === 'nsis' && status.installMode === 'portable'
-            ? '· 打开安装程序后可选择安装位置'
-            : '· 随时可一键重启生效，不会强行打断'}
+          {#if action === 'switch'}
+            · 当前为管理员模式，切换后再确认安装
+          {:else if action === 'manual'}
+            · 可以直接使用已下载的更新包
+          {:else if status?.download.applyMode === 'nsis' && status.installMode === 'portable'}
+            · 打开安装程序后可选择安装位置
+          {:else}
+            · 可随时重启更新
+          {/if}
         </span>
       {:else if isDownloading}
         <RefreshCw size={13.5} class="shrink-0 animate-spin text-accent" />
@@ -108,7 +116,7 @@
           发现 WinDeck 新版本 <span class="font-mono text-accent">{latest.latestTag}</span>
         </span>
         <span class="hidden text-[11.5px] text-ink-subtle lg:inline">
-          · 前往设置可查看更新日志或一键更新
+          · 前往设置查看更新方式
         </span>
       {/if}
     </div>
@@ -117,22 +125,29 @@
       {#if isStagedReady}
         <button
           type="button"
-          onclick={() => void appStore.applyReadyUpdateNow()}
+          onclick={() => action === 'manual' || action === 'none'
+            ? appStore.navigate('settings', 'update')
+            : void appStore.applyReadyUpdateNow(action === 'switch')}
           disabled={appStore.updateApplyBusy}
           class="inline-flex items-center gap-1 rounded-[7px] bg-ok px-2.5 py-1 text-[11.5px] font-medium text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
         >
           <RotateCcw size={12} class={appStore.updateApplyBusy ? 'animate-spin' : ''} />
           <span>
-            {appStore.updateApplyBusy
-              ? '正在重启更新…'
-              : status?.download.applyMode === 'nsis' && status.installMode === 'portable'
-                ? '打开安装程序'
-                : '立即更新并重启'}
+            {#if appStore.updateApplyBusy}
+              正在处理…
+            {:else if action === 'switch'}
+              切换到普通权限
+            {:else if action === 'manual' || action === 'none'}
+              查看手动更新步骤
+            {:else}
+              {status?.download.applyMode === 'nsis' && status.installMode === 'portable'
+                ? '打开安装程序' : '立即更新并重启'}
+            {/if}
           </span>
         </button>
         <button
           type="button"
-          onclick={() => appStore.navigate('settings')}
+          onclick={() => appStore.navigate('settings', 'update')}
           class="rounded-[7px] border border-border bg-panel/85 px-2 py-1 text-[11.5px] text-ink-muted hover:border-border-strong hover:text-ink cursor-pointer"
         >
           更新说明

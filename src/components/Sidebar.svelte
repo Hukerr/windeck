@@ -181,10 +181,10 @@
 
       {#if appStore.updateStatus?.isStagedReady}
         <span
-          title="新版本已预下载并通过校验，点击进入设置即可秒重启更新"
+          title="更新包已通过校验，点击查看更新方式"
           class="rounded-full bg-ok px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white"
         >
-          就绪
+          {appStore.updateStatus.download.canApply ? '就绪' : '已下载'}
         </span>
       {:else if appStore.updateStatus?.hasAvailableUpdate ?? appStore.lastUpdateCheck?.hasUpdate}
         <span class="rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent-ink">

@@ -436,7 +436,9 @@ export const api = {
     invoke<UpdateDownloadStatus>('get_update_download_status'),
   cancelUpdateDownload: () =>
     invoke<UpdateDownloadStatus>('cancel_update_download'),
-  applyDownloadedUpdate: () => invoke<string>('apply_downloaded_update'),
+  applyDownloadedUpdate: (switchToStandard: boolean) =>
+    invoke<string>('apply_downloaded_update', { switchToStandard }),
+  revealDownloadedUpdate: () => invoke<void>('reveal_downloaded_update'),
   getCommitGuardStatus: () => invoke<CommitStatus>('get_commit_guard_status'),
   saveCommitGuardConfig: (config: CommitConfig) =>
     invoke<CommitStatus>('save_commit_guard_config', { config }),

@@ -1679,6 +1679,7 @@ export interface UpdateDownloadStatus {
   sha256Expected: string | null;
   savedPath: string | null;
   error: string | null;
+  access: 'direct' | 'switchToStandard' | 'manual' | 'policy' | 'readOnly' | 'launchFailed';
   canApply: boolean;
   applyMode: 'portable' | 'nsis' | string | null;
 }

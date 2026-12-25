@@ -212,6 +212,13 @@ fn format_tray_update_label(
         .map(|l| l.latest_tag.as_str())
         .unwrap_or(if is_en { "New" } else { "新版" });
     if status.is_staged_ready {
+        if !status.download.can_apply {
+            return if is_en {
+                format!("★ View Update Options for {tag}")
+            } else {
+                format!("★ 查看 {tag} 更新方式")
+            };
+        }
         if status.download.apply_mode.as_deref() == Some("nsis")
             && status.install_mode == "portable"
         {
@@ -516,28 +523,28 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
             }
             "update_action" => {
                 let ov = app.state::<AppState>().engine.get_update_overview();
-                if ov.is_staged_ready {
+                if ov.is_staged_ready && ov.download.can_apply {
                     let app_clone = app.clone();
                     std::thread::spawn(move || {
                         let engine = app_clone.state::<AppState>().engine.clone();
-                        match engine.launch_downloaded_update() {
+                        match engine.launch_downloaded_update(false) {
                             Ok(_) => {
                                 std::thread::sleep(std::time::Duration::from_millis(180));
                                 request_full_exit(&app_clone);
                             }
                             Err(_) => {
                                 *app_clone.state::<AppState>().pending_open_route.lock() =
-                                    Some("settings".to_string());
+                                    Some("settings:update".to_string());
                                 let _ = ensure_main_window(&app_clone);
-                                let _ = app_clone.emit("windeck://navigate", "settings");
+                                let _ = app_clone.emit("windeck://navigate", "settings:update");
                             }
                         }
                     });
                 } else {
                     *app.state::<AppState>().pending_open_route.lock() =
-                        Some("settings".to_string());
+                        Some("settings:update".to_string());
                     let _ = ensure_main_window(app);
-                    let _ = app.emit("windeck://navigate", "settings");
+                    let _ = app.emit("windeck://navigate", "settings:update");
                 }
             }
             "open_memory" => {

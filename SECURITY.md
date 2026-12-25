@@ -28,6 +28,10 @@ On 2026-12-25, Microsoft Defender (security intelligence 1.467.162.0) reported n
 
 On 2026-12-25, Microsoft Defender (security intelligence 1.467.162.0) reported no threats in the [v0.2.1 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.1) or the extracted application from [build 51754147962](https://github.com/Hukerr/windeck/actions/runs/51754147962). The extracted `windeck.exe` had SHA-256 `e2ebb7be5f0dbaab0848cae1d4fe04ff744bf510024e4b3aa072e5caacc36cea`. The result applies only to these files at the time of the scan.
 
+### Update permissions in source builds
+
+The download and the permission to install it are checked separately. An elevated process cannot write or launch the update script. On explicit request it can reopen the same executable on the update page once using the current account’s linked standard token. The new process checks its own privileges and requires new confirmation. This handoff does not use another desktop user’s token. If the handoff is unavailable or script policy prevents installation, the app offers manual steps. The file picker action rechecks the package name, version, path, PE header and SHA-256 before asking Explorer to select it. A failed check cancels the requested exit.
+
 ### Release checks and safeguards in v0.2.0
 
 On 2026-12-25, Microsoft Defender (security intelligence 1.467.152.0) reported no threats in the [v0.2.0 installer, portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.0) or the extracted application from [build 51728540703](https://github.com/Hukerr/windeck/actions/runs/51728540703). The extracted `windeck.exe` had SHA-256 `c8ab2de5e169fa7c31289231f42374f33a04d3ace2f32cd4791bbb79094b6607`. These results apply only to the files and scan recorded here. The cause of the earlier detection remains unresolved. Keep previously quarantined files isolated.

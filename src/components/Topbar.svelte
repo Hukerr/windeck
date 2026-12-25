@@ -67,6 +67,7 @@
     return {
       tag,
       ready: st.isStagedReady,
+      direct: st.download.canApply,
       downloading,
     };
   });
@@ -279,9 +280,9 @@
     {#if updatePill}
       <button
         type="button"
-        onclick={() => appStore.navigate('settings')}
+        onclick={() => appStore.navigate('settings', 'update')}
         title={updatePill.ready
-          ? `WinDeck ${updatePill.tag} 已在后台预下载并通过 SHA-256 校验 · 点击前往立即重启更新`
+          ? `WinDeck ${updatePill.tag} · SHA-256 ✓`
           : updatePill.downloading
             ? `正在后台静默预下载 WinDeck ${updatePill.tag} · 点击查看进度`
             : `发现 WinDeck 新版本 ${updatePill.tag} · 点击查看更新说明`}
@@ -292,7 +293,7 @@
         {#if updatePill.ready}
           <RotateCcw size={11.5} class="shrink-0" />
           <span class="font-mono">{updatePill.tag}</span>
-          <span class="hidden xl:inline">可重启更新</span>
+          <span class="hidden xl:inline">{updatePill.direct ? '可重启更新' : '查看更新方式'}</span>
         {:else if updatePill.downloading}
           <RefreshCw size={11} class="shrink-0 animate-spin" />
           <span class="hidden xl:inline">预下载</span>

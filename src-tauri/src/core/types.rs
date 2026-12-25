@@ -2468,6 +2468,18 @@ pub struct UpdateCheckResult {
     pub recommended_asset_name: Option<String>,
 }
 
+/// Session-only, never restored from a previous process's staged metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateAccess {
+    Direct,
+    SwitchToStandard,
+    Manual,
+    Policy,
+    ReadOnly,
+    LaunchFailed,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateDownloadStatus {
@@ -2485,6 +2497,7 @@ pub struct UpdateDownloadStatus {
     pub sha256_expected: Option<String>,
     pub saved_path: Option<String>,
     pub error: Option<String>,
+    pub access: UpdateAccess,
     pub can_apply: bool,
     pub apply_mode: Option<String>,
 }

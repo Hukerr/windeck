@@ -11,7 +11,7 @@ use subtle::ConstantTimeEq;
 use crate::core::error::{AppError, AppResult};
 use crate::core::store::Store;
 use crate::core::types::{
-    ReleaseAssetInfo, StagedUpdateMeta, UpdateCheckResult, UpdateDownloadStatus,
+    ReleaseAssetInfo, StagedUpdateMeta, UpdateAccess, UpdateCheckResult, UpdateDownloadStatus,
     UpdateOverviewStatus, UpdateReminderState,
 };
 
@@ -171,6 +171,45 @@ fn save_reminder_state(store: &Store, state: &UpdateReminderState) -> AppResult<
     store.set_kv(UPDATE_REMINDER_KV_KEY, &raw)
 }
 
+fn access_for(
+    elevated: Option<bool>,
+    already_reopened: bool,
+    linked: impl FnOnce() -> bool,
+) -> UpdateAccess {
+    match elevated {
+        Some(false) => UpdateAccess::Direct,
+        // A compatibility rule can force every launch back into administrator mode.
+        Some(true) if !already_reopened && linked() => UpdateAccess::SwitchToStandard,
+        _ => UpdateAccess::Manual,
+    }
+}
+
+fn current_access() -> UpdateAccess {
+    #[cfg(windows)]
+    {
+        access_for(
+            crate::core::system_info::current_process_elevation(),
+            std::env::args_os().any(|s| s == "--update-reopen"),
+            crate::core::win_util::can_reopen_for_update,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        UpdateAccess::Manual
+    }
+}
+
+impl UpdateDownloadStatus {
+    fn is_verified_package(&self) -> bool {
+        self.phase == "ready" && self.sha256_verified
+    }
+
+    fn set_access(&mut self, access: UpdateAccess) {
+        self.access = access;
+        self.can_apply = self.is_verified_package() && access == UpdateAccess::Direct;
+    }
+}
+
 fn idle_download_status() -> UpdateDownloadStatus {
     UpdateDownloadStatus {
         phase: "idle".into(),
@@ -185,6 +224,7 @@ fn idle_download_status() -> UpdateDownloadStatus {
         sha256_expected: None,
         saved_path: None,
         error: None,
+        access: current_access(),
         can_apply: false,
         apply_mode: None,
     }
@@ -663,7 +703,6 @@ pub fn validate_pe_header_bytes(
     Ok(())
 }
 
-#[cfg(windows)]
 fn validate_pe_file(path: &Path, allow_x86_nsis: bool) -> AppResult<()> {
     use std::io::Read;
     let mut f =
@@ -1428,10 +1467,9 @@ pub fn build_update_overview(
     let is_skipped = latest_tag.is_some() && state.skipped_tag.as_deref() == latest_tag;
     let has_available_update = latest_newer && !is_skipped;
 
+    // Already downloaded and verified does not imply the process can install.
     let is_staged_ready = has_available_update
-        && download.phase == "ready"
-        && download.can_apply
-        && download.sha256_verified
+        && download.is_verified_package()
         && download.tag.as_deref() == latest_tag;
 
     let is_snoozed = latest_tag.is_some()
@@ -1471,7 +1509,9 @@ fn is_path_inside_updates_dir(saved: &Path, data_dir: Option<&Path>) -> bool {
     let Ok(canon_saved) = fs::canonicalize(saved) else {
         return false;
     };
-    canon_saved.starts_with(&canon_updates)
+    saved.file_name().is_some_and(|name| {
+        saved == dir.join("updates").join(name) && canon_saved == canon_updates.join(name)
+    })
 }
 
 fn hydrate_and_build_overview(
@@ -1508,8 +1548,15 @@ fn hydrate_and_build_overview(
             || staged.sha256_actual.as_deref().is_some_and(held_digest);
         let verified_ok = !held
             && staged.sha256_verified
-            && staged.sha256_actual.as_deref().zip(staged.sha256_expected.as_deref())
+            && staged
+                .sha256_actual
+                .as_deref()
+                .zip(staged.sha256_expected.as_deref())
                 .is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected))
+            && matches!(
+                (staged.asset_kind.as_str(), staged.apply_mode.as_str()),
+                ("installer", "nsis") | ("portable", "portable")
+            )
             && strip_tag_v(&staged.tag) == staged.version
             && check_package(&staged.tag, &staged.asset_name, "0.0.0").is_ok()
             && staged.asset_kind == classify_asset_kind(&staged.asset_name)
@@ -1531,6 +1578,7 @@ fn hydrate_and_build_overview(
                 "fetching_checksum" | "downloading" | "verifying"
             );
             if !active && (dl.phase == "idle" || dl.tag.as_deref() != Some(staged.tag.as_str())) {
+                let access = current_access();
                 *dl = UpdateDownloadStatus {
                     phase: "ready".into(),
                     tag: Some(staged.tag.clone()),
@@ -1544,7 +1592,8 @@ fn hydrate_and_build_overview(
                     sha256_expected: staged.sha256_expected.clone(),
                     saved_path: Some(staged.saved_path.clone()),
                     error: None,
-                    can_apply: true,
+                    access,
+                    can_apply: access == UpdateAccess::Direct,
                     apply_mode: Some(staged.apply_mode.clone()),
                 };
             }
@@ -1837,6 +1886,7 @@ pub fn start_update_download(
         sha256_expected: None,
         saved_path: None,
         error: None,
+        access: current_access(),
         can_apply: false,
         apply_mode: Some(apply_mode.clone()),
     };
@@ -2128,19 +2178,9 @@ fn run_download_worker(
     cleanup_other_update_exes(&updates_dir, &file_name);
 
     let saved_path_str = final_path.to_string_lossy().into_owned();
-    {
-        let mut st = dl_state().lock();
-        st.phase = "ready".into();
-        st.downloaded_bytes = downloaded;
-        st.total_bytes = downloaded;
-        st.speed_bytes_per_sec = 0;
-        st.sha256_verified = verified;
-        st.sha256_actual = Some(actual_sha.clone());
-        st.saved_path = Some(saved_path_str.clone());
-        st.error = None;
-        st.can_apply = true;
-    }
-
+    // A standard-user restart can only resume a package that this exact
+    // installation will hydrate from the shared cache. Save before advertising it.
+    let mut resumable = false;
     if let Some(ref s) = store {
         let ver = strip_tag_v(&tag).to_string();
         if compare_versions(current_app_version(), &ver) > 0 {
@@ -2151,17 +2191,36 @@ fn run_download_worker(
                 asset_name: file_name.clone(),
                 asset_kind: asset_kind.clone(),
                 apply_mode: apply_mode.clone(),
-                saved_path: saved_path_str,
+                saved_path: saved_path_str.clone(),
                 total_bytes: downloaded,
                 sha256_verified: verified,
-                sha256_actual: Some(actual_sha),
+                sha256_actual: Some(actual_sha.clone()),
                 sha256_expected: Some(expected_sha),
                 staged_at_ts: Utc::now().timestamp(),
             });
-            let _ = save_reminder_state(s, &rem);
+            resumable = save_reminder_state(s, &rem).is_ok() && apply_mode == detect_install_mode();
         }
-        notify_store(&store);
     }
+    {
+        let mut st = dl_state().lock();
+        if DOWNLOAD_GEN.load(Ordering::Relaxed) != my_gen {
+            return;
+        }
+        st.phase = "ready".into();
+        st.downloaded_bytes = downloaded;
+        st.total_bytes = downloaded;
+        st.speed_bytes_per_sec = 0;
+        st.sha256_verified = verified;
+        st.sha256_actual = Some(actual_sha);
+        st.saved_path = Some(saved_path_str);
+        st.error = None;
+        let access = match current_access() {
+            UpdateAccess::SwitchToStandard if !resumable => UpdateAccess::Manual,
+            access => access,
+        };
+        st.set_access(access);
+    }
+    notify_store(&store);
 }
 
 // ---------------------------------------------------------------------------
@@ -2333,8 +2392,8 @@ try {{
 fn check_update_privileges(elevated: Option<bool>) -> AppResult<()> {
     match elevated {
         Some(false) => Ok(()),
-        Some(true) => Err(AppError::InvalidInput(
-            "请先退出 WinDeck，以普通权限重新打开后再更新".into(),
+        Some(true) => Err(AppError::System(
+            "管理员模式下不能执行更新脚本，请在软件设置中选择更新方式".into(),
         )),
         None => Err(AppError::System(
             "无法确认 WinDeck 的运行权限，已停止更新".into(),
@@ -2391,79 +2450,207 @@ fn apply_once(busy: &AtomicBool, launch: impl FnOnce() -> AppResult<String>) -> 
     result
 }
 
-pub fn launch_downloaded_update(data_dir: &Path) -> AppResult<String> {
-    apply_once(&APPLY_IN_FLIGHT, || launch_update_helper(data_dir))
+/// A validated local package can also be shown in Explorer. Both routes must
+/// recheck the same file, including after restoring metadata from SQLite.
+struct VerifiedUpdate {
+    path: PathBuf,
+    sha256: String,
+    installer: bool,
+    len: u64,
 }
 
-fn launch_update_helper(data_dir: &Path) -> AppResult<String> {
+fn verify_staged(data_dir: &Path, snapshot: &UpdateDownloadStatus) -> AppResult<VerifiedUpdate> {
+    if !snapshot.is_verified_package() {
+        return Err(AppError::InvalidInput(
+            "请先下载更新包并完成官方 SHA-256 校验".into(),
+        ));
+    }
+    let expected = snapshot
+        .sha256_expected
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| AppError::System("更新包缺少官方 SHA256SUMS.txt 校验值".into()))?;
+    if held_digest(expected) {
+        return Err(AppError::InvalidInput(HELD_RELEASE.into()));
+    }
+    let name = snapshot.asset_name.as_deref().unwrap_or_default();
+    check_package(
+        snapshot.tag.as_deref().unwrap_or_default(),
+        name,
+        current_app_version(),
+    )?;
+    let saved = snapshot
+        .saved_path
+        .as_deref()
+        .ok_or_else(|| AppError::NotFound("找不到更新文件路径".into()))?;
+    let path = data_dir.join("updates").join(name);
+    let root = fs::canonicalize(data_dir.join("updates"))
+        .map_err(|e| AppError::NotFound(format!("更新目录不存在: {e}")))?;
+    let canonical = fs::canonicalize(&path)
+        .map_err(|e| AppError::NotFound(format!("更新文件不存在或已被移除: {e}")))?;
+    let installer = classify_asset_kind(name) == "installer";
+    if path != Path::new(saved)
+        || canonical != root.join(name)
+        || snapshot.asset_kind.as_deref() != Some(classify_asset_kind(name))
+        || snapshot.apply_mode.as_deref() != Some(if installer { "nsis" } else { "portable" })
+    {
+        return Err(AppError::InvalidInput(
+            "更新文件路径或类型不符，请重新下载".into(),
+        ));
+    }
+
+    validate_pe_file(&path, installer)?;
+    let sha256 = sha256_file_hex(&path)?;
+    if !hashes_equal_ct(expected, &sha256) {
+        return Err(AppError::System(
+            "更新包的 SHA-256 校验不一致，请重新下载".into(),
+        ));
+    }
+    let len = fs::metadata(&path)
+        .map_err(|e| AppError::System(format!("无法读取更新文件大小: {e}")))?
+        .len();
+    Ok(VerifiedUpdate {
+        path,
+        sha256,
+        installer,
+        len,
+    })
+}
+
+// A second copy of WinDeck can share this cache. Do not close the current
+// process if the standard-user copy would no longer find the same package.
+fn can_resume_after_switch(
+    staged: Option<&StagedUpdateMeta>,
+    snapshot: &UpdateDownloadStatus,
+    install_mode: &str,
+) -> bool {
+    staged.is_some_and(|item| {
+        item.sha256_verified
+            && item.apply_mode == install_mode
+            && Some(&item.tag) == snapshot.tag.as_ref()
+            && strip_tag_v(&item.tag) == item.version
+            && Some(&item.saved_path) == snapshot.saved_path.as_ref()
+            && Some(&item.asset_name) == snapshot.asset_name.as_ref()
+            && Some(&item.asset_kind) == snapshot.asset_kind.as_ref()
+            && Some(&item.apply_mode) == snapshot.apply_mode.as_ref()
+            && item.sha256_expected == snapshot.sha256_expected
+            && item.sha256_actual == snapshot.sha256_actual
+    })
+}
+
+fn forget_invalid_download(store: &Store, live: &mut UpdateDownloadStatus) {
+    // Leave the file alone. Forget only matching metadata so an invalid
+    // download cannot stay "ready" after a restart.
+    live.phase = "failed".into();
+    live.sha256_verified = false;
+    live.can_apply = false;
+    live.error = Some("更新包已移动或未通过复核，请重新下载".into());
+    let mut state = load_reminder_state(store);
+    if state.staged_update.as_ref().is_some_and(|staged| {
+        Some(&staged.saved_path) == live.saved_path.as_ref()
+            && staged.sha256_expected == live.sha256_expected
+    }) {
+        state.staged_update = None;
+        let _ = save_reminder_state(store, &state);
+    }
+}
+
+fn verified_download(
+    store: &Store,
+    data_dir: &Path,
+) -> AppResult<(UpdateDownloadStatus, VerifiedUpdate)> {
+    let generation = DOWNLOAD_GEN.load(Ordering::SeqCst);
+    let snapshot = get_update_download_status();
+    let result = verify_staged(data_dir, &snapshot);
+    let mut live = dl_state().lock();
+    if DOWNLOAD_GEN.load(Ordering::SeqCst) != generation
+        || snapshot.saved_path != live.saved_path
+        || snapshot.sha256_expected != live.sha256_expected
+        || snapshot.phase != live.phase
+    {
+        return Err(AppError::System("更新包已变更，请重新确认".into()));
+    }
+    if result.is_err() && snapshot.is_verified_package() {
+        forget_invalid_download(store, &mut live);
+    }
+    result.map(|package| (snapshot, package))
+}
+
+pub fn reveal_downloaded_update(store: &Store, data_dir: &Path) -> AppResult<()> {
+    let (_, package) = verified_download(store, data_dir).inspect_err(|_| {
+        emit_update_state(&get_update_overview(store, Some(data_dir)));
+    })?;
+    crate::core::win_util::reveal_literal_path(&package.path)
+}
+
+// Only a verified exit handoff can keep APPLY_IN_FLIGHT set. Remember a
+// recoverable block for this download so all three entry points offer help.
+fn manual_update(access: UpdateAccess) -> AppError {
+    dl_state().lock().set_access(access);
+    AppError::System("无法自动更新。更新包已保留，请在软件设置中查看手动更新步骤。".into())
+}
+
+pub fn launch_downloaded_update(
+    store: &Store,
+    data_dir: &Path,
+    switch_to_standard: bool,
+) -> AppResult<String> {
+    let result = apply_once(&APPLY_IN_FLIGHT, || {
+        launch_update_helper(store, data_dir, switch_to_standard)
+    });
+    if result.is_err() {
+        emit_update_state(&get_update_overview(store, Some(data_dir)));
+    }
+    result
+}
+
+fn launch_update_helper(
+    store: &Store,
+    data_dir: &Path,
+    switch_to_standard: bool,
+) -> AppResult<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-        let snapshot = dl_state().lock().clone();
-        if snapshot.phase != "ready" || !snapshot.can_apply || !snapshot.sha256_verified {
-            return Err(AppError::InvalidInput(
-                "尚未完成更新包下载与官方 SHA-256 校验，已拒绝安装，请先重新下载更新".into(),
-            ));
+        let (snapshot, package) = verified_download(store, data_dir)?;
+        if switch_to_standard {
+            if snapshot.access != UpdateAccess::SwitchToStandard
+                || current_access() != UpdateAccess::SwitchToStandard
+                || !can_resume_after_switch(
+                    load_reminder_state(store).staged_update.as_ref(),
+                    &snapshot,
+                    detect_install_mode(),
+                )
+            {
+                return Err(manual_update(UpdateAccess::Manual));
+            }
+            crate::core::win_util::reopen_for_update()
+                .map_err(|_| manual_update(UpdateAccess::Manual))?;
+            return Ok("正在以普通权限打开更新页，请确认后安装。".into());
         }
-        let exp_sha = snapshot
-            .sha256_expected
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-            .ok_or_else(|| {
-                AppError::System("更新包缺少官方 SHA256SUMS.txt 校验值，已拒绝安装".into())
-            })?;
-        if held_digest(exp_sha) {
-            return Err(AppError::InvalidInput(HELD_RELEASE.into()));
-        }
-        let name = snapshot.asset_name.as_deref().unwrap_or_default();
-        check_package(
-            snapshot.tag.as_deref().unwrap_or_default(),
-            name,
-            current_app_version(),
-        )?;
-        let saved_str = snapshot
-            .saved_path
-            .as_deref()
-            .ok_or_else(|| AppError::NotFound("找不到已下载的更新文件路径".into()))?;
-        let saved_path = PathBuf::from(saved_str);
-        let updates_dir = data_dir.join("updates");
 
-        let canon_updates = fs::canonicalize(&updates_dir)
-            .map_err(|e| AppError::NotFound(format!("更新目录不存在: {e}")))?;
-        let canon_saved = fs::canonicalize(&saved_path)
-            .map_err(|e| AppError::NotFound(format!("更新文件不存在或已被移除: {e}")))?;
-        if canon_saved != canon_updates.join(name)
-            || snapshot.asset_kind.as_deref() != Some(classify_asset_kind(name))
-        {
-            return Err(AppError::InvalidInput("非法的更新文件路径".into()));
+        // Only the standard process may write or launch an update script.
+        if !snapshot.can_apply || snapshot.access != UpdateAccess::Direct {
+            return Err(AppError::System("请在软件设置中选择可用的更新方式".into()));
         }
+        check_update_privileges(crate::core::system_info::current_process_elevation())
+            .map_err(|_| manual_update(UpdateAccess::Manual))?;
+        ensure_update_script_allowed().map_err(|_| manual_update(UpdateAccess::Policy))?;
 
         let pid = std::process::id();
-        let asset_kind = snapshot.asset_kind.as_deref().unwrap_or("portable");
-        let is_installer = asset_kind == "installer";
-
-        // Re-verify PE32/PE32+ headers and official SHA-256 right before applying to guard
-        // against on-disk tampering.
-        validate_pe_file(&saved_path, is_installer)?;
-        let now_sha = sha256_file_hex(&saved_path)?;
-        if !hashes_equal_ct(exp_sha, &now_sha) {
-            return Err(AppError::System(
-                "应用更新前二次 SHA-256 校验不一致，已取消安装，请重新下载".into(),
-            ));
-        }
-        let saved_len = fs::metadata(&saved_path)
-            .map_err(|e| AppError::System(format!("无法读取更新文件大小: {e}")))?
-            .len();
-
-        // A script in per-user storage must never run with administrator rights.
-        check_update_privileges(crate::core::system_info::current_process_elevation())?;
-        ensure_update_script_allowed()?;
-        let (script_path, script_body, message) = if is_installer {
+        let updates_dir = data_dir.join("updates");
+        let saved_path = package.path;
+        let exp_sha = &package.sha256;
+        let saved_len = package.len;
+        let (script_path, script_body, message) = if package.installer {
             let sp = updates_dir.join(format!("apply-nsis-{pid}.ps1"));
             let dir = nsis_install_dir();
+            if dir.as_deref().is_some_and(|d| !is_dir_writable(d)) {
+                return Err(manual_update(UpdateAccess::ReadOnly));
+            }
             let body = build_nsis_apply_script(
                 pid,
                 &saved_path.to_string_lossy(),
@@ -2483,9 +2670,7 @@ fn launch_update_helper(data_dir: &Path) -> AppResult<String> {
                 .parent()
                 .ok_or_else(|| AppError::System("无法确定当前程序所在目录".into()))?;
             if !is_dir_writable(target_dir) {
-                return Err(AppError::InvalidInput(
-                    "便携版目录不可写，已停止更新。请使用当前用户有写入权限的目录。".into(),
-                ));
+                return Err(manual_update(UpdateAccess::ReadOnly));
             }
             let sp = updates_dir.join(format!("apply-update-{pid}.ps1"));
             let body = build_portable_apply_script(
@@ -2507,23 +2692,23 @@ fn launch_update_helper(data_dir: &Path) -> AppResult<String> {
         bom_bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
         bom_bytes.extend_from_slice(script_body.as_bytes());
         crate::core::win_util::atomic_write_bytes(&script_path, &bom_bytes)
-            .map_err(|e| AppError::System(format!("写入更新脚本失败: {e}")))?;
+            .map_err(|_| manual_update(UpdateAccess::LaunchFailed))?;
 
         let ps_exe = crate::core::win_util::resolve_powershell_exe();
         let script_str = script_path.to_string_lossy().into_owned();
         let mut cmd = std::process::Command::new(&ps_exe);
         cmd.args(["-NoProfile", "-NonInteractive", "-File", &script_str]);
         cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd.spawn().map_err(|e| {
+        cmd.spawn().map_err(|_| {
             let _ = fs::remove_file(&script_path);
-            AppError::System(format!("启动更新替换脚本失败: {e}"))
+            manual_update(UpdateAccess::LaunchFailed)
         })?;
 
         Ok(message)
     }
     #[cfg(not(windows))]
     {
-        let _ = data_dir;
+        let _ = (store, data_dir, switch_to_standard);
         Err(AppError::System("仅支持 Windows".into()))
     }
 }
@@ -2839,6 +3024,110 @@ mod tests {
     }
 
     #[test]
+    fn elevated_update_can_switch_once_but_cannot_run_a_script() {
+        use UpdateAccess::*;
+        assert_eq!(access_for(Some(true), false, || true), SwitchToStandard);
+        assert_eq!(access_for(Some(true), false, || false), Manual);
+        assert_eq!(access_for(Some(true), true, || panic!("loop")), Manual);
+        assert_eq!(access_for(None, false, || panic!("unknown token")), Manual);
+        for reopened in [false, true] {
+            assert_eq!(
+                access_for(Some(false), reopened, || panic!("standard")),
+                Direct
+            );
+        }
+        assert_eq!(
+            serde_json::to_string(&SwitchToStandard).unwrap(),
+            "\"switchToStandard\""
+        );
+    }
+
+    #[test]
+    fn recheck_rejects_wrong_mode_path_missing_or_changed_file() {
+        // Local inert headers exercise the production verifier without starting
+        // a shell or the updater and without mutating process-global state.
+        let store = Store::open_in_memory().unwrap();
+        let root = std::env::temp_dir().join(format!("WinDeck 复核 {}", uuid::Uuid::new_v4()));
+        let dir = root.join("updates");
+        fs::create_dir_all(&dir).unwrap();
+        let mut bytes = vec![0u8; 65536];
+        bytes[..2].copy_from_slice(b"MZ");
+        bytes[0x3c] = 0x80;
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        bytes[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+        bytes[0x98..0x9a].copy_from_slice(&0x020bu16.to_le_bytes());
+        for (kind, suffix, mode) in [
+            ("installer", "setup", "nsis"),
+            ("portable", "portable", "portable"),
+        ] {
+            let name = format!("WinDeck-99.0.0-x64-{suffix}.exe");
+            let path = dir.join(&name);
+            fs::write(&path, &bytes).unwrap();
+            let hash = sha256_file_hex(&path).unwrap();
+            let mut dl = UpdateDownloadStatus {
+                phase: "ready".into(),
+                tag: Some("v99.0.0".into()),
+                asset_name: Some(name),
+                asset_kind: Some(kind.into()),
+                apply_mode: Some(mode.into()),
+                sha256_verified: true,
+                sha256_expected: Some(hash.clone()),
+                sha256_actual: Some(hash.clone()),
+                saved_path: Some(path.to_string_lossy().into_owned()),
+                ..idle_download_status()
+            };
+            dl.set_access(UpdateAccess::Manual);
+            let package = verify_staged(&root, &dl).unwrap();
+            assert_eq!(package.installer, kind == "installer");
+            assert_eq!(package.path, path);
+            assert!(!dl.can_apply);
+
+            let mut wrong = dl.clone();
+            wrong.apply_mode = None;
+            assert!(verify_staged(&root, &wrong).is_err());
+            wrong = dl.clone();
+            wrong.saved_path = Some(dir.join("other.exe").to_string_lossy().into_owned());
+            assert!(verify_staged(&root, &wrong).is_err());
+            let mut changed = bytes.clone();
+            changed[510] = 1;
+            fs::write(&path, &changed).unwrap();
+            assert!(verify_staged(&root, &dl).is_err());
+            let staged = StagedUpdateMeta {
+                tag: "v99.0.0".into(),
+                version: "99.0.0".into(),
+                asset_name: dl.asset_name.clone().unwrap(),
+                asset_kind: kind.into(),
+                apply_mode: mode.into(),
+                saved_path: dl.saved_path.clone().unwrap(),
+                total_bytes: bytes.len() as u64,
+                sha256_verified: true,
+                sha256_actual: Some(hash.clone()),
+                sha256_expected: Some(hash),
+                staged_at_ts: 0,
+            };
+            assert!(can_resume_after_switch(Some(&staged), &dl, mode));
+            assert!(!can_resume_after_switch(Some(&staged), &wrong, mode));
+            assert!(!can_resume_after_switch(Some(&staged), &dl, "other"));
+            assert!(!can_resume_after_switch(None, &dl, mode));
+            let state = UpdateReminderState {
+                staged_update: Some(staged),
+                ..Default::default()
+            };
+            save_reminder_state(&store, &state).unwrap();
+            forget_invalid_download(&store, &mut wrong);
+            assert!(load_reminder_state(&store).staged_update.is_some());
+            let mut invalid = dl.clone();
+            forget_invalid_download(&store, &mut invalid);
+            assert!(load_reminder_state(&store).staged_update.is_none());
+            assert!(!invalid.is_verified_package() && !invalid.can_apply);
+            assert_eq!(fs::read(&path).unwrap(), changed);
+            fs::remove_file(&path).unwrap();
+            assert!(verify_staged(&root, &dl).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn update_requires_confirmed_standard_privileges() {
         assert!(check_update_privileges(None).is_err());
         assert!(check_update_privileges(Some(true)).is_err());
@@ -3109,6 +3398,21 @@ mod tests {
         };
         let ov6 = build_update_overview(&st, &ready_dl, "0.1.14", "portable", 1_700_500_000, false);
         assert!(ov6.is_staged_ready);
+        for access in [
+            UpdateAccess::SwitchToStandard,
+            UpdateAccess::Manual,
+            UpdateAccess::Policy,
+            UpdateAccess::ReadOnly,
+            UpdateAccess::LaunchFailed,
+        ] {
+            let mut blocked = ready_dl.clone();
+            blocked.set_access(access);
+            let ov =
+                build_update_overview(&st, &blocked, "0.1.14", "portable", 1_700_500_000, false);
+            assert!(ov.is_staged_ready && !ov.download.can_apply);
+            blocked.set_access(UpdateAccess::Direct);
+            assert!(blocked.can_apply);
+        }
 
         let ov7 = build_update_overview(&st, &ready_dl, "0.9.1", "portable", 1_700_500_000, false);
         assert!(!ov7.has_available_update);

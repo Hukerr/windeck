@@ -157,6 +157,18 @@ fn ensure_token_launch_allowed(current: HANDLE) -> windows::core::Result<()> {
     Ok(())
 }
 
+// Updating must stay in the same profile. Only use the current account's
+// UAC-linked standard token. Never borrow Explorer's user or manufacture a
+// restricted administrator token for this handoff.
+pub(super) fn update_launcher() -> Option<Launcher> {
+    let current = open_token(unsafe { GetCurrentProcess() }, TOKEN_QUERY).ok()?;
+    ensure_token_launch_allowed(*current).ok()?;
+    let linked = linked_primary(*current).ok()?;
+    is_standard_user(*linked)
+        .ok()?
+        .then_some(Launcher::Standard(linked))
+}
+
 pub(super) enum Launcher {
     Inherit,
     Standard(Owned<HANDLE>),
