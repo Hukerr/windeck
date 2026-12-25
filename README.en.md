@@ -311,7 +311,7 @@ The local city index is checked against [2025 administrative codes](https://gith
 
 Weather data by [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The widget rounds temperatures to whole degrees Celsius and illustrates the forecast with pixel art. The free API is for non-commercial use under the [service terms](https://open-meteo.com/en/terms).
 
-## Storage & cache cleanup (source build)
+## Storage & cache cleanup (v0.2.1 and later)
 
 Open **Performance & Cleanup → Storage & cache cleanup** and select a fixed local drive. You can also press **Ctrl + K** and search for “disk full” or “cache cleanup”.
 

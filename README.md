@@ -311,7 +311,7 @@
 
 气温和天气来自 [Open-Meteo](https://open-meteo.com/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)），温度取整为摄氏度，湖景根据预报绘制。免费接口适用于非商业用途，详见[服务条款](https://open-meteo.com/en/terms)。
 
-## 磁盘空间与缓存清理（源码版）
+## 磁盘空间与缓存清理（v0.2.1 起）
 
 在 **性能与清理 → 磁盘空间与缓存清理** 选择要查看的本地固定磁盘。也可以按 **Ctrl + K** 搜索「空间都去哪了」或「哪些能删」。
 
