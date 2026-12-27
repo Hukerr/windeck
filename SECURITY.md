@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.3, v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
+Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.4, v0.2.3, v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
 
 ## Defender report
 
@@ -19,6 +19,10 @@ The cause is unresolved. Matching hashes establish file identity only. [SmartScr
 - **用户处理**　请勿安装或升级到 v0.1.34，保留隔离，不要关闭防护或添加排除项。若已运行，请更新安全情报并进行完整扫描。打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，记录威胁名、受影响的文件名、版本及检测时间。分享截图前遮住用户名和完整路径。
 - **If affected** — Do not install or upgrade to v0.1.34. Keep the file quarantined and protection enabled. Avoid exclusions. If you ran it, update security intelligence and run a full scan. In Windows Security, open **Virus & threat protection → Protection history**. Record the detection name, affected filename, version and time. Redact usernames and private paths.
 - **Maintainers** — Pause distribution while reviewing the affected build. Check the source, dependencies, signing status and provenance. Recheck the final installer, its extracted program and the portable file before distribution. Preserve the original detection record.
+
+### Release checks for v0.2.4
+
+On 2026-12-27, Microsoft Defender (security intelligence 1.467.189.0) reported no threats in the [WinDeck v0.2.4 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.4) or the extracted application from [build 52063143677](https://github.com/Hukerr/windeck/actions/runs/52063143677). The extracted `windeck.exe` had SHA-256 `c5dae5c35f683a7f03af5ea31c9c89fb0ff27ca5832dd4634a6facec1fdc88e5`. The scan covers only these WinDeck files at that time. Downloads from third-party sites are outside its scope.
 
 ### Release checks for v0.2.3
 
@@ -48,6 +52,8 @@ On 2026-12-25, Microsoft Defender (security intelligence 1.467.152.0) reported n
 
 - **Zero Telemetry & Zero Analytics**: WinDeck does not collect usage statistics, crash telemetry, or advertising identifiers.
 - **Update checks** contact GitHub Releases over HTTPS by default after the main window opens, at most once per selected interval. Disable automatic checks in Settings to use manual checks only. Version 0.2.0 requires a new opt-in for background downloads because older builds saved the same value for a default and a deliberate choice. Downloading alone does not start installation.
+- **HMCL runtime checks** run locally when the optional launcher panel opens or you recheck it. WinDeck reads Java metadata from common installation directories, environment variables and registry entries, checks the Windows architecture, available space on the Downloads drive and physical RAM, and shows the results in that panel. It does not run Java, install dependencies or upload the inventory. The Java link opens Eclipse Adoptium in the system browser on request.
+- **HMCL launcher downloads** require an explicit click. Opening the panel makes no request. WinDeck reads the stable Windows release and its SHA-256 from `hmcl.huangyuhui.net` and accepts only HTTPS links to the HMCL project and its distribution hosts on Glavo, CNB and GitHub. The app checks the executable header and SHA-256, marks the file as an Internet download and saves it to the local Downloads folder without replacing an existing file. WinDeck never runs the launcher or adds it to its own updates.
 - **Optional services** include the public IP monitor and cloud link and file checks. A VirusTotal file lookup sends the file hash. A cloud link check sends the submitted URL to the configured services.
 - **Weather city lookup** runs only when you choose **Add & locate**, **Locate my city** or **Locate again**. The first-run invitation and **Add offline** make no location request. A lookup connects to `myip.ipip.net/json` over HTTPS, then to `api-ipv4.ip.sb/geoip` if the first result is unusable. Each contacted provider sees your public IP. The native weather command discards the IP and passes only city, region, country and optional approximate coordinates to the widget. There is no periodic location tracking.
 - **Pixel Weather** draws city scenes locally. Typing matches a local city index. Submitting a search sends the query to `geocoding-api.open-meteo.com`. The dashboard layout stores up to eight cities locally, including names, regions, coordinates and the active selection. The dashboard card and floating window request current estimates and hourly forecasts from `api.open-meteo.com` using the selected city’s coordinates, normally refreshing every 15 minutes while visible. Each window caches recently viewed forecasts in memory. A pinned weather window can stay active when WinDeck is in the tray. Its open state and position are saved locally. No device geolocation is requested. Clear all cities or remove the widget to stop requests.
