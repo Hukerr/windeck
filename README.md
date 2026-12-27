@@ -219,7 +219,7 @@ pnpm tauri dev
 ```powershell
 pnpm check
 pnpm build
-node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs
+node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs
 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 pwsh -NoProfile -File ./tests/windows-release.test.ps1
 ```

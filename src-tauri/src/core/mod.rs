@@ -16,6 +16,8 @@ pub mod error;
 pub mod float_ball;
 pub mod hardware;
 #[cfg(windows)]
+pub(crate) mod hmcl;
+#[cfg(windows)]
 pub mod input_method;
 pub mod ip_guard;
 pub mod link_inspector;

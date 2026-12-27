@@ -26,6 +26,7 @@
   import ModeToggle from '../components/ModeToggle.svelte';
   import WinDeckLogo from '../components/WinDeckLogo.svelte';
   import FloatBallCard from '../components/panels/FloatBallCard.svelte';
+  import HmclPanel from '../components/panels/HmclPanel.svelte';
   import { api, formatApiError } from '../lib/api';
   import { formatBytes, formatCountdown } from '../lib/format';
   import { appStore } from '../lib/stores/app.svelte';
@@ -64,7 +65,7 @@
   let lastNotifiedPhase = '';
 
   let currentVersion = $derived(
-    appStore.lastUpdateCheck?.currentVersion ?? appStore.overview?.appVersion ?? '0.2.3',
+    appStore.lastUpdateCheck?.currentVersion ?? appStore.overview?.appVersion ?? '0.2.4',
   );
   let installMode = $derived(
     appStore.lastUpdateCheck?.installMode ?? appStore.overview?.appInstallMode ?? 'portable',
@@ -1433,4 +1434,6 @@
       </button>
     </div>
   {/if}
+
+  <HmclPanel />
 </div>

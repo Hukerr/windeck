@@ -2,6 +2,8 @@
 //! space. They are never used as cleanup rules or converted to deletion paths.
 mod entries;
 mod prefetch;
+#[cfg(windows)]
+pub(crate) use entries::{local_root, skip_attr};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{

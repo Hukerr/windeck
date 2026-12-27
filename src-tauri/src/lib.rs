@@ -2141,6 +2141,14 @@ pub fn run() {
             get_memory_snapshot,
             find_file_locks,
             list_windows,
+            #[cfg(windows)]
+            crate::core::hmcl::environment::inspect_hmcl_environment,
+            #[cfg(windows)]
+            crate::core::hmcl::download_hmcl,
+            #[cfg(windows)]
+            crate::core::hmcl::cancel_hmcl,
+            #[cfg(windows)]
+            crate::core::hmcl::open_hmcl_site,
             list_external_tools,
             inspect_exe_meta,
             launch_external_tool,

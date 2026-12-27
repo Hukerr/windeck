@@ -72,7 +72,7 @@ fn ignored(m: &std::fs::Metadata) -> bool {
 }
 
 #[cfg(windows)]
-fn skip_attr(attr: u32) -> bool {
+pub(crate) fn skip_attr(attr: u32) -> bool {
     use windows::Win32::Storage::FileSystem::*;
     attr & (FILE_ATTRIBUTE_REPARSE_POINT
         | FILE_ATTRIBUTE_OFFLINE

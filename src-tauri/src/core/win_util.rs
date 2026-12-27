@@ -2160,12 +2160,13 @@ pub fn find_running_guard_processes(targets: &[String]) -> Vec<String> {
 /// Basic metadata extracted from a Windows PE executable's version resource.
 #[derive(Debug, Clone, Default)]
 pub struct ExeVersionInfo {
+    pub file_version: Option<String>,
     pub product_name: Option<String>,
     pub file_description: Option<String>,
     pub company_name: Option<String>,
 }
 
-/// Reads `ProductName`, `FileDescription`, and `CompanyName` from a local `.exe` via Win32 Version API.
+/// Reads the file version and publisher fields of a local executable via the Win32 Version API.
 pub fn read_exe_version_info(path: &str) -> ExeVersionInfo {
     #[cfg(windows)]
     {
@@ -2264,6 +2265,7 @@ pub fn read_exe_version_info(path: &str) -> ExeVersionInfo {
         };
 
         ExeVersionInfo {
+            file_version: query_str("FileVersion"),
             product_name: query_str("ProductName"),
             file_description: query_str("FileDescription"),
             company_name: query_str("CompanyName"),
@@ -2273,6 +2275,43 @@ pub fn read_exe_version_info(path: &str) -> ExeVersionInfo {
     {
         let _ = path;
         ExeVersionInfo::default()
+    }
+}
+
+/// Only call with a constant or a URL already checked against a product allowlist.
+pub(super) fn open_trusted_https(url: &str) -> AppResult<()> {
+    if !url.starts_with("https://") {
+        return Err(AppError::InvalidInput("仅支持 HTTPS 网页".into()));
+    }
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let verb_w = to_wide("open");
+        let url_w = to_wide(url);
+        let hinst = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(verb_w.as_ptr()),
+                PCWSTR(url_w.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        let code = hinst.0 as isize;
+        if code <= 32 {
+            return Err(AppError::System(format!(
+                "无法调用默认浏览器打开链接（ShellExecute 返回码 {code}）"
+            )));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err(AppError::System("仅支持 Windows".into()))
     }
 }
 

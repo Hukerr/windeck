@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import type { HmclEnvironment } from './hmcl-environment';
 import {
   cachedInvoke,
   clearAllCache,
@@ -129,6 +130,18 @@ export function formatApiError(err: unknown): string {
 const TTL_SHORT = 15_000;
 const TTL_MED = 45_000;
 const TTL_LONG = 180_000;
+
+export interface HmclProgress {
+  version: string;
+  bytes: number;
+  total: number | null;
+}
+
+export interface HmclFile {
+  path: string;
+  bytes: number;
+  sha256: string;
+}
 
 export const api = {
   clearCache: () => clearAllCache(),
@@ -331,6 +344,14 @@ export const api = {
   getMemorySnapshot: () => invoke<MemorySnapshot>('get_memory_snapshot'),
   findFileLocks: (path: string) => invoke<FileLockReport>('find_file_locks', { path }),
   listWindows: () => invoke<WindowManagerSnapshot>('list_windows'),
+  downloadHmcl: (update: (progress: HmclProgress) => void) => {
+    const onProgress = new Channel<HmclProgress>();
+    onProgress.onmessage = update;
+    return invoke<HmclFile>('download_hmcl', { onProgress });
+  },
+  cancelHmcl: () => invoke<void>('cancel_hmcl'),
+  openHmclSite: (java = false) => invoke<void>('open_hmcl_site', { java }),
+  inspectHmclEnvironment: () => invoke<HmclEnvironment>('inspect_hmcl_environment'),
   listExternalTools: () => invoke<ExternalToolEntry[]>('list_external_tools'),
   inspectExeMeta: (path: string) => invoke<ExeMetaPreview>('inspect_exe_meta', { path }),
   launchExternalTool: (id: string, forceAdmin?: boolean) =>

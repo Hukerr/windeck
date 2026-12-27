@@ -434,37 +434,7 @@ pub fn open_allowed_release_url(url: &str) -> AppResult<()> {
         ));
     }
 
-    #[cfg(windows)]
-    {
-        use crate::core::win_util::to_wide;
-        use windows::core::PCWSTR;
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-        let verb_w = to_wide("open");
-        let url_w = to_wide(trimmed);
-        let hinst = unsafe {
-            ShellExecuteW(
-                None,
-                PCWSTR(verb_w.as_ptr()),
-                PCWSTR(url_w.as_ptr()),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        let code = hinst.0 as isize;
-        if code <= 32 {
-            return Err(AppError::System(format!(
-                "无法调用默认浏览器打开链接（ShellExecute 返回码 {code}）"
-            )));
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        Err(AppError::System("仅支持 Windows".into()))
-    }
+    crate::core::win_util::open_trusted_https(trimmed)
 }
 
 // ---------------------------------------------------------------------------
@@ -703,7 +673,7 @@ pub fn validate_pe_header_bytes(
     Ok(())
 }
 
-fn validate_pe_file(path: &Path, allow_x86_nsis: bool) -> AppResult<()> {
+pub(super) fn validate_pe_file(path: &Path, allow_x86_nsis: bool) -> AppResult<()> {
     use std::io::Read;
     let mut f =
         fs::File::open(path).map_err(|e| AppError::System(format!("读取更新文件头失败: {e}")))?;
@@ -964,7 +934,7 @@ fn parse_github_release_json(
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
-mod winhttp_io {
+pub(super) mod winhttp_io {
     use std::ffi::c_void;
 
     use crate::core::error::{AppError, AppResult};
@@ -980,9 +950,7 @@ mod winhttp_io {
         WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
     };
 
-    use super::{
-        current_app_version, is_allowed_download_redirect_url, parse_https_url, MAX_REDIRECT_HOPS,
-    };
+    use super::{current_app_version, parse_https_url, MAX_REDIRECT_HOPS};
 
     struct HandleGuard(*mut c_void);
     impl Drop for HandleGuard {
@@ -1112,14 +1080,15 @@ mod winhttp_io {
         let h_req = HandleGuard(h_req_raw);
 
         // Disable automatic redirects on API/metadata fetches so captive portals or unexpected
-        // 3xx responses cannot silently redirect requests off `api.github.com`.
+        // 3xx responses cannot silently redirect requests off the metadata host.
         let disable_flag = WINHTTP_DISABLE_REDIRECTS.to_ne_bytes();
         unsafe {
-            let _ = WinHttpSetOption(
+            WinHttpSetOption(
                 Some(h_req.0),
                 WINHTTP_OPTION_DISABLE_FEATURE,
                 Some(&disable_flag),
-            );
+            )
+            .map_err(|_| AppError::System("无法关闭自动重定向，已停止请求".into()))?;
         }
 
         if !headers.is_empty() {
@@ -1196,9 +1165,10 @@ mod winhttp_io {
         Ok((status_code as u16, body))
     }
 
-    /// Streams an HTTPS GET download across validated GitHub release redirect hops.
+    /// The caller supplies a separate allowlist for each product, including the first hop.
     pub fn stream_download_checked<F>(
         initial_url: &str,
+        allowed: impl Fn(&str) -> bool,
         max_bytes: u64,
         on_start: impl FnOnce(Option<u64>),
         mut on_chunk: F,
@@ -1210,7 +1180,7 @@ mod winhttp_io {
         let mut current_url = initial_url.trim().to_string();
 
         for _hop in 0..=MAX_REDIRECT_HOPS {
-            if !is_allowed_download_redirect_url(&current_url) {
+            if !allowed(&current_url) {
                 return Err(AppError::InvalidInput(
                     "已拦截非官方白名单域名的下载重定向".into(),
                 ));
@@ -1249,11 +1219,12 @@ mod winhttp_io {
             // Disable automatic redirects so we can validate every redirect host against our allowlist.
             let disable_flag = WINHTTP_DISABLE_REDIRECTS.to_ne_bytes();
             unsafe {
-                let _ = WinHttpSetOption(
+                WinHttpSetOption(
                     Some(h_req.0),
                     WINHTTP_OPTION_DISABLE_FEATURE,
                     Some(&disable_flag),
-                );
+                )
+                .map_err(|_| AppError::System("无法关闭自动重定向，已停止请求".into()))?;
             }
 
             let headers_w: Vec<u16> = "Accept: */*\r\n".encode_utf16().collect();
@@ -2000,6 +1971,7 @@ fn run_download_worker(
     let mut sum_bytes = Vec::new();
     let sum_res = winhttp_io::stream_download_checked(
         &checksum_url,
+        is_allowed_download_redirect_url,
         MAX_CHECKSUM_BYTES as u64,
         |_| {},
         |chunk| {
@@ -2072,6 +2044,7 @@ fn run_download_worker(
 
     let dl_res = winhttp_io::stream_download_checked(
         &download_url,
+        is_allowed_download_redirect_url,
         MAX_ASSET_DOWNLOAD_BYTES,
         |content_len| {
             let total = content_len.unwrap_or(expected_size);
