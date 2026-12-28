@@ -344,7 +344,7 @@ fn spawn_worker(
         let _ = fs::remove_file(&token_file);
     };
 
-    let exe_path = std::env::current_exe().map_err(|e| {
+    let exe_path = crate::quietshift::entry().map_err(|e| {
         cleanup_token();
         AppError::System(format!("无法获取当前可执行文件路径: {e}"))
     })?;

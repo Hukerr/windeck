@@ -1144,7 +1144,7 @@ impl ActionHandler for ScheduleTaskCreateAction {
             .min(240) as u32;
         let force = input.get("force").and_then(Value::as_bool).unwrap_or(false);
 
-        let exe_path = std::env::current_exe()
+        let exe_path = crate::quietshift::entry()
             .map_err(|e| AppError::System(format!("无法获取自身路径: {e}")))?
             .to_string_lossy()
             .into_owned();

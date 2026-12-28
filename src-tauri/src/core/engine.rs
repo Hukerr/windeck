@@ -364,6 +364,11 @@ impl ActionEngine {
         self.store.save_settings(settings)
     }
 
+    pub fn transfer_busy(&self) -> bool {
+        self.exec_lock.try_lock().is_none() || self.pending_power.read().is_some()
+            || self.keep_awake_mode() != KeepAwakeMode::Off
+    }
+
     pub fn keep_awake_mode(&self) -> KeepAwakeMode {
         *self.keep_awake.read()
     }
@@ -696,6 +701,7 @@ impl ActionEngine {
 
     pub fn check_app_update(&self) -> AppResult<crate::core::types::UpdateCheckResult> {
         let data_dir = self.data_dir_path()?;
+        if crate::quietshift::managed(){return Err(AppError::System("QuietShift 已接管更新".into()))}
         crate::core::updater::check_latest_release_and_record(&self.store, &data_dir)
     }
 
@@ -705,6 +711,7 @@ impl ActionEngine {
     }
 
     pub fn trigger_auto_update_check(&self) -> crate::core::types::UpdateOverviewStatus {
+        if crate::quietshift::managed(){return self.get_update_overview()}
         match self.data_dir_path() {
             Ok(data_dir) => {
                 crate::core::updater::maybe_auto_check_and_predownload(&self.store, &data_dir)
@@ -764,6 +771,7 @@ impl ActionEngine {
         expected_size: Option<u64>,
     ) -> AppResult<crate::core::types::UpdateDownloadStatus> {
         let data_dir = self.data_dir_path()?;
+        if crate::quietshift::managed(){return Err(AppError::System("QuietShift 已接管更新".into()))}
         crate::core::updater::start_update_download(
             data_dir,
             Some(self.store.clone()),
@@ -789,6 +797,7 @@ impl ActionEngine {
 
     pub fn launch_downloaded_update(&self, switch_to_standard: bool) -> AppResult<String> {
         let data_dir = self.data_dir_path()?;
+        if crate::quietshift::managed(){return Err(AppError::System("QuietShift 已接管更新".into()))}
         crate::core::updater::launch_downloaded_update(&self.store, &data_dir, switch_to_standard)
     }
 

@@ -89,7 +89,7 @@ fn set_identity(hwnd: HWND, identifier: Option<&str>) -> windows::core::Result<(
         PKEY_AppUserModel_ID,
     ];
     if let Some(id) = identifier {
-        let Ok(exe) = std::env::current_exe() else {
+        let Ok(exe) = crate::quietshift::entry() else {
             return Ok(());
         };
         let command = format!("\"{}\"", exe.display());

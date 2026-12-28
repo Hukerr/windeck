@@ -1136,7 +1136,7 @@ pub(crate) fn can_reopen_for_update() -> bool {
 /// anything, even if another application can supply the same arguments.
 #[cfg(windows)]
 pub(crate) fn reopen_for_update() -> AppResult<()> {
-    let exe = std::env::current_exe()
+    let exe = crate::quietshift::entry()
         .map_err(|e| AppError::System(format!("无法获取当前程序路径: {e}")))?;
     let launcher = medium_il::update_launcher()
         .ok_or_else(|| AppError::System("无法切换到当前账号的普通权限".into()))?;
@@ -1390,7 +1390,7 @@ pub fn create_desktop_shortcut(
             FOLDERID_Desktop, IShellLinkW, SHGetKnownFolderPath, ShellLink, KNOWN_FOLDER_FLAG,
         };
 
-        let exe = std::env::current_exe()
+        let exe = crate::quietshift::entry()
             .map_err(|e| AppError::System(format!("无法获取当前程序路径: {e}")))?;
         let exe_str = exe.to_string_lossy().into_owned();
         let work_dir = exe

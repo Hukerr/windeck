@@ -1,6 +1,6 @@
 [package]
 name = "windeck"
-version = "0.2.5"
+version = "0.2.6"
 description = "Lightweight unified Windows 11 system control center"
 license = "MIT"
 repository = "https://github.com/Hukerr/windeck"
@@ -12,6 +12,10 @@ rust-version = "1.82"
 name = "windeck_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Only for isolated local cross-version acceptance runs. No production key or network feed.
+quietshift-local = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -21,7 +25,10 @@ tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+ed25519-dalek = { version = "=2.2.0", features = ["pkcs8"] }
+base64ct = { version = "1", features = ["alloc"] }
+sha2 = "0.10.9"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 getrandom = "0.2"
@@ -44,6 +51,8 @@ windows = { version = "0.58", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
+    "Win32_Security_WinTrust",
+    "Win32_System_Console",
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",

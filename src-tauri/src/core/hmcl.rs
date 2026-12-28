@@ -302,6 +302,7 @@ pub(crate) async fn download_hmcl(
 }
 
 async fn download_to(dir: PathBuf, on_progress: Channel<Progress>) -> Result<Saved> {
+    let _flight = crate::quietshift::Work::begin().map_err(|_|Failure::Save)?;
     let transfer = Transfer::start()?;
     tauri::async_runtime::spawn_blocking(move || {
         let dir = win_util::canonical_safe_path(dir.to_str().ok_or(Failure::Save)?, true)

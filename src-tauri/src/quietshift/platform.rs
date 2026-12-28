@@ -1,0 +1,122 @@
+use super::{err, image, require, Result};
+use crate::core::{system_info, win_util};
+use std::{
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+};
+use windows::{
+    core::{w, PCWSTR},
+    Win32::{
+        Foundation::HWND,
+        Security::WinTrust::*,
+        Storage::FileSystem::*,
+        System::{
+            Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+            Pipes::GetNamedPipeServerProcessId,
+        },
+        UI::WindowsAndMessaging::*,
+    },
+};
+
+pub fn standard() -> bool {
+    system_info::current_process_elevation() == Some(false)
+}
+
+fn wide(p: &Path) -> Vec<u16> {
+    p.as_os_str().encode_wide().chain(Some(0)).collect()
+}
+
+// Use Windows policy offline too. Do not let WinTrust fetch URLs at startup.
+pub fn authentic(path: &Path) -> bool {
+    let path = wide(path);
+    let mut file = WINTRUST_FILE_INFO {
+        cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: PCWSTR(path.as_ptr()),
+        ..Default::default()
+    };
+    let mut data = WINTRUST_DATA {
+        cbStruct: std::mem::size_of::<WINTRUST_DATA>() as u32,
+        dwUIChoice: WTD_UI_NONE,
+        dwUnionChoice: WTD_CHOICE_FILE,
+        Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
+        dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_DISABLE_MD2_MD4,
+        ..Default::default()
+    };
+    unsafe {
+        WinVerifyTrust(
+            HWND::default(),
+            &mut { WINTRUST_ACTION_GENERIC_VERIFY_V2 },
+            (&mut data as *mut WINTRUST_DATA).cast(),
+        ) == 0
+    }
+}
+pub fn verify_host(path: &Path, serial: u64) -> Result<()> {
+    let path16 = wide(path);
+    unsafe {
+        let n = GetFileVersionInfoSizeW(PCWSTR(path16.as_ptr()), None);
+        require((1..=1048576).contains(&n))?;
+        let mut buf = vec![0u32; n.div_ceil(4) as usize];
+        GetFileVersionInfoW(PCWSTR(path16.as_ptr()), 0, n, buf.as_mut_ptr().cast()).map_err(err)?;
+        let mut info = std::ptr::null_mut();
+        let mut len = 0;
+        require(
+            VerQueryValueW(buf.as_ptr().cast(), w!("\\"), &mut info, &mut len).as_bool()
+                && !info.is_null()
+                && len as usize >= std::mem::size_of::<VS_FIXEDFILEINFO>(),
+        )?;
+        let x = info.cast::<VS_FIXEDFILEINFO>().read_unaligned();
+        let version = format!(
+            "{}.{}.{}",
+            x.dwFileVersionMS >> 16,
+            x.dwFileVersionMS & 65535,
+            x.dwFileVersionLS >> 16
+        );
+        require(x.dwSignature == 0xFEEF04BD && image::serial(&version)? == serial)?;
+    }
+    require(standard() && (cfg!(feature = "quietshift-local") || authentic(path)))
+}
+
+pub fn parent() -> Result<(u32, PathBuf)> {
+    require(standard())?;
+    let mut pid = 0;
+    // Both inherited stdio transports must be owned by the stable executable.
+    for handle in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE] {
+        let mut owner = 0;
+        unsafe {
+            GetNamedPipeServerProcessId(GetStdHandle(handle).map_err(err)?, &mut owner)
+                .map_err(err)?;
+        }
+        require(owner > 4 && owner != std::process::id() && (pid == 0 || pid == owner))?;
+        pid = owner;
+    }
+    let path = PathBuf::from(win_util::query_process_exe_path(pid).ok_or("missing parent")?);
+    let me = std::env::current_exe().map_err(err)?;
+    let cache = super::cache_path();
+    require(!path.starts_with(&cache) && (path == me || me.starts_with(&cache)))?;
+    require(if cfg!(feature = "quietshift-local") {
+        path.starts_with(super::local_root())
+    } else {
+        authentic(&path) && authentic(&me)
+    })?;
+    Ok((pid, path))
+}
+
+pub fn foreground() -> u32 {
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+    }
+    pid
+}
+pub fn allow_focus(pid: u32) {
+    unsafe {
+        let _ = AllowSetForegroundWindow(pid);
+    }
+}
+pub fn show_in_background(w: &tauri::WebviewWindow) -> Result<()> {
+    let h = w.hwnd().map_err(err)?;
+    unsafe {
+        let _ = ShowWindow(HWND(h.0), SW_SHOWNOACTIVATE);
+    }
+    Ok(())
+}

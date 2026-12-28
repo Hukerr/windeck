@@ -1,0 +1,337 @@
+//! The pipe lifetime belongs to Rust. A main WebView can be destroyed and
+//! reattached independently. No renderer is given access to the pipe itself.
+use super::*;
+use parking_lot::Mutex;
+use std::{
+    io::{BufReader, Write},
+    sync::{atomic::AtomicU64, mpsc},
+    time::{Duration, Instant},
+};
+use tauri::{ipc::Channel, PhysicalPosition, PhysicalSize};
+
+static STOPPING: AtomicBool = AtomicBool::new(false);
+static TICKET: AtomicU64 = AtomicU64::new(1);
+static PIPE: Mutex<Option<Channel<Value>>> = Mutex::new(None);
+static REPLY: Mutex<Option<(u64, mpsc::SyncSender<Value>)>> = Mutex::new(None);
+static OUTPUT: Mutex<()> = Mutex::new(());
+
+pub fn detach() {
+    PIPE.lock().take();
+    REPLY.lock().take();
+}
+pub fn stopping() -> bool {
+    STOPPING.load(Ordering::Acquire)
+}
+fn send(v: &Value) -> Result<()> {
+    let mut buf = serde_json::to_vec(v).map_err(err)?;
+    require(buf.len() <= LIMIT)?;
+    buf.push(b'\n');
+    let _serial = OUTPUT.lock();
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_all(&buf)
+        .and_then(|_| stdout.flush())
+        .map_err(err)
+}
+pub fn event(name: &str, data: Value) {
+    let _ = send(&json!({"event":name,"data":data}));
+}
+
+#[tauri::command]
+pub(crate) fn quietshift_attach(
+    window: WebviewWindow,
+    pipe: Channel<Value>,
+) -> Result<&'static str> {
+    require(window.label() == "main")?;
+    if !controlled() {
+        return Ok("standalone");
+    }
+    *PIPE.lock() = Some(pipe);
+    Ok(if window.try_state::<AppState>().is_some() {
+        "live"
+    } else {
+        "warm"
+    })
+}
+#[tauri::command]
+pub(crate) fn quietshift_reply(window: WebviewWindow, id: u64, value: Value) -> Result<()> {
+    require(
+        controlled()
+            && window.label() == "main"
+            && serde_json::to_vec(&value).map_err(err)?.len() < LIMIT / 2,
+    )?;
+    if id == 0 {
+        if !sealed() && window.try_state::<AppState>().is_some() {
+            event("state", value);
+        }
+    } else {
+        let mut slot = REPLY.lock();
+        if slot.as_ref().is_some_and(|(n, _)| *n == id) {
+            if let Some((_, tx)) = slot.take() {
+                let _ = tx.send(value);
+            }
+        }
+    }
+    Ok(())
+}
+fn ui(method: &str, params: Value) -> Result<Value> {
+    let id = TICKET.fetch_add(1, Ordering::Relaxed);
+    let start = Instant::now();
+    let channel = loop {
+        if let Some(c) = PIPE.lock().clone() {
+            break c;
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            return Err("main window not ready".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let (tx, rx) = mpsc::sync_channel(1);
+    *REPLY.lock() = Some((id, tx));
+    channel
+        .send(json!({"id":id,"method":method,"params":params}))
+        .map_err(err)?;
+    rx.recv_timeout(Duration::from_secs(12)).map_err(err)
+}
+fn on_main(
+    app: &AppHandle,
+    op: impl FnOnce(&AppHandle) -> Result<()> + Send + 'static,
+) -> Result<()> {
+    let handle = app.clone();
+    let (tx, rx) = mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let _ = tx.send(op(&handle));
+    })
+    .map_err(err)?;
+    rx.recv_timeout(Duration::from_secs(15)).map_err(err)?
+}
+fn busy(state: &AppState) -> bool {
+    state.quitting.load(Ordering::Acquire)
+        || state.elevation.is_active()
+        || state.health_runner.status().running
+        || state.engine.transfer_busy()
+        || state.pending_open_route.lock().is_some()
+        || crate::core::display::pending_display_change_remaining_secs().is_some()
+        || crate::core::ecoqos::is_auto_enabled()
+        || crate::core::toolbox::has_managed_windows()
+        || crate::core::updater::legacy_busy()
+}
+fn bounds(w: &WebviewWindow) -> Result<Value> {
+    let p = w.outer_position().map_err(err)?;
+    let s = w.inner_size().map_err(err)?;
+    Ok(json!({"x":p.x,"y":p.y,"width":s.width,"height":s.height,
+      "visible":w.is_visible().map_err(err)?,"max":w.is_maximized().map_err(err)?,
+      "min":w.is_minimized().map_err(err)?,"focus":platform::foreground()==std::process::id()}))
+}
+fn snapshot(app: &AppHandle, final_read: bool) -> Result<Value> {
+    let state = app.state::<AppState>();
+    if WORK.load(Ordering::Acquire) != 0 || busy(&state) {
+        return Ok(json!({"busy":true}));
+    }
+    let snap = if let Some(w) = app.get_webview_window("main") {
+        let b = bounds(&w)?;
+        let data = ui("snapshot", json!({"seal":final_read}))?;
+        if data["busy"] == true || data["schema"] != 1 || b != bounds(&w)? {
+            if final_read {
+                let _ = ui("resume", Value::Null);
+            }
+            return Ok(json!({"busy":true}));
+        }
+        json!({"state":data,"bounds":b})
+    } else {
+        json!({"state":null,"bounds":null})
+    };
+    if final_read
+        && (busy(&state)
+            || !policy(&state)["enabled"].as_bool().unwrap_or(false)
+            || WORK
+                .compare_exchange(0, SEALED, Ordering::AcqRel, Ordering::Acquire)
+                .is_err())
+    {
+        if PIPE.lock().is_some() {
+            let _ = ui("resume", Value::Null);
+        }
+        return Ok(json!({"busy":true}));
+    }
+    Ok(snap)
+}
+fn prepare(app: &AppHandle, snapshot: &Value) -> Result<()> {
+    let b = &snapshot["bounds"];
+    if b.is_null() {
+        return Ok(());
+    }
+    if app.get_webview_window("main").is_none() {
+        on_main(app, |a| {
+            crate::tray::build_main_window(a, Default::default(), false).map_err(err)
+        })?;
+    }
+    let w = app.get_webview_window("main").ok_or("missing window")?;
+    if b["max"] != true && b["min"] != true {
+        if let (Some(x), Some(y), Some(width), Some(height)) = (
+            b["x"].as_i64(),
+            b["y"].as_i64(),
+            b["width"].as_u64(),
+            b["height"].as_u64(),
+        ) {
+            require(
+                x.abs_diff(0) < 200000
+                    && y.abs_diff(0) < 200000
+                    && (1..=32768).contains(&width)
+                    && (1..=32768).contains(&height),
+            )?;
+            w.set_position(PhysicalPosition::new(x as i32, y as i32))
+                .map_err(err)?;
+            w.set_size(PhysicalSize::new(width as u32, height as u32))
+                .map_err(err)?;
+        }
+    }
+    require(ui("restore", snapshot["state"].clone())? == true)
+}
+fn engage(app: &AppHandle, saved: &Value) -> Result<()> {
+    let route = saved["open"].as_str().map(String::from);
+    on_main(app, move |a| crate::activate(a, route).map_err(err))?;
+    let b = &saved["bounds"];
+    if b.is_null() {
+        if let Some(w) = app.get_webview_window("main") {
+            w.destroy().map_err(err)?;
+        }
+        return Ok(());
+    }
+    let state = app.state::<AppState>();
+    let s = state.engine.get_settings().map_err(err)?;
+    crate::tray::sync_main_window_backdrop(app, &s.theme, &s.window_backdrop);
+    require(ui("engage", saved["state"].clone())? == true)?;
+    let w = app.get_webview_window("main").ok_or("missing window")?;
+    if b["visible"] == true {
+        if b["focus"] == true && b["min"] != true {
+            w.show().map_err(err)?;
+            w.set_focus().map_err(err)?;
+        } else {
+            platform::show_in_background(&w)?;
+        }
+        if b["max"] == true {
+            w.maximize().map_err(err)?
+        }
+        if b["min"] == true {
+            w.minimize().map_err(err)?
+        }
+        if b["focus"] == true && !saved["initial"].as_bool().unwrap_or(false) {
+            require(
+                ui("focus", Value::Null)? == true && platform::foreground() == std::process::id(),
+            )?;
+        }
+    }
+    Ok(())
+}
+fn stop(app: &AppHandle) {
+    STOPPING.store(true, Ordering::Release);
+    if app.try_state::<AppState>().is_some() {
+        crate::tray::request_full_exit(app)
+    } else {
+        app.exit(0)
+    }
+}
+#[derive(Default)]
+struct Session {
+    hello: bool,
+    shown: bool,
+    saved: Option<Value>,
+}
+impl Session {
+    fn call(&mut self, app: &AppHandle, method: &str, args: Value) -> Result<Value> {
+        let live = app.try_state::<AppState>().is_some();
+        require(self.hello || method == "hello")?;
+        match method {
+            "hello" if !self.hello => {
+                require(args["protocol"] == PROTOCOL)?;
+                self.hello = true;
+                return Ok(json!({"protocol":PROTOCOL,"version":serial(),"pid":std::process::id()}));
+            }
+            "restore" if !live => {
+                prepare(app, &args)?;
+                self.saved = Some(args);
+            }
+            "snapshot" if live => return snapshot(app, args["afterFocus"] == true),
+            // show arms the window. Actual visibility waits for exclusive ownership.
+            "show" if !live && self.saved.is_some() => self.shown = true,
+            "engage" if !live && self.shown => engage(app, self.saved.as_ref().unwrap())?,
+            "resume" if live => {
+                let _ = WORK.compare_exchange(SEALED, 0, Ordering::AcqRel, Ordering::Acquire);
+                if app.get_webview_window("main").is_some() {
+                    require(ui("resume", Value::Null)? == true)?;
+                }
+            }
+            "health" if live => {
+                let state = app.state::<AppState>();
+                require(
+                    !state.quitting.load(Ordering::Acquire)
+                        && state.tray.lock().is_some()
+                        && state.engine.get_settings().is_ok(),
+                )?;
+                if app.get_webview_window("main").is_some() {
+                    require(ui("health", Value::Null)? == true)?;
+                }
+            }
+            "policy" if live => return Ok(policy(&app.state::<AppState>())),
+            "phase" if live => {
+                *PHASE.lock() = match args.as_str() {
+                    Some("waiting") => "waiting",
+                    Some("checking") => "checking",
+                    Some("offline") => "offline",
+                    Some("rolledBack") => "rolledBack",
+                    Some("observing") => "observing",
+                    _ => "idle",
+                };
+            }
+            "wake" if live && !sealed() => {
+                let target = args.as_str().map(String::from);
+                on_main(app, move |a| {
+                    crate::wake(a, target);
+                    Ok(())
+                })?;
+            }
+            "handover" if live && sealed() => {
+                let pid = args.as_u64().ok_or("missing peer")? as u32;
+                if platform::foreground() == std::process::id() {
+                    platform::allow_focus(pid);
+                }
+                stop(app);
+            }
+            _ => return Err("unexpected desktop phase".into()),
+        }
+        Ok(Value::Bool(true))
+    }
+}
+
+pub fn listen(app: AppHandle) -> io::Result<()> {
+    std::thread::Builder::new()
+        .name("quietshift-host".into())
+        .spawn(move || {
+            let mut reader = BufReader::new(io::stdin());
+            let mut last = 0;
+            let mut session = Session::default();
+            while let Ok(req) = read_line(&mut reader) {
+                let Some(id) = req["id"].as_u64().filter(|i| *i > last) else {
+                    break;
+                };
+                last = id;
+                let Some(method) = req["method"].as_str() else {
+                    break;
+                };
+                let answer = match session.call(&app, method, req["params"].clone()) {
+                    Ok(r) => json!({"id":id,"result":r}),
+                    Err(e) => {
+                        trace(&format!("reject {method}: {e}"));
+                        json!({"id":id,"error":"host rejected request"})
+                    }
+                };
+                if send(&answer).is_err() || stopping() {
+                    break;
+                }
+            }
+            if !stopping() {
+                stop(&app);
+            }
+        })?;
+    Ok(())
+}

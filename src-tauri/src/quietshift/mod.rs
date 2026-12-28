@@ -1,0 +1,237 @@
+//! WinDeck's composable native adapter to QuietShift Auto 1.0.0-rc.2.
+//! The signed entry owns the single-instance listener. Only the engaged child
+//! may open SQLite, register a tray or accept business commands.
+pub(crate) mod host;
+mod image;
+mod peer;
+mod platform;
+mod supervisor;
+
+use crate::AppState;
+use serde_json::{json, Value};
+use std::{
+    io::{self, BufRead, Read},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        OnceLock,
+    },
+};
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn require(ok: bool) -> Result<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err("QuietShift validation failed".into())
+    }
+}
+const PROTOCOL: &str = "quietshift/desktop/1";
+const LIMIT: usize = 1024 * 1024;
+const CHOICE: &str = "quietshift.enabled.v1";
+const SEALED: usize = usize::MAX;
+static WORK: AtomicUsize = AtomicUsize::new(0);
+static PARENT: OnceLock<(u32, PathBuf)> = OnceLock::new();
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static PHASE: parking_lot::Mutex<&'static str> = parking_lot::Mutex::new("idle");
+
+pub fn entry() -> io::Result<PathBuf> {
+    match PARENT.get() {
+        Some((_, p)) => Ok(p.clone()),
+        None => std::env::current_exe(),
+    }
+}
+pub fn entry_pid() -> u32 {
+    PARENT.get().map_or_else(std::process::id, |p| p.0)
+}
+pub fn controlled() -> bool {
+    PARENT.get().is_some()
+}
+pub fn managed() -> bool {
+    controlled()
+        && (ENABLED.load(Ordering::Acquire) || entry().ok() != std::env::current_exe().ok())
+}
+pub fn sealed() -> bool {
+    WORK.load(Ordering::Acquire) == SEALED
+}
+
+pub fn local_root() -> PathBuf {
+    #[cfg(feature = "quietshift-local")]
+    return PathBuf::from(env!("WINDECK_LOCAL_CONFIG"))
+        .parent()
+        .unwrap()
+        .to_owned();
+    #[cfg(not(feature = "quietshift-local"))]
+    PathBuf::new()
+}
+fn cache_path() -> PathBuf {
+    crate::profile_dir().join("quietshift")
+}
+fn serial() -> u64 {
+    image::serial(env!("CARGO_PKG_VERSION")).expect("canonical package version")
+}
+
+pub fn context() -> tauri::Context<tauri::Wry> {
+    let c = tauri::generate_context!();
+    #[cfg(feature = "quietshift-local")]
+    let c = {
+        let mut c = c;
+        c.config_mut().identifier = "local.windeck.acceptance".into();
+        c
+    };
+    c
+}
+
+pub fn start(args: &[String]) -> bool {
+    let Ok(me) = std::env::current_exe() else {
+        return false;
+    };
+    if args.get(1).map(String::as_str) == Some("--quietshift-host") {
+        let Ok(parent) = platform::parent() else {
+            std::process::exit(71)
+        };
+        let _ = PARENT.set(parent);
+        return false;
+    }
+    // A cache image is never a persistent entry point, including on double click.
+    if me.starts_with(cache_path()) {
+        std::process::exit(72)
+    }
+    if cfg!(feature = "quietshift-local")
+        && (!platform::standard() || !me.starts_with(local_root()))
+    {
+        std::process::exit(73)
+    }
+    if !platform::standard()
+        || (!cfg!(feature = "quietshift-local")
+            && (cfg!(debug_assertions) || !platform::authentic(&me)))
+    {
+        return false;
+    }
+    supervisor::run(args);
+    true
+}
+
+fn read_line(input: &mut impl BufRead) -> Result<Value> {
+    loop {
+        let mut line = Vec::new();
+        let len = input
+            .by_ref()
+            .take(LIMIT as u64 + 2)
+            .read_until(b'\n', &mut line)
+            .map_err(err)?;
+        require(len > 0 && len <= LIMIT + 1 && line.last() == Some(&b'\n'))?;
+        if len > 1 {
+            return serde_json::from_slice(&line).map_err(err);
+        }
+    }
+}
+
+// A command guard lives across async awaits, even when the original WebView
+// goes away. Admission and the last snapshot share one atomic boundary.
+pub(crate) struct Work;
+impl Work {
+    pub fn begin() -> Result<Self> {
+        WORK.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_add(1))
+            .map_err(|_| "handoff in progress")?;
+        Ok(Self)
+    }
+}
+impl Drop for Work {
+    fn drop(&mut self) {
+        WORK.fetch_sub(1, Ordering::Release);
+    }
+}
+impl<'a> tauri::ipc::CommandArg<'a, tauri::Wry> for Work {
+    fn from_command(
+        _: tauri::ipc::CommandItem<'a, tauri::Wry>,
+    ) -> std::result::Result<Self, tauri::ipc::InvokeError> {
+        Self::begin().map_err(Into::into)
+    }
+}
+
+fn policy(state: &AppState) -> Value {
+    let choice = state
+        .engine
+        .store()
+        .get_kv(CHOICE)
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<bool>(&s).ok());
+    let settings = state.engine.get_settings().ok();
+    let allowed = settings.as_ref().is_some_and(|s| s.auto_check_updates);
+    let enabled = controlled() && choice == Some(true) && allowed;
+    ENABLED.store(enabled, Ordering::Release);
+    json!({"available":controlled(),"choice":choice,"enabled":enabled,"managed":managed(),
+        "hours":settings.map(|s|s.update_check_interval_hours.clamp(24,168)).unwrap_or(24),
+        "phase":*PHASE.lock()})
+}
+#[tauri::command]
+pub fn quietshift_status(
+    window: WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<Value> {
+    require(window.label() == "main")?;
+    Ok(policy(&state))
+}
+#[tauri::command]
+pub fn quietshift_choose(
+    window: WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    enabled: bool,
+    _work: Work,
+) -> Result<Value> {
+    require(window.label() == "main" && controlled() && platform::standard())?;
+    if enabled {
+        require(
+            state.engine.get_settings().map_err(err)?.auto_check_updates
+                && !crate::core::updater::legacy_busy(),
+        )?;
+    }
+    state
+        .engine
+        .store()
+        .set_kv(CHOICE, if enabled { "true" } else { "false" })
+        .map_err(err)?;
+    let p = policy(&state);
+    host::event("policy", p.clone());
+    crate::tray::sync_tray_update_status(window.app_handle(), &state.engine.get_update_overview());
+    Ok(p)
+}
+pub fn changed(app: &AppHandle) {
+    if controlled() {
+        if let Some(state) = app.try_state::<AppState>() {
+            host::event("policy", policy(&state));
+        }
+    }
+}
+pub fn quitting() {
+    if controlled() {
+        host::event("quit", Value::Null)
+    }
+}
+pub fn trace(line: &str) {
+    #[cfg(feature = "quietshift-local")]
+    {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(local_root().join("acceptance.log"))
+        {
+            let _ = writeln!(
+                f,
+                "{} {} {}",
+                chrono::Utc::now().timestamp_millis(),
+                std::process::id(),
+                line
+            );
+        }
+    }
+    #[cfg(not(feature = "quietshift-local"))]
+    let _ = line;
+}

@@ -99,11 +99,11 @@ const HELD_SHA256: [&str; 3] = [
     "c4ed20f243df2f5eaa4213a83c5e4cfa4553cd9634dd7641bcd03a4624f3c306",
 ];
 
-fn held_version(tag: &str) -> bool {
+pub(crate) fn held_version(tag: &str) -> bool {
     matches!(parse_semver(strip_tag_v(tag)), Some((0, 1, 34, _)))
 }
 
-fn held_digest(hash: &str) -> bool {
+pub(crate) fn held_digest(hash: &str) -> bool {
     HELD_SHA256.iter().any(|v| v.eq_ignore_ascii_case(hash.trim()))
 }
 
@@ -234,6 +234,11 @@ fn dl_state() -> &'static Mutex<UpdateDownloadStatus> {
     DOWNLOAD_STATE.get_or_init(|| Mutex::new(idle_download_status()))
 }
 
+pub(crate) fn legacy_busy() -> bool {
+    APPLY_IN_FLIGHT.load(Ordering::SeqCst) || CHECK_IN_FLIGHT.load(Ordering::SeqCst)
+        || matches!(dl_state().lock().phase.as_str(),"fetching_checksum"|"downloading"|"verifying")
+}
+
 pub fn get_update_download_status() -> UpdateDownloadStatus {
     dl_state().lock().clone()
 }
@@ -282,7 +287,7 @@ fn nsis_install_dir() -> Option<PathBuf> {
         use crate::core::types::RegHive;
         use crate::core::win_util::reg;
 
-        let exe = std::env::current_exe().ok()?;
+        let exe = crate::quietshift::entry().ok()?;
         if !exe.file_name()?.eq_ignore_ascii_case("windeck.exe") {
             return None;
         }
@@ -673,7 +678,7 @@ pub fn validate_pe_header_bytes(
     Ok(())
 }
 
-pub(super) fn validate_pe_file(path: &Path, allow_x86_nsis: bool) -> AppResult<()> {
+pub(crate) fn validate_pe_file(path: &Path, allow_x86_nsis: bool) -> AppResult<()> {
     use std::io::Read;
     let mut f =
         fs::File::open(path).map_err(|e| AppError::System(format!("读取更新文件头失败: {e}")))?;
@@ -934,7 +939,7 @@ fn parse_github_release_json(
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
-pub(super) mod winhttp_io {
+pub(crate) mod winhttp_io {
     use std::ffi::c_void;
 
     use crate::core::error::{AppError, AppResult};
@@ -2613,7 +2618,7 @@ fn launch_update_helper(
             .map_err(|_| manual_update(UpdateAccess::Manual))?;
         ensure_update_script_allowed().map_err(|_| manual_update(UpdateAccess::Policy))?;
 
-        let pid = std::process::id();
+        let pid = crate::quietshift::entry_pid();
         let updates_dir = data_dir.join("updates");
         let saved_path = package.path;
         let exp_sha = &package.sha256;
@@ -2637,7 +2642,7 @@ fn launch_update_helper(
             };
             (sp, body, message.to_string())
         } else {
-            let target_exe = std::env::current_exe()
+            let target_exe = crate::quietshift::entry()
                 .map_err(|e| AppError::System(format!("无法获取当前程序路径: {e}")))?;
             let target_dir = target_exe
                 .parent()

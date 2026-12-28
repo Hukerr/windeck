@@ -96,13 +96,19 @@ pub struct TrayHandles {
 }
 
 fn tr<'a>(is_en: bool, zh: &'a str, en: &'a str) -> &'a str {
-    if is_en { en } else { zh }
+    if is_en {
+        en
+    } else {
+        zh
+    }
 }
 
 impl TrayHandles {
     pub fn sync_keep_awake(&self, mode: KeepAwakeMode) {
         let _ = self.awake_off.set_checked(mode == KeepAwakeMode::Off);
-        let _ = self.awake_sys.set_checked(mode == KeepAwakeMode::SystemOnly);
+        let _ = self
+            .awake_sys
+            .set_checked(mode == KeepAwakeMode::SystemOnly);
         let _ = self
             .awake_disp
             .set_checked(mode == KeepAwakeMode::SystemAndDisplay);
@@ -153,13 +159,17 @@ impl TrayHandles {
         if prev == is_en {
             return;
         }
-        let _ = self.open_item.set_text(tr(is_en, "打开控制中心", "Open WinDeck"));
+        let _ = self
+            .open_item
+            .set_text(tr(is_en, "打开控制中心", "Open WinDeck"));
         let _ = self.release_item.set_text(tr(
             is_en,
             "转入纯托盘（释放窗口内存）",
             "Minimize to Tray Only (Free WebView2)",
         ));
-        let _ = self.awake_off.set_text(tr(is_en, "防休眠：关闭", "Keep Awake: Off"));
+        let _ = self
+            .awake_off
+            .set_text(tr(is_en, "防休眠：关闭", "Keep Awake: Off"));
         let _ = self.awake_sys.set_text(tr(
             is_en,
             "防休眠：保持系统唤醒（允许熄屏）",
@@ -170,31 +180,91 @@ impl TrayHandles {
             "防休眠：保持系统与屏幕常亮",
             "Keep Awake: System & Display On",
         ));
-        let _ = self.scene_daily.set_text(tr(is_en, "场景：日常办公", "Scene: Daily Office"));
-        let _ = self.scene_gaming.set_text(tr(is_en, "场景：游戏全力", "Scene: Gaming Max"));
-        let _ = self.scene_remote.set_text(tr(is_en, "场景：远程无人值守", "Scene: Remote Unattended"));
-        let _ = self.scene_download.set_text(tr(is_en, "场景：夜间挂机下载", "Scene: Overnight Download"));
-        let _ = self.open_memory.set_text(tr(is_en, "打开内存实时监控", "Open Memory Monitor"));
-        let _ = self.open_cpu.set_text(tr(is_en, "打开 CPU 防卡顿与诊断", "Open CPU Anti-Stutter & Diagnosis"));
-        let _ = self.open_cursor.set_text(tr(is_en, "打开鼠标锁定抓凶与解锁", "Open Cursor Lock Guard"));
-        let _ = self.open_ip.set_text(tr(is_en, "打开 IP 变更监控", "Open IP Change Monitor"));
-        let _ = self.open_proxy_traffic.set_text(tr(is_en, "打开梯子流量统计", "Open Proxy Traffic Monitor"));
-        let _ = self.mem_monitor.set_text(tr(is_en, "后台监控物理内存", "Background Physical RAM Monitor"));
-        let _ = self.mem_trim_now.set_text(tr(is_en, "立即整理内存（温和）", "Trim Memory Now (Gentle)"));
-        let _ = self.cpu_guard.set_text(tr(is_en, "后台 CPU 防卡顿守护", "Background CPU Anti-Stutter Guard"));
-        let _ = self.cursor_guard.set_text(tr(is_en, "后台监控鼠标锁定 (ClipCursor)", "Background Cursor Lock Guard"));
-        let _ = self.cursor_unlock_now.set_text(tr(is_en, "立即解除鼠标锁定", "Unlock Cursor Now"));
-        let _ = self.ip_monitor.set_text(tr(is_en, "后台持续监控 IP 变更", "Background IP Monitor"));
-        let _ = self.ip_check_now.set_text(tr(is_en, "立即检测公网 IP", "Check Public IP Now"));
-        let _ = self.proxy_traffic.set_text(tr(is_en, "后台统计梯子流量", "Background Proxy Traffic Stats"));
-        let _ = self.float_ball.set_text(tr(is_en, "显示桌面状态悬浮球", "Show Desktop Floating Ball"));
+        let _ = self
+            .scene_daily
+            .set_text(tr(is_en, "场景：日常办公", "Scene: Daily Office"));
+        let _ = self
+            .scene_gaming
+            .set_text(tr(is_en, "场景：游戏全力", "Scene: Gaming Max"));
+        let _ =
+            self.scene_remote
+                .set_text(tr(is_en, "场景：远程无人值守", "Scene: Remote Unattended"));
+        let _ = self.scene_download.set_text(tr(
+            is_en,
+            "场景：夜间挂机下载",
+            "Scene: Overnight Download",
+        ));
+        let _ = self
+            .open_memory
+            .set_text(tr(is_en, "打开内存实时监控", "Open Memory Monitor"));
+        let _ = self.open_cpu.set_text(tr(
+            is_en,
+            "打开 CPU 防卡顿与诊断",
+            "Open CPU Anti-Stutter & Diagnosis",
+        ));
+        let _ = self.open_cursor.set_text(tr(
+            is_en,
+            "打开鼠标锁定抓凶与解锁",
+            "Open Cursor Lock Guard",
+        ));
+        let _ = self
+            .open_ip
+            .set_text(tr(is_en, "打开 IP 变更监控", "Open IP Change Monitor"));
+        let _ = self.open_proxy_traffic.set_text(tr(
+            is_en,
+            "打开梯子流量统计",
+            "Open Proxy Traffic Monitor",
+        ));
+        let _ = self.mem_monitor.set_text(tr(
+            is_en,
+            "后台监控物理内存",
+            "Background Physical RAM Monitor",
+        ));
+        let _ = self.mem_trim_now.set_text(tr(
+            is_en,
+            "立即整理内存（温和）",
+            "Trim Memory Now (Gentle)",
+        ));
+        let _ = self.cpu_guard.set_text(tr(
+            is_en,
+            "后台 CPU 防卡顿守护",
+            "Background CPU Anti-Stutter Guard",
+        ));
+        let _ = self.cursor_guard.set_text(tr(
+            is_en,
+            "后台监控鼠标锁定 (ClipCursor)",
+            "Background Cursor Lock Guard",
+        ));
+        let _ = self
+            .cursor_unlock_now
+            .set_text(tr(is_en, "立即解除鼠标锁定", "Unlock Cursor Now"));
+        let _ =
+            self.ip_monitor
+                .set_text(tr(is_en, "后台持续监控 IP 变更", "Background IP Monitor"));
+        let _ = self
+            .ip_check_now
+            .set_text(tr(is_en, "立即检测公网 IP", "Check Public IP Now"));
+        let _ = self.proxy_traffic.set_text(tr(
+            is_en,
+            "后台统计梯子流量",
+            "Background Proxy Traffic Stats",
+        ));
+        let _ = self.float_ball.set_text(tr(
+            is_en,
+            "显示桌面状态悬浮球",
+            "Show Desktop Floating Ball",
+        ));
         let _ = self.float_ball_reset.set_text(tr(
             is_en,
             "重置悬浮球位置 / 解除穿透",
             "Reset Floating Ball / Un-Click-Through",
         ));
-        let _ = self.lock_item.set_text(tr(is_en, "立即锁定管理员授权", "Lock Elevation Now"));
-        let _ = self.quit_item.set_text(tr(is_en, "完全退出 WinDeck", "Quit WinDeck"));
+        let _ = self
+            .lock_item
+            .set_text(tr(is_en, "立即锁定管理员授权", "Lock Elevation Now"));
+        let _ = self
+            .quit_item
+            .set_text(tr(is_en, "完全退出 WinDeck", "Quit WinDeck"));
         self.sync_update_status(update_status);
     }
 }
@@ -203,6 +273,9 @@ fn format_tray_update_label(
     status: &crate::core::types::UpdateOverviewStatus,
     is_en: bool,
 ) -> String {
+    if crate::quietshift::managed() {
+        return tr(is_en, "自动更新设置", "Automatic updates").to_string();
+    }
     if !status.has_available_update {
         return tr(is_en, "检查 WinDeck 更新", "Check for WinDeck Updates").to_string();
     }
@@ -269,10 +342,7 @@ pub fn sync_tray_language(app: &AppHandle, language: &str) {
     update_tray_tooltip(app, default_tip);
 }
 
-pub fn sync_tray_update_status(
-    app: &AppHandle,
-    status: &crate::core::types::UpdateOverviewStatus,
-) {
+pub fn sync_tray_update_status(app: &AppHandle, status: &crate::core::types::UpdateOverviewStatus) {
     let state = app.state::<AppState>();
     let guard = state.tray.lock();
     if let Some(handles) = guard.as_ref() {
@@ -314,7 +384,13 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
         "WinDeck — System Control Center (Low-Footprint Tray)",
     );
 
-    let open_item = MenuItem::with_id(app, "open", tr(is_en, "打开控制中心", "Open WinDeck"), true, None::<&str>)?;
+    let open_item = MenuItem::with_id(
+        app,
+        "open",
+        tr(is_en, "打开控制中心", "Open WinDeck"),
+        true,
+        None::<&str>,
+    )?;
     let update_item = MenuItem::with_id(
         app,
         "update_action",
@@ -325,7 +401,11 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
     let release_item = MenuItem::with_id(
         app,
         "release_window",
-        tr(is_en, "转入纯托盘（释放窗口内存）", "Minimize to Tray Only (Free WebView2)"),
+        tr(
+            is_en,
+            "转入纯托盘（释放窗口内存）",
+            "Minimize to Tray Only (Free WebView2)",
+        ),
         true,
         None::<&str>,
     )?;
@@ -342,7 +422,11 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
     let awake_sys = CheckMenuItem::with_id(
         app,
         "awake_sys",
-        tr(is_en, "防休眠：保持系统唤醒（允许熄屏）", "Keep Awake: System Only (Display May Sleep)"),
+        tr(
+            is_en,
+            "防休眠：保持系统唤醒（允许熄屏）",
+            "Keep Awake: System Only (Display May Sleep)",
+        ),
         true,
         false,
         None::<&str>,
@@ -350,25 +434,91 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
     let awake_disp = CheckMenuItem::with_id(
         app,
         "awake_disp",
-        tr(is_en, "防休眠：保持系统与屏幕常亮", "Keep Awake: System & Display On"),
+        tr(
+            is_en,
+            "防休眠：保持系统与屏幕常亮",
+            "Keep Awake: System & Display On",
+        ),
         true,
         false,
         None::<&str>,
     )?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let scene_daily = MenuItem::with_id(app, "scene_daily", tr(is_en, "场景：日常办公", "Scene: Daily Office"), true, None::<&str>)?;
-    let scene_gaming = MenuItem::with_id(app, "scene_gaming", tr(is_en, "场景：游戏全力", "Scene: Gaming Max"), true, None::<&str>)?;
-    let scene_remote = MenuItem::with_id(app, "scene_remote", tr(is_en, "场景：远程无人值守", "Scene: Remote Unattended"), true, None::<&str>)?;
-    let scene_download = MenuItem::with_id(app, "scene_download", tr(is_en, "场景：夜间挂机下载", "Scene: Overnight Download"), true, None::<&str>)?;
+    let scene_daily = MenuItem::with_id(
+        app,
+        "scene_daily",
+        tr(is_en, "场景：日常办公", "Scene: Daily Office"),
+        true,
+        None::<&str>,
+    )?;
+    let scene_gaming = MenuItem::with_id(
+        app,
+        "scene_gaming",
+        tr(is_en, "场景：游戏全力", "Scene: Gaming Max"),
+        true,
+        None::<&str>,
+    )?;
+    let scene_remote = MenuItem::with_id(
+        app,
+        "scene_remote",
+        tr(is_en, "场景：远程无人值守", "Scene: Remote Unattended"),
+        true,
+        None::<&str>,
+    )?;
+    let scene_download = MenuItem::with_id(
+        app,
+        "scene_download",
+        tr(is_en, "场景：夜间挂机下载", "Scene: Overnight Download"),
+        true,
+        None::<&str>,
+    )?;
     let sep_scene = PredefinedMenuItem::separator(app)?;
 
-    let open_memory = MenuItem::with_id(app, "open_memory", tr(is_en, "打开内存实时监控", "Open Memory Monitor"), true, None::<&str>)?;
-    let open_cpu = MenuItem::with_id(app, "open_cpu", tr(is_en, "打开 CPU 防卡顿与诊断", "Open CPU Anti-Stutter & Diagnosis"), true, None::<&str>)?;
-    let open_cursor = MenuItem::with_id(app, "open_cursor", tr(is_en, "打开鼠标锁定抓凶与解锁", "Open Cursor Lock Guard"), true, None::<&str>)?;
-    let open_ip = MenuItem::with_id(app, "open_ip", tr(is_en, "打开 IP 变更监控", "Open IP Change Monitor"), true, None::<&str>)?;
-    let open_proxy_traffic =
-        MenuItem::with_id(app, "open_proxy_traffic", tr(is_en, "打开梯子流量统计", "Open Proxy Traffic Monitor"), true, None::<&str>)?;
-    let mem_monitor_enabled = app.state::<AppState>().mem_guard.status().config.monitor_enabled;
+    let open_memory = MenuItem::with_id(
+        app,
+        "open_memory",
+        tr(is_en, "打开内存实时监控", "Open Memory Monitor"),
+        true,
+        None::<&str>,
+    )?;
+    let open_cpu = MenuItem::with_id(
+        app,
+        "open_cpu",
+        tr(
+            is_en,
+            "打开 CPU 防卡顿与诊断",
+            "Open CPU Anti-Stutter & Diagnosis",
+        ),
+        true,
+        None::<&str>,
+    )?;
+    let open_cursor = MenuItem::with_id(
+        app,
+        "open_cursor",
+        tr(is_en, "打开鼠标锁定抓凶与解锁", "Open Cursor Lock Guard"),
+        true,
+        None::<&str>,
+    )?;
+    let open_ip = MenuItem::with_id(
+        app,
+        "open_ip",
+        tr(is_en, "打开 IP 变更监控", "Open IP Change Monitor"),
+        true,
+        None::<&str>,
+    )?;
+    let open_proxy_traffic = MenuItem::with_id(
+        app,
+        "open_proxy_traffic",
+        tr(is_en, "打开梯子流量统计", "Open Proxy Traffic Monitor"),
+        true,
+        None::<&str>,
+    )?;
+    let mem_monitor_enabled = app
+        .state::<AppState>()
+        .mem_guard
+        .status()
+        .config
+        .monitor_enabled;
     let mem_monitor = CheckMenuItem::with_id(
         app,
         "mem_monitor_toggle",
@@ -381,16 +531,28 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
     let cpu_guard = CheckMenuItem::with_id(
         app,
         "cpu_guard_toggle",
-        tr(is_en, "后台 CPU 防卡顿守护", "Background CPU Anti-Stutter Guard"),
+        tr(
+            is_en,
+            "后台 CPU 防卡顿守护",
+            "Background CPU Anti-Stutter Guard",
+        ),
         true,
         cpu_guard_enabled,
         None::<&str>,
     )?;
-    let cursor_guard_enabled = app.state::<AppState>().cursor_guard.config_snapshot().enabled;
+    let cursor_guard_enabled = app
+        .state::<AppState>()
+        .cursor_guard
+        .config_snapshot()
+        .enabled;
     let cursor_guard = CheckMenuItem::with_id(
         app,
         "cursor_guard_toggle",
-        tr(is_en, "后台监控鼠标锁定 (ClipCursor)", "Background Cursor Lock Guard"),
+        tr(
+            is_en,
+            "后台监控鼠标锁定 (ClipCursor)",
+            "Background Cursor Lock Guard",
+        ),
         true,
         cursor_guard_enabled,
         None::<&str>,
@@ -446,7 +608,11 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
     let float_ball_reset = MenuItem::with_id(
         app,
         "float_ball_reset",
-        tr(is_en, "重置悬浮球位置 / 解除穿透", "Reset Floating Ball / Un-Click-Through"),
+        tr(
+            is_en,
+            "重置悬浮球位置 / 解除穿透",
+            "Reset Floating Ball / Un-Click-Through",
+        ),
         true,
         None::<&str>,
     )?;
@@ -460,7 +626,13 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
         None::<&str>,
     )?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", tr(is_en, "完全退出 WinDeck", "Quit WinDeck"), true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(
+        app,
+        "quit",
+        tr(is_en, "完全退出 WinDeck", "Quit WinDeck"),
+        true,
+        None::<&str>,
+    )?;
 
     let menu = Menu::with_items(
         app,
@@ -517,205 +689,215 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
                 let _ = ensure_main_window(tray.app_handle());
             }
         })
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => {
-                let _ = ensure_main_window(app);
-            }
-            "update_action" => {
-                let ov = app.state::<AppState>().engine.get_update_overview();
-                if ov.is_staged_ready && ov.download.can_apply {
-                    let app_clone = app.clone();
-                    std::thread::spawn(move || {
-                        let engine = app_clone.state::<AppState>().engine.clone();
-                        match engine.launch_downloaded_update(false) {
-                            Ok(_) => {
-                                std::thread::sleep(std::time::Duration::from_millis(180));
-                                request_full_exit(&app_clone);
+        .on_menu_event(|app, event| {
+            let Ok(_flight) = crate::quietshift::Work::begin() else {
+                return;
+            };
+            match event.id().as_ref() {
+                "open" => {
+                    let _ = ensure_main_window(app);
+                }
+                "update_action" => {
+                    let ov = app.state::<AppState>().engine.get_update_overview();
+                    if !crate::quietshift::managed() && ov.is_staged_ready && ov.download.can_apply
+                    {
+                        let app_clone = app.clone();
+                        spawn_work(move || {
+                            let engine = app_clone.state::<AppState>().engine.clone();
+                            match engine.launch_downloaded_update(false) {
+                                Ok(_) => {
+                                    std::thread::sleep(std::time::Duration::from_millis(180));
+                                    request_full_exit(&app_clone);
+                                }
+                                Err(_) => {
+                                    *app_clone.state::<AppState>().pending_open_route.lock() =
+                                        Some("settings:update".to_string());
+                                    let _ = ensure_main_window(&app_clone);
+                                    let _ = app_clone.emit("windeck://navigate", "settings:update");
+                                }
                             }
-                            Err(_) => {
-                                *app_clone.state::<AppState>().pending_open_route.lock() =
-                                    Some("settings:update".to_string());
-                                let _ = ensure_main_window(&app_clone);
-                                let _ = app_clone.emit("windeck://navigate", "settings:update");
+                        });
+                    } else {
+                        *app.state::<AppState>().pending_open_route.lock() =
+                            Some("settings:update".to_string());
+                        let _ = ensure_main_window(app);
+                        let _ = app.emit("windeck://navigate", "settings:update");
+                    }
+                }
+                "open_memory" => {
+                    *app.state::<AppState>().pending_open_route.lock() =
+                        Some("hardware:memory".to_string());
+                    let _ = ensure_main_window(app);
+                    let _ = app.emit("windeck://navigate", "hardware:memory");
+                }
+                "open_cpu" => {
+                    *app.state::<AppState>().pending_open_route.lock() =
+                        Some("hardware:cpu".to_string());
+                    let _ = ensure_main_window(app);
+                    let _ = app.emit("windeck://navigate", "hardware:cpu");
+                }
+                "cpu_guard_toggle" => {
+                    let state = app.state::<AppState>();
+                    let next = !state.cpu_guard.config_snapshot().enabled;
+                    if let Ok(st) = state.cpu_guard.toggle_enabled(next) {
+                        if let Some(handles) = state.tray.lock().as_ref() {
+                            handles.sync_cpu_guard(st.config.enabled);
+                        }
+                        if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+                            let _ = app.emit("windeck://cpu-config", &st.config);
+                        }
+                    }
+                }
+                "open_cursor" => {
+                    *app.state::<AppState>().pending_open_route.lock() =
+                        Some("toolbox:cursor".to_string());
+                    let _ = ensure_main_window(app);
+                    let _ = app.emit("windeck://navigate", "toolbox:cursor");
+                }
+                "cursor_guard_toggle" => {
+                    let app_clone = app.clone();
+                    spawn_work(move || {
+                        let state = app_clone.state::<AppState>();
+                        let next = !state.cursor_guard.config_snapshot().enabled;
+                        if let Ok(st) = state.cursor_guard.toggle_enabled(next) {
+                            if let Some(handles) = state.tray.lock().as_ref() {
+                                handles.sync_cursor_guard(st.config.enabled);
+                            }
+                            if app_clone.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+                                let _ = app_clone.emit("windeck://cursor-config", &st.config);
                             }
                         }
                     });
-                } else {
+                }
+                "cursor_unlock_now" => {
+                    let app_clone = app.clone();
+                    spawn_work(move || {
+                        let _ = app_clone
+                            .state::<AppState>()
+                            .cursor_guard
+                            .unlock_now("tray");
+                    });
+                }
+                "open_ip" => {
                     *app.state::<AppState>().pending_open_route.lock() =
-                        Some("settings:update".to_string());
+                        Some("network:ip".to_string());
                     let _ = ensure_main_window(app);
-                    let _ = app.emit("windeck://navigate", "settings:update");
+                    let _ = app.emit("windeck://navigate", "network:ip");
                 }
-            }
-            "open_memory" => {
-                *app.state::<AppState>().pending_open_route.lock() =
-                    Some("hardware:memory".to_string());
-                let _ = ensure_main_window(app);
-                let _ = app.emit("windeck://navigate", "hardware:memory");
-            }
-            "open_cpu" => {
-                *app.state::<AppState>().pending_open_route.lock() =
-                    Some("hardware:cpu".to_string());
-                let _ = ensure_main_window(app);
-                let _ = app.emit("windeck://navigate", "hardware:cpu");
-            }
-            "cpu_guard_toggle" => {
-                let state = app.state::<AppState>();
-                let next = !state.cpu_guard.config_snapshot().enabled;
-                if let Ok(st) = state.cpu_guard.toggle_enabled(next) {
-                    if let Some(handles) = state.tray.lock().as_ref() {
-                        handles.sync_cpu_guard(st.config.enabled);
-                    }
-                    if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
-                        let _ = app.emit("windeck://cpu-config", &st.config);
-                    }
-                }
-            }
-            "open_cursor" => {
-                *app.state::<AppState>().pending_open_route.lock() =
-                    Some("toolbox:cursor".to_string());
-                let _ = ensure_main_window(app);
-                let _ = app.emit("windeck://navigate", "toolbox:cursor");
-            }
-            "cursor_guard_toggle" => {
-                let app_clone = app.clone();
-                std::thread::spawn(move || {
-                    let state = app_clone.state::<AppState>();
-                    let next = !state.cursor_guard.config_snapshot().enabled;
-                    if let Ok(st) = state.cursor_guard.toggle_enabled(next) {
+                "ip_monitor_toggle" => {
+                    let state = app.state::<AppState>();
+                    let next = !state.ip_guard.config_snapshot().enabled;
+                    if let Ok(st) = state.ip_guard.toggle_enabled(next) {
                         if let Some(handles) = state.tray.lock().as_ref() {
-                            handles.sync_cursor_guard(st.config.enabled);
+                            handles.sync_ip_monitor(st.config.enabled);
                         }
-                        if app_clone.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
-                            let _ = app_clone.emit("windeck://cursor-config", &st.config);
+                        if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+                            let _ = app.emit("windeck://ip-config", &st.config);
                         }
-                    }
-                });
-            }
-            "cursor_unlock_now" => {
-                let app_clone = app.clone();
-                std::thread::spawn(move || {
-                    let _ = app_clone.state::<AppState>().cursor_guard.unlock_now("tray");
-                });
-            }
-            "open_ip" => {
-                *app.state::<AppState>().pending_open_route.lock() =
-                    Some("network:ip".to_string());
-                let _ = ensure_main_window(app);
-                let _ = app.emit("windeck://navigate", "network:ip");
-            }
-            "ip_monitor_toggle" => {
-                let state = app.state::<AppState>();
-                let next = !state.ip_guard.config_snapshot().enabled;
-                if let Ok(st) = state.ip_guard.toggle_enabled(next) {
-                    if let Some(handles) = state.tray.lock().as_ref() {
-                        handles.sync_ip_monitor(st.config.enabled);
-                    }
-                    if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
-                        let _ = app.emit("windeck://ip-config", &st.config);
                     }
                 }
-            }
-            "ip_check_now" => {
-                let app_clone = app.clone();
-                std::thread::spawn(move || {
-                    let _ = app_clone.state::<AppState>().ip_guard.check_now(true);
-                });
-            }
-            "open_proxy_traffic" => {
-                *app.state::<AppState>().pending_open_route.lock() =
-                    Some("network:traffic".to_string());
-                let _ = ensure_main_window(app);
-                let _ = app.emit("windeck://navigate", "network:traffic");
-            }
-            "proxy_traffic_toggle" => {
-                let app_clone = app.clone();
-                std::thread::spawn(move || {
-                    let state = app_clone.state::<AppState>();
-                    let mut cfg = state.proxy_traffic.config();
-                    cfg.enabled = !cfg.enabled;
-                    if let Ok(st) = state.proxy_traffic.save_config(cfg) {
+                "ip_check_now" => {
+                    let app_clone = app.clone();
+                    spawn_work(move || {
+                        let _ = app_clone.state::<AppState>().ip_guard.check_now(true);
+                    });
+                }
+                "open_proxy_traffic" => {
+                    *app.state::<AppState>().pending_open_route.lock() =
+                        Some("network:traffic".to_string());
+                    let _ = ensure_main_window(app);
+                    let _ = app.emit("windeck://navigate", "network:traffic");
+                }
+                "proxy_traffic_toggle" => {
+                    let app_clone = app.clone();
+                    spawn_work(move || {
+                        let state = app_clone.state::<AppState>();
+                        let mut cfg = state.proxy_traffic.config();
+                        cfg.enabled = !cfg.enabled;
+                        if let Ok(st) = state.proxy_traffic.save_config(cfg) {
+                            if let Some(handles) = state.tray.lock().as_ref() {
+                                handles.sync_proxy_traffic(st.config.enabled);
+                            }
+                            if app_clone.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+                                let _ =
+                                    app_clone.emit("windeck://proxy-traffic-config", &st.config);
+                            }
+                        }
+                    });
+                }
+                "mem_monitor_toggle" => {
+                    let state = app.state::<AppState>();
+                    let next = !state.mem_guard.status().config.monitor_enabled;
+                    if let Ok(st) = state.mem_guard.toggle_monitor(next) {
                         if let Some(handles) = state.tray.lock().as_ref() {
-                            handles.sync_proxy_traffic(st.config.enabled);
+                            handles.sync_mem_monitor(st.config.monitor_enabled);
                         }
+                        if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+                            let _ = app.emit("windeck://mem-config", &st.config);
+                        }
+                    }
+                }
+                "mem_trim_now" => {
+                    let app_clone = app.clone();
+                    spawn_work(move || {
+                        let state = app_clone.state::<AppState>();
+                        let res = state.engine.execute_action(
+                            "hardware.memory.optimize",
+                            &json!({ "mode": "working_set" }),
+                        );
+                        state.health_runner.clear_warm_caches();
+                        if res.is_ok() {
+                            state.mem_guard.record_manual_release_point();
+                            state.float_ball.trigger_trim_flash();
+                        }
+                    });
+                }
+                "float_ball_toggle" => {
+                    let state = app.state::<AppState>();
+                    let next = !state.float_ball.config_snapshot().enabled;
+                    if let Ok(st) = state.float_ball.toggle_enabled(next) {
+                        if let Some(handles) = state.tray.lock().as_ref() {
+                            handles.sync_float_ball(st.config.enabled);
+                        }
+                        if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+                            let _ = app.emit("windeck://float-ball-config", &st.config);
+                        }
+                    }
+                }
+                "float_ball_reset" => {
+                    let state = app.state::<AppState>();
+                    let _ = state.float_ball.disable_click_through();
+                    if let Ok(st) = state.float_ball.reset_position() {
+                        if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+                            let _ = app.emit("windeck://float-ball-config", &st.config);
+                        }
+                    }
+                }
+                "release_window" => {
+                    release_main_window(app);
+                }
+                "awake_off" => apply_tray_awake(app, KeepAwakeMode::Off),
+                "awake_sys" => apply_tray_awake(app, KeepAwakeMode::SystemOnly),
+                "awake_disp" => apply_tray_awake(app, KeepAwakeMode::SystemAndDisplay),
+                "scene_daily" => apply_tray_scene(app, "builtin_daily"),
+                "scene_gaming" => apply_tray_scene(app, "builtin_gaming"),
+                "scene_remote" => apply_tray_scene(app, "builtin_remote"),
+                "scene_download" => apply_tray_scene(app, "builtin_download"),
+                "lock_elevation" => {
+                    let app_clone = app.clone();
+                    spawn_work(move || {
+                        let state = app_clone.state::<AppState>();
+                        let status = state.elevation.lock();
                         if app_clone.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
-                            let _ = app_clone.emit("windeck://proxy-traffic-config", &st.config);
+                            let _ = app_clone.emit("windeck://elevation-changed", &status);
                         }
-                    }
-                });
-            }
-            "mem_monitor_toggle" => {
-                let state = app.state::<AppState>();
-                let next = !state.mem_guard.status().config.monitor_enabled;
-                if let Ok(st) = state.mem_guard.toggle_monitor(next) {
-                    if let Some(handles) = state.tray.lock().as_ref() {
-                        handles.sync_mem_monitor(st.config.monitor_enabled);
-                    }
-                    if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
-                        let _ = app.emit("windeck://mem-config", &st.config);
-                    }
+                    });
                 }
-            }
-            "mem_trim_now" => {
-                let app_clone = app.clone();
-                std::thread::spawn(move || {
-                    let state = app_clone.state::<AppState>();
-                    let res = state.engine.execute_action(
-                        "hardware.memory.optimize",
-                        &json!({ "mode": "working_set" }),
-                    );
-                    state.health_runner.clear_warm_caches();
-                    if res.is_ok() {
-                        state.mem_guard.record_manual_release_point();
-                        state.float_ball.trigger_trim_flash();
-                    }
-                });
-            }
-            "float_ball_toggle" => {
-                let state = app.state::<AppState>();
-                let next = !state.float_ball.config_snapshot().enabled;
-                if let Ok(st) = state.float_ball.toggle_enabled(next) {
-                    if let Some(handles) = state.tray.lock().as_ref() {
-                        handles.sync_float_ball(st.config.enabled);
-                    }
-                    if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
-                        let _ = app.emit("windeck://float-ball-config", &st.config);
-                    }
+                "quit" => {
+                    request_full_exit(app);
                 }
+                _ => {}
             }
-            "float_ball_reset" => {
-                let state = app.state::<AppState>();
-                let _ = state.float_ball.disable_click_through();
-                if let Ok(st) = state.float_ball.reset_position() {
-                    if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
-                        let _ = app.emit("windeck://float-ball-config", &st.config);
-                    }
-                }
-            }
-            "release_window" => {
-                release_main_window(app);
-            }
-            "awake_off" => apply_tray_awake(app, KeepAwakeMode::Off),
-            "awake_sys" => apply_tray_awake(app, KeepAwakeMode::SystemOnly),
-            "awake_disp" => apply_tray_awake(app, KeepAwakeMode::SystemAndDisplay),
-            "scene_daily" => apply_tray_scene(app, "builtin_daily"),
-            "scene_gaming" => apply_tray_scene(app, "builtin_gaming"),
-            "scene_remote" => apply_tray_scene(app, "builtin_remote"),
-            "scene_download" => apply_tray_scene(app, "builtin_download"),
-            "lock_elevation" => {
-                let app_clone = app.clone();
-                std::thread::spawn(move || {
-                    let state = app_clone.state::<AppState>();
-                    let status = state.elevation.lock();
-                    if app_clone.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
-                        let _ = app_clone.emit("windeck://elevation-changed", &status);
-                    }
-                });
-            }
-            "quit" => {
-                request_full_exit(app);
-            }
-            _ => {}
         })
         .build(app)?;
 
@@ -753,10 +935,20 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
     })
 }
 
+fn spawn_work(job: impl FnOnce() + Send + 'static) {
+    let Ok(guard) = crate::quietshift::Work::begin() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let _guard = guard;
+        job();
+    });
+}
+
 fn apply_tray_scene(app: &AppHandle, profile_id: &str) {
     let app_clone = app.clone();
     let pid = profile_id.to_string();
-    std::thread::spawn(move || {
+    spawn_work(move || {
         let state = app_clone.state::<AppState>();
         let res = state
             .engine
@@ -778,7 +970,7 @@ fn apply_tray_scene(app: &AppHandle, profile_id: &str) {
 
 fn apply_tray_awake(app: &AppHandle, mode: KeepAwakeMode) {
     let app_clone = app.clone();
-    std::thread::spawn(move || {
+    spawn_work(move || {
         let state = app_clone.state::<AppState>();
         let res = state
             .engine
@@ -899,36 +1091,45 @@ pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<()> {
         .get_settings()
         .unwrap_or_default();
 
-    let win = WebviewWindowBuilder::new(
-        app,
-        MAIN_WINDOW_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .title("WinDeck — 系统控制中心")
-    .inner_size(1260.0, 810.0)
-    .min_inner_size(920.0, 620.0)
-    .decorations(false)
-    .transparent(true)
-    .shadow(true)
-    .background_color(Color(0, 0, 0, 0))
-    .additional_browser_args(LEAN_WEBVIEW2_ARGS)
-    .center()
-    .resizable(true)
-    .visible(false)
-    .build()?;
+    build_main_window(app, settings, true)
+}
+
+pub(crate) fn build_main_window(
+    app: &AppHandle,
+    settings: crate::core::types::AppSettings,
+    visible: bool,
+) -> tauri::Result<()> {
+    let win =
+        WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
+            .title("WinDeck — 系统控制中心")
+            .inner_size(1260.0, 810.0)
+            .min_inner_size(920.0, 620.0)
+            .decorations(false)
+            .transparent(true)
+            .shadow(true)
+            .background_color(Color(0, 0, 0, 0))
+            .additional_browser_args(LEAN_WEBVIEW2_ARGS)
+            .center()
+            .resizable(true)
+            .focused(false)
+            .visible(false)
+            .build()?;
 
     // Publish the executable icon before Explorer creates the taskbar button.
     #[cfg(windows)]
     crate::taskbar::install(&win, crate::taskbar::Role::Main)?;
     let native_ok = apply_native_backdrop(&win, &settings.theme, &settings.window_backdrop);
-    app.state::<AppState>()
-        .native_backdrop_active
-        .store(native_ok, Ordering::SeqCst);
+    if let Some(s) = app.try_state::<AppState>() {
+        s.native_backdrop_active.store(native_ok, Ordering::SeqCst);
+    }
 
     let handle_for_event = app.clone();
     win.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
-            let state = handle_for_event.state::<AppState>();
+            let Some(state) = handle_for_event.try_state::<AppState>() else {
+                api.prevent_close();
+                return;
+            };
             if state.exit_ready.load(Ordering::SeqCst) {
                 return;
             }
@@ -955,6 +1156,10 @@ pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<()> {
             }
         }
         WindowEvent::Destroyed => {
+            crate::quietshift::host::detach();
+            if handle_for_event.try_state::<AppState>().is_none() {
+                return;
+            }
             // Reclaim SQLite caches & Rust host working set once WebView2 releases cleanly.
             let h = handle_for_event.clone();
             std::thread::spawn(move || {
@@ -967,8 +1172,10 @@ pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<()> {
         _ => {}
     });
 
-    win.show()?;
-    let _ = win.set_focus();
+    if visible {
+        win.show()?;
+        let _ = win.set_focus();
+    }
     Ok(())
 }
 
@@ -1007,6 +1214,9 @@ pub fn request_full_exit(app: &AppHandle) {
     let state = app.state::<AppState>();
     if state.quitting.swap(true, Ordering::SeqCst) {
         return;
+    }
+    if !crate::quietshift::host::stopping() {
+        crate::quietshift::quitting();
     }
     crate::weather_window::remember(app, true);
     if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {

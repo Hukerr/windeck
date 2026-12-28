@@ -575,6 +575,11 @@ fn validate_target_window(hwnd: windows::Win32::Foundation::HWND) -> AppResult<(
 
 /// Restores every window modified by WinDeck (hidden, click-through, and borderless fullscreen).
 /// Intended to be invoked during graceful application exit so no managed windows are left stranded.
+pub fn has_managed_windows() -> bool {
+    let t=tracker().lock();
+    !(t.hidden_by_us.is_empty() && t.borderless_saved.is_empty() && t.click_through_saved.is_empty())
+}
+
 pub fn restore_all_managed_windows() -> usize {
     let (hidden, borderless, click_through) = {
         let mut tr = tracker().lock();
