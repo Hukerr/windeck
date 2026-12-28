@@ -244,9 +244,11 @@ jobs:
             "dist-signed\WinDeck-${env:VERSION}-x64-portable.exe" `
             "dist-signed\SHA256SUMS.txt"
 
+  # A manually reviewed unsigned release uses the legacy updater. Do not
+  # enter the signing environment until the Windows signing service is set up.
   quietshift:
     needs: [publish, sign-and-checksum]
-    if: ${{ always() && !cancelled() && github.repository == 'Hukerr/windeck' && (needs.publish.result == 'success' || (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease)) }}
+    if: ${{ always() && !cancelled() && github.repository == 'Hukerr/windeck' && vars.SIGNPATH_ORGANIZATION_ID != '' && (needs.publish.result == 'success' || (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease)) }}
     runs-on: windows-latest
     environment: quietshift-production
     permissions:
