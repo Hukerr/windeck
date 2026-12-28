@@ -84,6 +84,18 @@
       featureIconBg: 'linear-gradient(180deg, #3b9eff 0%, #0071e3 100%)',
     },
     {
+      id: 'feat:quietshift',
+      category: '功能直达',
+      title: 'WinDeck 自动更新',
+      subtitle: '查看当前版本、后台更新状态和检查频率',
+      keywords: ['QuietShift', '无感更新', '版本更新', '自动更新', 'automatic updates', 'update status'],
+      badge: '设置',
+      route: 'settings',
+      tab: 'update',
+      featureIcon: 'shield-check',
+      featureIconBg: 'linear-gradient(180deg, #47bf86, #15805f)',
+    },
+    {
       id: 'feat:settings',
       category: '功能直达',
       title: '软件设置与语言切换',

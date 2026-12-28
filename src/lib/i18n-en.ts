@@ -1287,6 +1287,8 @@ const EXACT: Record<string, string> = {
   '软件管理、驱动备份与组件': 'Software, Drivers & Components',
   '系统安全与更新策略': 'Security & Windows Update',
   '操作审计、一键回滚与蓝屏诊断': 'Audit Log, Rollback & BSOD Crash Analyzer',
+  'WinDeck 自动更新': 'WinDeck automatic updates',
+  '查看当前版本、后台更新状态和检查频率': 'View the current version, update status and check interval',
   '一键综合体检': 'One-Click System Health Check',
   '系统还原点': 'System Restore Point',
   '一键回滚': 'Rollback',
