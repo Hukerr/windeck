@@ -9,7 +9,7 @@
   const active = $derived(app.quiet?.enabled === true);
   const summary = $derived.by(() => {
     if (!active && app.quiet?.managed) return label('已暂停后台检查和自动更新。你仍然可以查看发布说明。', 'Automatic checks and updates are paused. You can still view release notes.');
-    if (!active) return label('启用后自动从 GitHub 下载并验证正式版。等你停手、任务结束后切换，无需手动重启。', 'Automatically download and verify GitHub releases. Switch between tasks without a manual restart.');
+    if (!active) return label('自动从 GitHub 获取正式版，核对 WinDeck 项目签名和更新清单。等你操作结束再切换，无需重启。', 'Check both the WinDeck project signature and update manifest for GitHub releases. Switch between tasks without a restart.');
     switch (app.quiet?.phase) {
       case 'checking': return label('正在后台验证更新，可以继续使用。', 'Checking in the background. You can keep working.');
       case 'waiting': return label('新版已就绪，正在等当前操作完成。', 'Ready to update after your current work.');
@@ -31,7 +31,7 @@
   <div class="flex flex-wrap items-center gap-3 {prompt ? 'border-b border-border bg-accent-soft px-5 py-3' : 'py-1'}">
     <ShieldCheck class="shrink-0 text-accent" size={17} />
     <div class="min-w-48 flex-1">
-      <div class="text-[13px] font-semibold text-ink">{label('自动更新', 'Automatic updates')}</div>
+      <div class="text-[13px] font-semibold text-ink">{label('QuietShift 无感更新', 'QuietShift automatic updates')}</div>
       <div class="mt-0.5 text-[12px] text-ink-muted" aria-live="polite">{summary}</div>
     </div>
     {#if prompt}

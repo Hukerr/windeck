@@ -117,7 +117,10 @@ class AppStore {
     try {
       await invoke('quietshift_choose', { enabled });
       await this.readQuiet();
-      if (!this.quiet?.managed) await this.refreshUpdateOverview();
+      if (!this.quiet?.managed) {
+        await this.refreshUpdateOverview();
+        if (!enabled && this.settings.autoCheckUpdates) void this.runSilentUpdateCheck();
+      }
     } catch {
       this.pushToast('warn', this.settings.language === 'en-US'
         ? 'Wait for the current update to finish, then try again.' : '请等当前更新任务结束后再试。');
@@ -929,7 +932,7 @@ class AppStore {
         .getUpdateOverview()
         .then((ov) => this.applyUpdateOverview(ov))
         .catch(() => {});
-      if (settings.autoCheckUpdates && !this.autoUpdateCheckedOnce) {
+      if (settings.autoCheckUpdates && !this.autoUpdateCheckedOnce && !(this.quiet?.available && this.quiet.choice === null)) {
         this.autoUpdateCheckedOnce = true;
         if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
         this.autoUpdateTimer = setTimeout(() => {

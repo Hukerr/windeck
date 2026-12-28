@@ -1,6 +1,6 @@
 [package]
 name = "windeck"
-version = "0.2.7"
+version = "0.2.8"
 description = "Lightweight unified Windows 11 system control center"
 license = "MIT"
 repository = "https://github.com/Hukerr/windeck"
@@ -51,6 +51,8 @@ windows = { version = "0.58", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
     "Win32_Security_WinTrust",
     "Win32_System_Console",
     "Win32_Storage_EnhancedStorage",

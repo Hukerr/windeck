@@ -8,7 +8,6 @@ use windows::{
     core::{w, PCWSTR},
     Win32::{
         Foundation::HWND,
-        Security::WinTrust::*,
         Storage::FileSystem::*,
         System::{
             Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
@@ -26,30 +25,6 @@ fn wide(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
-// Use Windows policy offline too. Do not let WinTrust fetch URLs at startup.
-pub fn authentic(path: &Path) -> bool {
-    let path = wide(path);
-    let mut file = WINTRUST_FILE_INFO {
-        cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
-        pcwszFilePath: PCWSTR(path.as_ptr()),
-        ..Default::default()
-    };
-    let mut data = WINTRUST_DATA {
-        cbStruct: std::mem::size_of::<WINTRUST_DATA>() as u32,
-        dwUIChoice: WTD_UI_NONE,
-        dwUnionChoice: WTD_CHOICE_FILE,
-        Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
-        dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_DISABLE_MD2_MD4,
-        ..Default::default()
-    };
-    unsafe {
-        WinVerifyTrust(
-            HWND::default(),
-            &mut { WINTRUST_ACTION_GENERIC_VERIFY_V2 },
-            (&mut data as *mut WINTRUST_DATA).cast(),
-        ) == 0
-    }
-}
 pub fn verify_host(path: &Path, serial: u64) -> Result<()> {
     let path16 = wide(path);
     unsafe {
@@ -73,7 +48,7 @@ pub fn verify_host(path: &Path, serial: u64) -> Result<()> {
         );
         require(x.dwSignature == 0xFEEF04BD && image::serial(&version)? == serial)?;
     }
-    require(standard() && (cfg!(feature = "quietshift-local") || authentic(path)))
+    require(standard() && (cfg!(feature = "quietshift-local") || super::publisher::verify(path)))
 }
 
 pub fn parent() -> Result<(u32, PathBuf)> {
@@ -96,9 +71,31 @@ pub fn parent() -> Result<(u32, PathBuf)> {
     require(if cfg!(feature = "quietshift-local") {
         path.starts_with(super::local_root())
     } else {
-        authentic(&path) && authentic(&me)
+        super::publisher::verify(&path) && (path == me || super::publisher::verify(&me))
     })?;
     Ok((pid, path))
+}
+
+#[cfg(not(feature = "quietshift-local"))]
+pub fn redirected_profile() -> Option<String> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    let normal = unsafe {
+        let raw = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
+        let path = std::ffi::OsString::from_wide(raw.as_wide());
+        CoTaskMemFree(Some(raw.0.cast()));
+        PathBuf::from(path)
+    };
+    if !local.is_absolute() || local == normal {
+        return None;
+    }
+    let local = local.canonicalize().ok()?;
+    if local == normal.canonicalize().ok()? {
+        return None;
+    }
+    Some(image::digest(local.as_os_str().as_encoded_bytes())[..24].into())
 }
 
 pub fn foreground() -> u32 {

@@ -12,6 +12,7 @@ param(
     [Parameter(Mandatory)][string]$Directory,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = (Get-Content -Raw "$PSScriptRoot/../package.json" | ConvertFrom-Json).version,
     [switch]$RequireSigned,
+    [switch]$ProjectSigned,
     [switch]$WriteManifest,
     [string]$Receipt
 )
@@ -77,6 +78,16 @@ function Assert-WinDeckVersion($Info, [string]$Expected) {
 }
 
 function Test-WinDeckRelease {
+    if ($ProjectSigned -and ($RequireSigned -or $Receipt)) {
+        throw 'Project signing cannot issue a SignPath or CI receipt.'
+    }
+    if ($ProjectSigned) {
+        $verifier = Join-Path $PSScriptRoot '../src-tauri/target/debug/examples/verify_publisher.exe'
+        & cargo build --quiet --locked --manifest-path "$PSScriptRoot/../src-tauri/Cargo.toml" --example verify_publisher --target-dir "$PSScriptRoot/../src-tauri/target"
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $verifier -PathType Leaf)) {
+            throw 'The pinned publisher verifier could not be built.'
+        }
+    }
     $root = (Get-Item -LiteralPath $Directory).FullName
     $setup = "WinDeck-$Version-x64-setup.exe"
     $portable = "WinDeck-$Version-x64-portable.exe"
@@ -100,7 +111,7 @@ function Test-WinDeckRelease {
         $hasManifest = Test-Path -LiteralPath $manifest
         if ($hasManifest) {
             Assert-ReleaseManifest $manifest $lines
-        } elseif ($RequireSigned -and !$WriteManifest) {
+        } elseif (($RequireSigned -or $ProjectSigned) -and !$WriteManifest) {
             throw 'Missing SHA256SUMS.txt for the signed release.'
         }
         $signer = $null
@@ -117,7 +128,12 @@ function Test-WinDeckRelease {
             Assert-WinDeckVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($path)) $Version
             $signature = Get-AuthenticodeSignature -LiteralPath $path
             Write-Host "$name SHA256=$($hashes[$name]) Authenticode=$($signature.Status)"
-            if ($signature.Status -eq 'NotSigned' -and !$RequireSigned) {
+            if ($ProjectSigned) {
+                # A project certificate is private to WinDeck. Only the native verifier
+                # with the checked-in certificate can decide this policy.
+                & $verifier $path
+                if ($LASTEXITCODE -ne 0) { throw "Invalid WinDeck project signature on $name." }
+            } elseif ($signature.Status -eq 'NotSigned' -and !$RequireSigned) {
                 Write-Warning "$name is unsigned."
             } elseif ($signature.Status -ne 'Valid') {
                 throw "Invalid or missing Authenticode signature on $name."

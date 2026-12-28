@@ -180,6 +180,16 @@ fn only_retired_content_is_pruned_after_confirmation() {
 }
 
 #[test]
+fn unrelated_system_signature_and_unsigned_test_binary_are_not_publishers() {
+    assert!(!publisher::verify(&std::env::current_exe().unwrap()));
+    let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join("System32")
+        .join("cmd.exe");
+    assert!(system.is_file());
+    assert!(!publisher::verify(&system));
+}
+
+#[test]
 fn revoked_policy_or_damaged_block_cannot_create_a_host() {
     let root = std::env::temp_dir().join(format!("wd-qs-{}", uuid::Uuid::new_v4()));
     image::folder(&root).unwrap();

@@ -8,6 +8,7 @@ pub(crate) mod host;
 mod image;
 mod peer;
 mod platform;
+mod publisher;
 mod supervisor;
 #[cfg(test)]
 mod tests;
@@ -95,6 +96,19 @@ pub fn context() -> tauri::Context<tauri::Wry> {
         c.config_mut().identifier = "local.windeck.acceptance".into();
         c
     };
+    // A launcher with a redirected local profile must not forward windows or
+    // WebView state to an instance using a different database. Retain the
+    // existing identity for normal profiles (including upgrades from 0.2.7).
+    #[cfg(not(feature = "quietshift-local"))]
+    let c = {
+        let mut c = c;
+        if let Some(suffix) = platform::redirected_profile() {
+            c.config_mut()
+                .identifier
+                .push_str(&format!(".profile-{suffix}"));
+        }
+        c
+    };
     c
 }
 
@@ -120,7 +134,7 @@ pub fn start(args: &[String]) -> bool {
     }
     if !platform::standard()
         || (!cfg!(feature = "quietshift-local")
-            && (cfg!(debug_assertions) || !platform::authentic(&me)))
+            && (cfg!(debug_assertions) || !publisher::verify(&me)))
     {
         return false;
     }
@@ -196,7 +210,8 @@ impl Preference {
     }
 }
 pub fn allow_legacy_background(store: &crate::core::store::Store) -> bool {
-    !Preference::read(store).enrolled()
+    let pref = Preference::read(store);
+    !pref.enrolled() && !(controlled() && pref == Preference::Undecided)
 }
 
 fn policy(state: &AppState) -> Value {
