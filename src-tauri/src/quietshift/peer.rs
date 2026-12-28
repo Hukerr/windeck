@@ -68,11 +68,13 @@ impl Peer {
                 while let Ok(msg) = read_line(&mut rd) {
                     let data = &msg["data"];
                     match msg["event"].as_str() {
-                        Some("state") if data["schema"] == 1 => {
-                            let mut s = cp.lock();
-                            if s.is_object() {
-                                s["state"] = data.clone();
-                            }
+                        Some("state")
+                            if data["state"]["schema"] == 1 && data["bounds"].is_object() =>
+                        {
+                            *cp.lock() = data.clone();
+                        }
+                        Some("detached") => {
+                            *cp.lock() = json!({"state":null,"bounds":null});
                         }
                         Some("policy") => consent.store(data["enabled"] == true, Ordering::Release),
                         Some("quit") => {

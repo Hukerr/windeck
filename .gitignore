@@ -20,6 +20,13 @@ src-tauri/gen/schemas/*.json
 *.db-wal
 *.db-shm
 *.tok
+
+# QuietShift signing material and local distribution state
+*.pem
+*.qsb
+*.qsu
+*.qsapp
+*.qsapp.blocks/
 .vscode/*
 !.vscode/extensions.json
 .idea

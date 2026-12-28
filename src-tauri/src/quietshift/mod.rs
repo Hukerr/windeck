@@ -9,6 +9,8 @@ mod image;
 mod peer;
 mod platform;
 mod supervisor;
+#[cfg(test)]
+mod tests;
 
 use crate::AppState;
 use serde_json::{json, Value};
@@ -37,9 +39,16 @@ const PROTOCOL: &str = "quietshift/desktop/1";
 const LIMIT: usize = 1024 * 1024;
 const CHOICE: &str = "quietshift.enabled.v1";
 const SEALED: usize = usize::MAX;
+// Serialize channel selection with the previous updater's check/start entry
+// points. Downloads that outlive a call also set legacy_busy() until finished.
+static CHANNEL: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+pub fn legacy_access() -> Option<parking_lot::MutexGuard<'static, ()>> {
+    let guard = CHANNEL.try_lock()?;
+    (!managed()).then_some(guard)
+}
 static WORK: AtomicUsize = AtomicUsize::new(0);
 static PARENT: OnceLock<(u32, PathBuf)> = OnceLock::new();
-static ENABLED: AtomicBool = AtomicBool::new(false);
+static ENROLLED: AtomicBool = AtomicBool::new(false);
 static PHASE: parking_lot::Mutex<&'static str> = parking_lot::Mutex::new("idle");
 
 pub fn entry() -> io::Result<PathBuf> {
@@ -56,7 +65,7 @@ pub fn controlled() -> bool {
 }
 pub fn managed() -> bool {
     controlled()
-        && (ENABLED.load(Ordering::Acquire) || entry().ok() != std::env::current_exe().ok())
+        && (ENROLLED.load(Ordering::Acquire) || entry().ok() != std::env::current_exe().ok())
 }
 pub fn sealed() -> bool {
     WORK.load(Ordering::Acquire) == SEALED
@@ -157,18 +166,46 @@ impl<'a> tauri::ipc::CommandArg<'a, tauri::Wry> for Work {
     }
 }
 
+// A decline leaves legacy preferences alone. Switching off after opt-in
+// must not quietly revive a previously enabled legacy background download.
+#[derive(Debug, PartialEq, Eq)]
+enum Preference {
+    Undecided,
+    Legacy,
+    Active,
+    Paused,
+}
+impl Preference {
+    fn read(store: &crate::core::store::Store) -> Self {
+        match store.get_kv(CHOICE) {
+            Ok(None) => Self::Undecided,
+            Ok(Some(v)) if v == "true" => Self::Active,
+            Ok(Some(v)) if v == "false" => Self::Legacy,
+            _ => Self::Paused, // also fail closed on an unreadable choice
+        }
+    }
+    fn enrolled(&self) -> bool {
+        matches!(self, Self::Active | Self::Paused)
+    }
+    fn next(&self, enabled: bool) -> &'static str {
+        match (enabled, self.enrolled()) {
+            (true, _) => "true",
+            (false, true) => r#""paused""#,
+            (false, false) => "false",
+        }
+    }
+}
+pub fn allow_legacy_background(store: &crate::core::store::Store) -> bool {
+    !Preference::read(store).enrolled()
+}
+
 fn policy(state: &AppState) -> Value {
-    let choice = state
-        .engine
-        .store()
-        .get_kv(CHOICE)
-        .ok()
-        .flatten()
-        .and_then(|s| serde_json::from_str::<bool>(&s).ok());
+    let pref = Preference::read(state.engine.store());
+    let choice = (pref != Preference::Undecided).then_some(pref == Preference::Active);
     let settings = state.engine.get_settings().ok();
     let allowed = settings.as_ref().is_some_and(|s| s.auto_check_updates);
     let enabled = controlled() && choice == Some(true) && allowed;
-    ENABLED.store(enabled, Ordering::Release);
+    ENROLLED.store(pref.enrolled(), Ordering::Release);
     json!({"available":controlled(),"choice":choice,"enabled":enabled,"managed":managed(),
         "hours":settings.map(|s|s.update_check_interval_hours.clamp(24,168)).unwrap_or(24),
         "phase":*PHASE.lock()})
@@ -189,16 +226,16 @@ pub fn quietshift_choose(
     _work: Work,
 ) -> Result<Value> {
     require(window.label() == "main" && controlled() && platform::standard())?;
+    let _channel = CHANNEL.try_lock().ok_or("update check in progress")?;
     if enabled {
         require(
             state.engine.get_settings().map_err(err)?.auto_check_updates
                 && !crate::core::updater::legacy_busy(),
         )?;
     }
-    state
-        .engine
-        .store()
-        .set_kv(CHOICE, if enabled { "true" } else { "false" })
+    let store = state.engine.store();
+    store
+        .set_kv(CHOICE, Preference::read(store).next(enabled))
         .map_err(err)?;
     let p = policy(&state);
     host::event("policy", p.clone());

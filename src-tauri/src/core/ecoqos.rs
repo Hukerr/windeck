@@ -256,6 +256,13 @@ pub fn save_whitelist_kv(store: &Store, list: &[String]) -> AppResult<Vec<String
     Ok(clean)
 }
 
+/// Both manual and automatic process policies would be undone during shutdown.
+pub(crate) fn has_session_policy() -> bool {
+    shared().0.lock().map_or(true, |state| {
+        state.enabled || !state.manual_pids.is_empty() || !state.throttled_pids.is_empty()
+    })
+}
+
 pub fn is_auto_enabled() -> bool {
     let (lock, _) = shared();
     lock.lock().map(|g| g.enabled).unwrap_or(false)

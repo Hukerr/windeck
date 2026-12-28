@@ -108,6 +108,15 @@ pub fn foreground() -> u32 {
     }
     pid
 }
+// Only compare the Windows input timestamp, never capture keys or pointer data.
+pub fn last_input() -> Option<u32> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    unsafe { GetLastInputInfo(&mut info).as_bool().then_some(info.dwTime) }
+}
 pub fn allow_focus(pid: u32) {
     unsafe {
         let _ = AllowSetForegroundWindow(pid);

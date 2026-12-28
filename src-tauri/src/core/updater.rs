@@ -235,8 +235,12 @@ fn dl_state() -> &'static Mutex<UpdateDownloadStatus> {
 }
 
 pub(crate) fn legacy_busy() -> bool {
-    APPLY_IN_FLIGHT.load(Ordering::SeqCst) || CHECK_IN_FLIGHT.load(Ordering::SeqCst)
-        || matches!(dl_state().lock().phase.as_str(),"fetching_checksum"|"downloading"|"verifying")
+    APPLY_IN_FLIGHT.load(Ordering::SeqCst)
+        || CHECK_IN_FLIGHT.load(Ordering::SeqCst)
+        || matches!(
+            dl_state().lock().phase.as_str(),
+            "fetching_checksum" | "downloading" | "verifying"
+        )
 }
 
 pub fn get_update_download_status() -> UpdateDownloadStatus {

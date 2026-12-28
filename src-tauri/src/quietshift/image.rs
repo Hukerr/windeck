@@ -106,7 +106,7 @@ pub fn decode(raw: &[u8]) -> Result<Image> {
         VerifyingKey::from_public_key_der(&Base64::decode_vec(&pem).map_err(err)?).map_err(err)?;
     parse(raw, c["id"].as_str().ok_or("no id")?, &key)
 }
-fn parse(raw: &[u8], id: &str, key: &VerifyingKey) -> Result<Image> {
+pub(super) fn parse(raw: &[u8], id: &str, key: &VerifyingKey) -> Result<Image> {
     require((65..=LIMIT).contains(&raw.len()))?;
     let (sig, msg) = raw.split_at(64);
     key.verify_strict(msg, &Signature::from_slice(sig).map_err(err)?)
@@ -228,6 +228,36 @@ impl Image {
         updater::validate_pe_file(&file, false).map_err(err)?;
         super::platform::verify_host(&file, self.version)?;
         Ok(guard)
+    }
+
+    // After confirmation retire only files named by a formerly trusted
+    // pointer. Never recursively erase a user's folder or follow a reparse
+    // point. Keep all blocks needed by both bootable versions.
+    pub fn retire(&self, root: &Path, keep: [&Image; 2]) {
+        if keep
+            .iter()
+            .any(|v| v.version <= self.version || v.path(root) == self.path(root))
+        {
+            return;
+        }
+        let exe = self.path(root);
+        let dir = root.join("blocks");
+        for (_, hash) in &self.entries[0].1.blocks {
+            if keep
+                .iter()
+                .any(|v| v.entries[0].1.blocks.iter().any(|(_, h)| h == hash))
+            {
+                continue;
+            }
+            let block = dir.join(format!("{hash}.qsb"));
+            if plain(&block).is_ok() {
+                let _ = fs::remove_file(block);
+            }
+        }
+        if plain(&exe).is_ok() {
+            let _ = fs::remove_file(&exe);
+            let _ = fs::remove_dir(exe.parent().unwrap());
+        }
     }
 
     pub fn stage(

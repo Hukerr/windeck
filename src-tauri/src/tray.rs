@@ -686,7 +686,9 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<TrayHandles> {
                 ..
             } = event
             {
-                let _ = ensure_main_window(tray.app_handle());
+                if let Ok(_flight) = crate::quietshift::Work::begin() {
+                    let _ = ensure_main_window(tray.app_handle());
+                }
             }
         })
         .on_menu_event(|app, event| {

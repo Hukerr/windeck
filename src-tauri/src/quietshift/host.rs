@@ -18,6 +18,9 @@ static OUTPUT: Mutex<()> = Mutex::new(());
 pub fn detach() {
     PIPE.lock().take();
     REPLY.lock().take();
+    if controlled() && !stopping() {
+        event("detached", Value::Null);
+    }
 }
 pub fn stopping() -> bool {
     STOPPING.load(Ordering::Acquire)
@@ -66,7 +69,10 @@ pub(crate) fn quietshift_reply(window: WebviewWindow, id: u64, value: Value) -> 
     }
     if id == 0 {
         if !sealed() && window.try_state::<AppState>().is_some() {
-            event("state", value);
+            let placement = bounds(&window)?;
+            if placement["min"] != true && value["schema"] == 1 {
+                event("state", json!({"state":value,"bounds":placement}));
+            }
         }
     } else {
         let mut slot = REPLY.lock();
@@ -116,20 +122,26 @@ fn busy(state: &AppState) -> bool {
         || state.engine.transfer_busy()
         || state.pending_open_route.lock().is_some()
         || crate::core::display::pending_display_change_remaining_secs().is_some()
-        || crate::core::ecoqos::is_auto_enabled()
+        || crate::core::ecoqos::has_session_policy()
         || crate::core::toolbox::has_managed_windows()
         || crate::core::updater::legacy_busy()
 }
 fn bounds(w: &WebviewWindow) -> Result<Value> {
     let p = w.outer_position().map_err(err)?;
     let s = w.inner_size().map_err(err)?;
+    let focus = platform::foreground() == std::process::id();
     Ok(json!({"x":p.x,"y":p.y,"width":s.width,"height":s.height,
       "visible":w.is_visible().map_err(err)?,"max":w.is_maximized().map_err(err)?,
-      "min":w.is_minimized().map_err(err)?,"focus":platform::foreground()==std::process::id()}))
+      "min":w.is_minimized().map_err(err)?, "input":focus.then(platform::last_input).flatten(),"focus":focus}))
 }
 fn snapshot(app: &AppHandle, final_read: bool) -> Result<Value> {
     let state = app.state::<AppState>();
-    if WORK.load(Ordering::Acquire) != 0 || busy(&state) {
+    if WORK.load(Ordering::Acquire) != 0
+        || busy(&state)
+        || app
+            .get_webview_window("weather")
+            .is_some_and(|w| w.is_focused().unwrap_or(true))
+    {
         return Ok(json!({"busy":true}));
     }
     let snap = if let Some(w) = app.get_webview_window("main") {
@@ -139,7 +151,11 @@ fn snapshot(app: &AppHandle, final_read: bool) -> Result<Value> {
         if b["min"] == true {
             return Ok(json!({"busy":true}));
         }
-        let data = ui("snapshot", json!({"seal":final_read}))?;
+        let data = match ui("snapshot", json!({"seal":final_read})) {
+            Ok(s) => s,
+            Err(_) if app.get_webview_window("main").is_none() => return Ok(json!({"busy":true})),
+            Err(e) => return Err(e),
+        };
         if data["busy"] == true || data["schema"] != 1 || b != bounds(&w)? {
             if final_read {
                 let _ = ui("resume", Value::Null);
@@ -175,7 +191,9 @@ fn prepare(app: &AppHandle, snapshot: &Value) -> Result<()> {
         })?;
     }
     let w = app.get_webview_window("main").ok_or("missing window")?;
-    if b["max"] != true && b["min"] != true {
+    // Move to the original monitor before maximizing, including displays
+    // left of the primary monitor with negative desktop coordinates.
+    if b["min"] != true {
         if let (Some(x), Some(y), Some(width), Some(height)) = (
             b["x"].as_i64(),
             b["y"].as_i64(),
@@ -214,7 +232,12 @@ fn engage(app: &AppHandle, saved: &Value) -> Result<()> {
     require(ui("engage", saved["state"].clone())? == true)?;
     let w = app.get_webview_window("main").ok_or("missing window")?;
     if b["visible"] == true {
-        if b["focus"] == true && b["min"] != true {
+        // The user may have switched to another app while this renderer was
+        // loading. Never take focus back from that app on a handoff.
+        let focus = b["focus"] == true
+            && (saved["initial"] == true
+                || (b["input"].is_u64() && b["input"] == json!(platform::last_input())));
+        if focus && b["min"] != true {
             w.show().map_err(err)?;
             w.set_focus().map_err(err)?;
         } else {
@@ -226,7 +249,7 @@ fn engage(app: &AppHandle, saved: &Value) -> Result<()> {
         if b["min"] == true {
             w.minimize().map_err(err)?
         }
-        if b["focus"] == true && !saved["initial"].as_bool().unwrap_or(false) {
+        if focus && !saved["initial"].as_bool().unwrap_or(false) {
             require(
                 ui("focus", Value::Null)? == true && platform::foreground() == std::process::id(),
             )?;
@@ -282,7 +305,13 @@ impl Session {
                         && state.engine.get_settings().is_ok(),
                 )?;
                 if app.get_webview_window("main").is_some() {
-                    require(ui("health", Value::Null)? == true)?;
+                    // A renderer deliberately closed to tray may have dropped
+                    // the reply channel while the health request was pending.
+                    let healthy = ui("health", Value::Null);
+                    require(
+                        matches!(healthy, Ok(Value::Bool(true)))
+                            || app.get_webview_window("main").is_none(),
+                    )?;
                 }
             }
             "policy" if live => return Ok(policy(&app.state::<AppState>())),

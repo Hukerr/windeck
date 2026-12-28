@@ -72,12 +72,15 @@ fn fetch(name: &str, max: usize) -> Result<Vec<u8>> {
         Ok(data)
     }
 }
+pub(super) fn eligible(version: u64, floor: u64) -> bool {
+    version > floor && version > serial()
+}
 fn download(root: &Path, floor: u64, allowed: Arc<AtomicBool>) -> Result<Option<Vec<u8>>> {
     let enabled = || allowed.load(Ordering::Acquire) && platform::standard();
     require(enabled())?;
     let raw = fetch("latest.qsu", image::LIMIT)?;
     let doc = image::decode(&raw)?;
-    if doc.version <= floor {
+    if !eligible(doc.version, floor) {
         return Ok(None);
     }
     doc.stage(root, fetch, enabled)?;
@@ -123,6 +126,7 @@ fn handover(
     next: &mut Peer,
     rx: &mpsc::Receiver<Wake>,
     root: &Path,
+    raw: &[u8],
 ) -> Result<Value> {
     old.phase("waiting");
     loop {
@@ -146,6 +150,9 @@ fn handover(
             continue;
         }
         require(old.consent.load(Ordering::Acquire) && !user_quit(old) && next.alive())?;
+        // Closing the app while waiting is not a failed trial. Only persist
+        // the probation record at the actual ownership boundary.
+        image::commit(&root.join(TRIAL), raw)?;
         trace("switching");
         *old.checkpoint.lock() = saved.clone();
         *next.checkpoint.lock() = saved.clone();
@@ -153,6 +160,13 @@ fn handover(
         require(old.wait(7000))?;
         return Ok(saved);
     }
+}
+
+fn record_check(root: &Path) {
+    let _ = image::commit(
+        &root.join("last-check"),
+        chrono::Utc::now().timestamp().to_string().as_bytes(),
+    );
 }
 
 fn observe(p: &mut Peer, rx: &mpsc::Receiver<Wake>) -> Result<()> {
@@ -171,7 +185,9 @@ fn observe(p: &mut Peer, rx: &mpsc::Receiver<Wake>) -> Result<()> {
 
 fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
     let root = cache_path();
-    let current = cached(&root, CURRENT);
+    // If the pointer itself is damaged prefer a previously confirmed host.
+    // Never promote an unconfirmed trial on boot.
+    let current = cached(&root, CURRENT).or_else(|| cached(&root, PREVIOUS));
     let trial = cached(&root, TRIAL);
     let mut floor = serial()
         .max(current.as_ref().map_or(0, |v| v.0))
@@ -181,12 +197,13 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
         Ok(peer) => peer,
         Err(e) if active_raw.is_some() => {
             trace(&format!("cold recovery {e}"));
-            image::commit(&root.join(TRIAL), active_raw.as_ref().unwrap())?;
+            // Read-only or full storage must not prevent emergency recovery.
+            let _ = image::commit(&root.join(TRIAL), active_raw.as_ref().unwrap());
             let mut fallback = None;
             if let Some((v, bytes)) = cached(&root, PREVIOUS) {
                 if v < floor {
                     if let Ok(p) = launch(&root, Some(&bytes), initial.clone()) {
-                        image::commit(&root.join(CURRENT), &bytes)?;
+                        let _ = image::commit(&root.join(CURRENT), &bytes);
                         fallback = Some((p, Some(bytes)));
                     }
                 }
@@ -205,6 +222,13 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
         }
         Err(e) => return Err(e),
     };
+    if active.version < floor {
+        active.phase("rolledBack");
+    }
+    // A confirmed update also needs to survive its next offline cold boot.
+    // Only a genuine early process death qualifies, never an explicit Quit.
+    let mut cold_deadline = Instant::now() + Duration::from_secs(30);
+    let mut check_cold = active_raw.is_some();
     let mut due = Instant::now();
     let mut failures = 0u32;
     let mut enabled = false;
@@ -218,19 +242,50 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
             return Ok(());
         }
         if !active.alive() {
-            return Ok(());
+            if !check_cold || Instant::now() >= cold_deadline || user_quit(&active) {
+                return Ok(());
+            }
+            check_cold = false;
+            let saved = active.checkpoint.lock().clone();
+            if let Some(raw) = active_raw.take() {
+                let _ = image::commit(&root.join(TRIAL), &raw);
+            }
+            let previous = cached(&root, PREVIOUS).filter(|(v, _)| *v < active.version);
+            let restored = previous.and_then(|(_, raw)| {
+                launch(&root, Some(&raw), saved.clone())
+                    .ok()
+                    .map(|p| (p, raw))
+            });
+            if let Some((p, raw)) = restored {
+                let _ = image::commit(&root.join(CURRENT), &raw);
+                active_raw = Some(raw);
+                active = p;
+            } else {
+                let _ = fs::remove_file(root.join(CURRENT));
+                active = launch(&root, None, saved)?;
+            }
+            active.phase("rolledBack");
+            policy_due = Instant::now();
+            continue;
         }
         forward(&mut active, &rx);
         if Instant::now() >= policy_due {
-            let p = active.call("policy", Value::Null)?;
+            let Ok(p) = active.call("policy", Value::Null) else {
+                // Failure to read policy never authorizes a check or kills a
+                // live user task. Recheck process state on the next pass.
+                enabled = false;
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
+            };
             let on = p["enabled"] == true;
             let period = p["hours"].as_u64().unwrap_or(24).clamp(24, 168) * 3600;
             if on && (!enabled || (!cfg!(feature = "quietshift-local") && interval != period)) {
                 if !cfg!(feature = "quietshift-local") {
                     interval = period;
                 }
-                let last = fs::read_to_string(root.join("last-check"))
+                let last = image::read(&root.join("last-check"), 32)
                     .ok()
+                    .and_then(|v| String::from_utf8(v).ok())
                     .and_then(|v| v.parse::<i64>().ok())
                     .unwrap_or(0);
                 let elapsed = chrono::Utc::now().timestamp().saturating_sub(last);
@@ -283,35 +338,33 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
             Ok(result) => {
                 failures = 0;
                 due = Instant::now() + Duration::from_secs(interval);
-                let _ = image::commit(
-                    &root.join("last-check"),
-                    chrono::Utc::now().timestamp().to_string().as_bytes(),
-                );
                 let Some(raw) = result else {
-                    active.phase("idle");
+                    record_check(&root);
+                    active.phase(if floor > active.version {
+                        "rolledBack"
+                    } else {
+                        "idle"
+                    });
                     continue;
                 };
                 raw
             }
         };
         let doc = image::decode(&raw)?;
-        if doc.version <= floor || !platform::standard() {
+        if !eligible(doc.version, floor) || !platform::standard() {
             continue;
         }
-        if image::commit(&root.join(TRIAL), &raw).is_err() {
-            active.phase("offline");
-            continue;
-        }
-        floor = doc.version;
         let mut candidate = match Peer::start(&root, Some(&raw)) {
             Ok(peer) => peer,
             Err(e) => {
                 trace(&format!("preflight {e}"));
+                let _ = image::commit(&root.join(TRIAL), &raw);
+                floor = doc.version;
                 active.phase("rolledBack");
                 continue;
             }
         };
-        let saved = match handover(&mut active, &mut candidate, &rx, &root) {
+        let saved = match handover(&mut active, &mut candidate, &rx, &root, &raw) {
             Ok(v) => v,
             Err(e) => {
                 trace(&format!("handover {e}"));
@@ -321,17 +374,28 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
                 if active.alive() {
                     let _ = active.ok("resume", Value::Null);
                     if !active.consent.load(Ordering::Acquire) {
-                        let _ = fs::remove_file(root.join(TRIAL));
-                        floor = active.version;
                         active.phase("idle");
-                    } else {
+                    } else if !candidate.alive() {
+                        let _ = image::commit(&root.join(TRIAL), &raw);
+                        floor = doc.version;
                         active.phase("rolledBack");
+                    } else {
+                        // A transient snapshot/backup failure leaves the active
+                        // instance alone. A later check can retry this release.
+                        due = Instant::now() + Duration::from_secs(interval.min(300));
+                        active.phase("offline");
                     }
                     continue;
                 }
                 active.checkpoint.lock().clone()
             }
         };
+        check_cold = false;
+        cold_deadline = Instant::now() + Duration::from_secs(30);
+        floor = doc.version;
+        // A candidate may fail after the foreground process exits. Recheck
+        // for user input before giving the recovered window focus as well.
+        let retired = cached(&root, PREVIOUS);
         let trial = candidate
             .activate(saved)
             .and_then(|_| observe(&mut candidate, &rx))
@@ -344,9 +408,16 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
         match trial {
             Ok(()) => {
                 let _ = fs::remove_file(root.join(TRIAL));
+                record_check(&root);
                 trace("confirmed");
+                if let (Some((_, stale)), Some(prior)) = (retired, &active_raw) {
+                    if let (Ok(stale), Ok(prior)) = (image::decode(&stale), image::decode(prior)) {
+                        stale.retire(&root, [&prior, &doc]);
+                    }
+                }
                 active = candidate;
                 active_raw = Some(raw);
+                check_cold = true;
                 if !user_quit(&active) {
                     active.phase("idle");
                 }
