@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.5, v0.2.4, v0.2.3, v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
+Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.7, v0.2.5, v0.2.4, v0.2.3, v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
 
 ## Defender report
 
@@ -19,6 +19,10 @@ The cause is unresolved. Matching hashes establish file identity only. [SmartScr
 - **用户处理**　请勿安装或升级到 v0.1.34，保留隔离，不要关闭防护或添加排除项。若已运行，请更新安全情报并进行完整扫描。打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，记录威胁名、受影响的文件名、版本及检测时间。分享截图前遮住用户名和完整路径。
 - **If affected** — Do not install or upgrade to v0.1.34. Keep the file quarantined and protection enabled. Avoid exclusions. If you ran it, update security intelligence and run a full scan. In Windows Security, open **Virus & threat protection → Protection history**. Record the detection name, affected filename, version and time. Redact usernames and private paths.
 - **Maintainers** — Pause distribution while reviewing the affected build. Check the source, dependencies, signing status and provenance. Recheck the final installer, its extracted program and the portable file before distribution. Preserve the original detection record.
+
+### Release checks for v0.2.7
+
+On 2026-12-28, Microsoft Defender (security intelligence 1.467.208.0) reported no threats in the [WinDeck v0.2.7 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.7) or the application extracted from the installer. All three came from [build 52258799316](https://github.com/Hukerr/windeck/actions/runs/52258799316). The extracted `windeck.exe` had SHA-256 `3d17ff70c8e8ca6a916ecfd94e228db1c2526f5e3a5088a0153604dddb724827`. These results apply only to the files and security intelligence used at scan time. The unsigned packages use the standard updater. QuietShift distribution remains disabled.
 
 ### Release checks for v0.2.5
 
@@ -55,7 +59,9 @@ On 2026-12-25, Microsoft Defender (security intelligence 1.467.152.0) reported n
 ## Privacy & Local-First Guarantee
 
 - **Zero Telemetry & Zero Analytics**: WinDeck does not collect usage statistics, crash telemetry, or advertising identifiers.
-- **Update checks** contact GitHub Releases over HTTPS by default after the main window opens, at most once per selected interval. Disable automatic checks in Settings to use manual checks only. Version 0.2.0 requires a new opt-in for background downloads because older builds saved the same value for a default and a deliberate choice. Downloading alone does not start installation.
+- **Standard updates** check GitHub Releases over HTTPS after the main window opens, subject to the selected interval. Background downloads require their own opt-in. Installation requires a user action. These preferences do not authorize QuietShift.
+- **QuietShift automatic updates** require a Windows-trusted release build, standard privileges, automatic checks and a separate explicit opt-in. Once enabled, the supervisor can check from the tray, retry failed checks and apply verified stable builds without further prompts. It reads only the fixed public manifest and content-addressed blocks on `raw.githubusercontent.com`. Pausing stops new requests and switches without re-enabling previous background downloads. An in-flight read can finish. Only the confirmed build is used offline.
+- **Session data** stays local. The supervisor retains an in-memory snapshot of navigation, window position and the command palette's search and selection. Sensitive-looking queries defer a switch. The snapshot excludes form contents, clipboard state, elevated credentials and executable commands. An SQLite backup in the user profile contains local application data. Treat it as sensitive like the original database. Never attach it to an issue.
 - **HMCL runtime checks** run locally when the optional launcher panel opens or you recheck it. WinDeck reads Java metadata from common installation directories, environment variables and registry entries, checks the Windows architecture, available space on the Downloads drive and physical RAM, and shows the results in that panel. It does not run Java, install dependencies or upload the inventory. The Java link opens Eclipse Adoptium in the system browser on request.
 - **HMCL launcher downloads** require an explicit click. Opening the panel makes no request. WinDeck reads the stable Windows release and its SHA-256 from `hmcl.huangyuhui.net` and accepts only HTTPS links to the HMCL project and its distribution hosts on Glavo, CNB and GitHub. The app checks the executable header and SHA-256, marks the file as an Internet download and saves it to the local Downloads folder without replacing an existing file. WinDeck never runs the launcher or adds it to its own updates.
 - **Optional services** include the public IP monitor and cloud link and file checks. A VirusTotal file lookup sends the file hash. A cloud link check sends the submitted URL to the configured services.
@@ -71,6 +77,12 @@ On 2026-12-25, Microsoft Defender (security intelligence 1.467.152.0) reported n
 - The release workflow builds candidates on GitHub-hosted runners. SignPath requires project approval and credentials. Configure signing for the installed application itself as well as the installer and portable file. Signing establishes publisher identity and file integrity.
 - **Committers, Reviewers, and Approvers**: Repository maintainer [@Hukerr](https://github.com/Hukerr).
 - No third-party proprietary binaries or kernel drivers (such as WinRing0) are bundled or signed.
+
+### QuietShift release policy
+
+The first managed release must be installed through the trusted release channel. The production client accepts a signed QuietShift manifest for the WinDeck stable channel, then verifies the image size, block and host hashes, x64 PE, version and Windows signature at launch. A failed trial is quarantined locally. A new release must use a higher version. The isolated `quietshift-local` feature is for tests only and cannot be used for publishing.
+
+The dedicated signing job reads `QUIETSHIFT_SIGNING_KEY` only for the final step in the protected `quietshift-production` environment. Restrict this environment to reviewed release refs and the deploy job, protect the workflow and scanner, and keep a separate offline backup of the signing key. Feed delivery requires the matching release tag, published assets, signed build artifact and Defender receipt. See [deployment, recovery and local tests](https://github.com/Hukerr/windeck/blob/v0.2.7/docs/quietshift.md).
 
 ## Windows release checks
 
