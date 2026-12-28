@@ -4,7 +4,7 @@
 
 ## 用户如何使用
 
-首次通过可信发布渠道安装或替换为带接入能力的签名版。安装版和便携版都以原来的 EXE 为稳定入口。普通用户权限下，如果原来允许检查更新，首次会提供「启用自动更新」和「沿用原设置」。旧版预下载偏好不会代替这次选择。原来关闭检查的用户需自行在软件设置打开检查，才能选择自动更新。
+首次通过可信发布渠道安装或替换为带接入能力的签名版。更新后仍用原快捷方式或原 EXE 启动。入口文件的属性可能继续显示旧版本，请在 WinDeck 界面查看实际运行版本。普通用户权限下，如果原来允许检查更新，首次会提供「启用自动更新」和「沿用原设置」。旧版预下载偏好不会代替这次选择。原来关闭检查的用户需自行在软件设置打开检查，才能选择自动更新。
 
 - 启用后，WinDeck 按用户选择的间隔检查正式版。正常周期为 24 到 168 小时，包含托盘运行时间。失败后从 5 秒起逐步延长重试时间，成功时间保存在本地。
 - 更新经过验证后，在输入结束、窗口可交接、重要任务结束时切换。按 `Ctrl+K` 搜索 `QuietShift` 可直达软件设置，查看版本、更新状态、间隔和发布说明。v0.2.9 起设置页还显示上次成功检查的时间。托管模式隐藏旧版安装横幅、倒计时和托盘安装按钮。
@@ -16,7 +16,7 @@
 | 位置 | 责任 |
 | --- | --- |
 | [Auto 来源与许可](../vendor/quietshift-auto/WINDECK.md)、[项目描述](../quietshift.project.json)、[公钥与源](../quietshift.auto.json) | 固定 Auto 1.0.0-rc.2，保留原 MIT 许可。使用官方分块、打包、签发和 Git 分发实现。正式项目只声明 `windeck.exe`。 |
-| [Windows 工作流](../.github/workflows/release.yml)、[发布核对](../scripts/quietshift-release.cjs)、[三文件检查](../scripts/Test-WindowsRelease.ps1) | 将安装包、便携版、内置宿主、发布提交和 Defender 结果绑定到同一次构建。 |
+| [Windows 工作流](../.github/workflows/release.yml)、[工作站发布](../scripts/project-release.cjs)、[签名校验](../src-tauri/src/quietshift/publisher.rs)、[三文件检查](../scripts/Test-WindowsRelease.ps1) | 将安装包、便携版、内置宿主、发布提交和 Defender 结果绑定到同一次构建。[受保护环境脚本](../scripts/quietshift-release.cjs) 供独立的 SignPath 流程使用。 |
 | [原生入口](../src-tauri/src/main.rs)、[应用生命周期](../src-tauri/src/lib.rs)、[原生适配](../src-tauri/src/quietshift/mod.rs) | 保留 WinDeck 的命令、窗口权限和 CSP。提权助手、计划任务在启动 Tauri 前分流。稳定入口接收单实例唤醒和 `--open`。 |
 | [监督进程](../src-tauri/src/quietshift/supervisor.rs)、[进程通信](../src-tauri/src/quietshift/peer.rs)、[宿主](../src-tauri/src/quietshift/host.rs) | 使用 `quietshift/desktop/1` 的交接顺序和 WinDeck 扩展，协调资源、健康观察、退出、恢复和托盘。 |
 | [清单与分块](../src-tauri/src/quietshift/image.rs)、[Windows 校验](../src-tauri/src/quietshift/platform.rs) | 解析官方 `quietshift/1` 签名信封和 `quietshift/native/1` 单宿主镜像，逐级核对版本、架构与来源。 |
@@ -43,7 +43,7 @@
 
 ### 首次准备
 
-- Windows 11 x64，Node.js 24、PowerShell 7.3 或以上、Rust、项目锁定的 pnpm 依赖、Windows SDK SignTool、7-Zip、Git 和已登录对应仓库的 GitHub CLI。保持 Microsoft Defender 实时防护和事件日志开启，更新安全情报。
+- Windows 11 x64，Node.js 24.5 或更高的 24.x、PowerShell 7.3 或以上、Rust MSVC、pnpm 10、Windows SDK SignTool、7-Zip、Git 和已登录对应仓库的 GitHub CLI。先按[开发指南](guide.md#从源码构建)准备环境，在源码根目录执行 `pnpm install --frozen-lockfile` 和 `pnpm build`。保持 Microsoft Defender 实时防护和事件日志开启，更新安全情报。
 - [项目发布证书](../src-tauri/src/quietshift/publisher.b64) 只含公开证书，SHA-256 为 `f529dbb34a19282b6b2404903ae7f476152cc6723edbdc7078a48be75babb516`。签名使用维护者个人证书存储中的不可导出私钥。客户端只在本次验证的内存中使用该证书，不会把它放入系统受信任根。Windows 仍可能提示未知发布者。用户不需要安装证书。
 - QuietShift 用另一把 Ed25519 私钥签署版本和宿主内容。公钥 SPKI DER 的 SHA-256 为 `3a0cb8129826f06cf1db47107cde019fe826508e4b794bc85ef99883ee186be7`。私钥保存在维护者用户目录下的 `.quietshift/auto-signing`，不进入源代码、日志、安装包或 CI。单独保护这台工作站，限制仓库和发布分支的写权限，保留可用的恢复方案。
 - 自签名项目证书不提供系统级发布者信誉。首次安装需要从[项目正式发行页](https://github.com/Hukerr/windeck/releases/latest)获取并核对来源。更换项目证书、清单公钥或稳定入口需要提前发布兼容的入口。证书到期或私钥丢失时，原入口不能直接接受新证书签发的宿主。
@@ -51,21 +51,24 @@
 
 ### 每次发版
 
-先在正式开发分支把版本号、构建配置和变更提交推送，核对本地 HEAD 与远端一致。默认分支可能仍是较早的程序代码。下面的 PowerShell 命令在仓库根目录运行，工作目录必须在仓库以外。先用工作流输出的运行编号替换示例变量，准备发布说明文件。
+在正式开发分支提交并推送变更。版本号应同步更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json` 及 `Sidebar.svelte`、`SettingsView.svelte` 的版本兜底值。核对本地 HEAD 与远端一致，默认分支可能仍是较早的程序代码。
+
+在仓库根目录运行以下 PowerShell 命令。`$stage` 是仓库以外的空目录。首次执行时先让脚本准备签名和扫描结果。
 
 ```powershell
 $tag = 'v' + (Get-Content -Raw package.json | ConvertFrom-Json).version
 $branch = git branch --show-current
 gh workflow run release.yml -R Hukerr/windeck --ref $branch -f tag=$tag -f signing_policy=release-signing -f publish_release=false
 
-# 工作流成功后核对运行编号
+# 构建成功后，选择提交与本地 HEAD 一致的运行编号
+gh run list -R Hukerr/windeck -w release.yml -b $branch --commit (git rev-parse HEAD) --event workflow_dispatch
 $run = Read-Host 'GitHub Actions run ID'
 $stage = Join-Path $env:LOCALAPPDATA "WinDeck-Build\$tag-$run"
 $notes = Join-Path $env:LOCALAPPDATA "WinDeck-Build\$tag-notes.md"
 node scripts/project-release.cjs $run $stage
 ```
 
-核对扫描结果、`checked.json`、文件版本、界面和签名。在确认对外发布后，从同一提交使用相同目录执行下列命令。
+核对扫描结果、`checked.json`、文件版本、界面和签名。把发布说明以 UTF-8 保存到 `$notes` 指向的文件。确认对外发布后，在同一提交、同一 PowerShell 会话使用相同的目录运行下列命令。脚本会创建草稿、上传附件、公开 Release 并签发更新。
 
 ```powershell
 node scripts/project-release.cjs $run $stage --publish $notes
@@ -76,15 +79,15 @@ node scripts/project-release.cjs $run $stage --publish $notes
 3. 发布时再次扫描，核对 GitHub 草稿、正式标签、目标提交、公开附件和 Latest 状态。从扫描过的安装包中提取同一份 `windeck.exe`，用 Auto 分块并签发，快进更新独立分支 `quietshift-updates`。分支中只有签名清单和内容分块。禁止强推、覆盖同版本或删除旧块。
 4. 以 `Public signed manifest verified` 和客户端实际切换确认生效。清单地址固定为 `https://raw.githubusercontent.com/Hukerr/windeck/quietshift-updates/latest.qsu`。GitHub 的缓存和客户端自己的检查间隔会影响接收时间。网络异常时检查已上传附件和分支，再以完全相同的工作目录和版本重试，切勿重新签署同一版本的不同内容。
 
-## 本地复测
+## 验收与复测
 
-常规检查和真实版本验收见 [验证记录](quietshift-validation.md)。正式构建运行 `pnpm tauri build --bundles nsis` 和 `pnpm tauri build --no-bundle`。本地未签名程序用于检查打包结果。自动切换试验使用独立密钥及 `quietshift-local`。请勿将本地测试功能加入发布工作流。
+[验证记录](quietshift-validation.md) 分列 v0.2.8 到 v0.2.9 的公网自动更新、异常回退和早期本地隔离测试。正式构建运行 `pnpm tauri build --bundles nsis` 和 `pnpm tauri build --no-bundle`。本地未签名程序用于检查打包结果。离线开发测试使用独立密钥及 `quietshift-local`。请勿将本地测试功能加入发布工作流。
 
 ## 回退
 
-本次开发从 `dd77656` 开始。先用 `git status`、`git log --oneline dd77656..HEAD` 核实提交和其他人的后续改动。在干净工作区，按从新到旧的顺序对接入提交逐一执行 `git revert <提交>`。如有冲突，核对后续改动再继续。
+本次开发从 `dd77656` 开始。用 `git diff --name-status dd77656..68f3bfe` 查看到 v0.2.9 为止的[完整改动清单](https://github.com/Hukerr/windeck/compare/dd7765606647307b850731f06dc74306a4406679...68f3bfe36b0e6ba6a94e9156ba871879c232afd0)。先用 `git status`、`git log --first-parent --oneline dd77656..HEAD` 核实其后的改动。若需回退代码，在干净工作区按下表从下往上对目标提交逐一执行 `git revert <提交>`。跳过无关的文档同步合并，遇到冲突先核实需要保留的改动。
 
-| 本地提交 | 内容 |
+| 开发分支提交 | 内容 |
 | --- | --- |
 | `911901f` | Auto 发布模块、配置和 GitHub 工作流 |
 | `7e57463` | 0.2.6 稳定入口、宿主和原生业务接入 |
@@ -95,6 +98,10 @@ node scripts/project-release.cjs $run $stage --publish $notes
 | `815f4f2` | 草稿和操作结果保护 |
 | `f0f3abc` | 原生窗口及 Git 分发验收 |
 | `39c969d` | Windows 版本检查和真实会话验收脚本 |
+| `e396500` | 接入说明与隔离验证记录 |
+| `2ae8f19` | v0.2.7 原更新渠道和工作流发布条件 |
+| `25b5b7f` | v0.2.8 固定项目签名证书、校验程序和正式更新入口 |
+| `68f3bfe` | v0.2.9 工作站签名发布脚本、事件通知和上次成功检查时间 |
 
 `quietshift/acceptance-026` 是本地保留的 0.2.6 验收基线，未创建发布标签。它不在当前分支的回退列表中。撤销代码不会降级已发客户端。正式版本出现问题时，暂停分发并用更高版本签发兼容修复。若稳定入口或提权助手自身需要更新，走原有 Windows 安装渠道，再核实计划任务、快捷方式和数据库。发生数据损坏时先完全退出、保存现有库与日志并做独立恢复验证。不要通过清空用户资料来回退。
 
