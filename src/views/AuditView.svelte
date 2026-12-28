@@ -168,6 +168,10 @@
   let rollbackableCount = $derived(
     appStore.audits.filter((r) => isRowRollbackable(r)).length,
   );
+  $effect(() => {
+    appStore.visibleTab = auditTab;
+    return () => { appStore.visibleTab = null; };
+  });
 </script>
 
 <div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}">

@@ -198,7 +198,11 @@ pub(crate) fn restore(app: &AppHandle) {
 
 // Window creation must not run in a synchronous WebView2 command on Windows.
 #[tauri::command]
-pub(crate) async fn open_weather_window(app: AppHandle, drag: bool) -> AppResult<()> {
+pub(crate) async fn open_weather_window(
+    _flight: crate::quietshift::Work,
+    app: AppHandle,
+    drag: bool,
+) -> AppResult<()> {
     let state = app.state::<AppState>();
     if weather(&state.engine.get_dashboard_layout()).is_none() {
         return Err(AppError::NotFound("像素天气".into()));
@@ -238,6 +242,7 @@ fn update_city(store: &Store, id: &str, target: String) -> AppResult<DashboardWi
 
 #[tauri::command]
 pub(crate) fn set_weather_city(
+    _flight: crate::quietshift::Work,
     app: AppHandle,
     id: String,
     target: String,

@@ -145,9 +145,17 @@
 
   $effect(() => {
     if (appStore.paletteOpen) {
-      query = '';
-      selectedIdx = 0;
-      queueMicrotask(() => inputEl?.focus());
+      const saved = appStore.paletteRestore;
+      appStore.paletteRestore = null;
+      query = saved?.query ?? '';
+      selectedIdx = saved?.index ?? 0;
+      void tick().then(() => {
+        inputEl?.focus({ preventScroll: true });
+        if (saved) {
+          inputEl?.setSelectionRange(saved.start, saved.end, saved.direction);
+          if (results) results.scrollTop = saved.scroll;
+        }
+      });
     }
   });
 
@@ -248,11 +256,14 @@
       style="background-color: color-mix(in srgb, var(--bg-solid) 92%, transparent);"
       role="dialog"
       aria-modal="true"
+      data-qs-palette
+      data-index={selectedIdx}
       aria-label="全局功能搜索"
     >
       <div class="flex items-center gap-2.5 border-b border-border px-4 py-3">
         <Search size={16} class="shrink-0 text-ink-subtle" />
         <input
+          data-qs-search
           bind:this={inputEl}
           bind:value={query}
           oninput={resetResults}
@@ -270,7 +281,7 @@
         </button>
       </div>
 
-      <div bind:this={results} class="flex-1 overflow-y-auto p-2">
+      <div data-qs-results bind:this={results} class="flex-1 overflow-y-auto p-2">
         {#if !query.trim()}
           <!-- High-Frequency Direct Feature Shortcuts -->
           <div class="mb-2 px-1 pt-1">

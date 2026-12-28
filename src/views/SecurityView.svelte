@@ -377,6 +377,10 @@
       void refresh();
     }
   });
+  $effect(() => {
+    appStore.visibleTab = activeTab;
+    return () => { appStore.visibleTab = null; };
+  });
 </script>
 
 {#if activeTab === 'inspector'}

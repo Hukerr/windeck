@@ -30,6 +30,7 @@
   import { api, formatApiError } from '../lib/api';
   import { formatBytes, formatCountdown } from '../lib/format';
   import { appStore } from '../lib/stores/app.svelte';
+  import QuietUpdates from '../components/QuietUpdates.svelte';
   import { readyAction } from '../lib/update-action';
   import type {
     AppSettings,
@@ -309,9 +310,9 @@
 
   let updateCard = $state<HTMLDivElement>();
   $effect(() => {
-    if (appStore.activeTab === 'update' && updateCard) {
+    if (appStore.activeTab === 'update') {
       appStore.consumeTabFor('settings');
-      updateCard.scrollIntoView({ block: 'center' });
+      (updateCard ?? document.querySelector('[data-wd-release]'))?.scrollIntoView({ block: 'center' });
     }
   });
 
@@ -322,6 +323,7 @@
       appStore.pushToast('ok', `已完成更新并重启，当前版本 v${currentVersion}`);
     }
     if (!appStore.inTauri) return;
+    if (appStore.quiet?.managed) return;
     void appStore.refreshUpdateOverview();
     void api
       .getUpdateDownloadStatus()
@@ -524,9 +526,39 @@
     <ModeToggle />
   </section>
 
-  <!-- Version & One-Click Auto-Update (Pinned at top for instant access) -->
+  {#if appStore.quiet?.available && (appStore.settings.autoCheckUpdates || appStore.quiet.managed)}
+    <section class="rounded-xl border border-border bg-panel p-5 space-y-3">
+      {#if appStore.quiet.managed}
+      <div class="flex flex-wrap items-center gap-2" bind:this={updateCard}>
+        <WinDeckLogo size={16} variant="badge" />
+        <h3 class="font-semibold text-ink">WinDeck v{appStore.overview?.appVersion ?? currentVersion}</h3>
+        <button onclick={() => void openExternalRelease(RELEASES_URL)} class="ml-auto text-[12px] text-accent hover:underline">
+          {appStore.settings.language === 'en-US' ? 'Release notes & manual repair' : '更新说明与手动修复'}
+        </button>
+      </div>
+      {/if}
+      <QuietUpdates />
+      {#if appStore.quiet.managed}
+        <div class="flex items-center justify-between text-[12px] text-ink-muted">
+          <span>{appStore.settings.language === 'en-US' ? 'Check for stable releases' : '检查正式版本'}</span>
+          <select class="rounded-lg bg-surface px-2 py-1 text-ink" aria-label={appStore.settings.language === 'en-US' ? 'Check interval' : '检查间隔'}
+            value={appStore.settings.autoCheckUpdates ? appStore.settings.updateCheckIntervalHours : 0}
+            onchange={(e) => {
+              const hours = Number(e.currentTarget.value);
+              patch({autoCheckUpdates: hours > 0, updateCheckIntervalHours: hours || appStore.settings.updateCheckIntervalHours});
+            }}>
+            {#each [0, 24, 72, 168] as h}
+              <option value={h}>{appStore.settings.language === 'en-US' ? (h ? h + ' h' : 'Off') : (h ? h + ' 小时' : '关闭')}</option>
+            {/each}
+          </select>
+        </div>
+      {/if}
+    </section>
+  {/if}
+
+  {#if !appStore.quiet?.managed}
   <section class="rounded-xl border border-border bg-panel p-5 space-y-3.5">
-    <div class="flex flex-wrap items-center justify-between gap-3">
+    <div data-wd-release class="flex flex-wrap items-center justify-between gap-3">
       <div class="space-y-1">
         <div class="flex flex-wrap items-center gap-2">
           <ArrowUpCircle size={16} class="text-accent" />
@@ -706,7 +738,6 @@
 
     {#if updateResult}
       <div
-        bind:this={updateCard}
         class="space-y-3 rounded-xl border px-4 py-3.5 {isStagedReady
           ? 'border-ok/45 bg-ok/10'
           : updateResult.hasUpdate
@@ -1009,6 +1040,7 @@
     {/if}
   </section>
 
+  {/if}
   <!-- Language Switcher (Default zh-CN / Instant English) -->
   <section class="rounded-xl border border-border bg-panel p-5 space-y-3.5">
     <div class="flex flex-wrap items-center justify-between gap-2">

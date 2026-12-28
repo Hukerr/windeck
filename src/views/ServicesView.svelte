@@ -20,6 +20,11 @@
   let svcData = $state<ServicesSnapshot | null>(null);
   let loading = $state(false);
   let activeTab = $state<'services' | 'tasks'>('services');
+  $effect(() => {
+    void appStore.tabRequestNonce;
+    const tab = appStore.consumeTabFor('services');
+    if (tab === 'tasks' || tab === 'services') activeTab = tab;
+  });
   let search = $state('');
   let svcFilter = $state<'all' | 'running' | 'suggest' | 'disabled'>('all');
   let includeMsServices = $state(false);
@@ -178,6 +183,10 @@
 
   onMount(() => {
     void refresh();
+  });
+  $effect(() => {
+    appStore.visibleTab = activeTab;
+    return () => { appStore.visibleTab = null; };
   });
 </script>
 

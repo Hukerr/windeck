@@ -276,6 +276,10 @@
       desc: '把本机已有的绿色软件（CPU-Z / Everything / HWiNFO 等）统一收录，支持 Ctrl+K 秒搜启动，零体积膨胀',
     },
   ];
+  $effect(() => {
+    appStore.visibleTab = tab;
+    return () => { appStore.visibleTab = null; };
+  });
 </script>
 
 <div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}">

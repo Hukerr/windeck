@@ -224,8 +224,8 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
         if Instant::now() >= policy_due {
             let p = active.call("policy", Value::Null)?;
             let on = p["enabled"] == true;
-            if on && !enabled {
-                let period = p["hours"].as_u64().unwrap_or(24).clamp(24, 168) * 3600;
+            let period = p["hours"].as_u64().unwrap_or(24).clamp(24, 168) * 3600;
+            if on && (!enabled || (!cfg!(feature = "quietshift-local") && interval != period)) {
                 if !cfg!(feature = "quietshift-local") {
                     interval = period;
                 }

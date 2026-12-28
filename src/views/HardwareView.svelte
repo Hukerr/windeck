@@ -139,6 +139,10 @@
       desc: '高负载自动降权留核（ProBalance）、按进程名分组抓取卡顿真凶、压缩内存透视与 Cargo 核数限制',
     },
   ];
+  $effect(() => {
+    appStore.visibleTab = tab;
+    return () => { appStore.visibleTab = null; };
+  });
 </script>
 
 <div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}">

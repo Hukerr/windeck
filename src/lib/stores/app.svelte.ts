@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { QuietPolicy, PaletteState } from '../quietshift-state';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { api, formatApiError, isTauriRuntime } from '../api';
 import { decorationFor } from '../seasonal';
@@ -93,6 +95,34 @@ class AppStore {
   advancedExpanded = $state(false);
   tabRequestNonce = $state(0);
   paletteOpen = $state(false);
+  paletteRestore: PaletteState | null = null;
+  // This is the mounted view's tab, independent of a one-shot navigation request.
+  visibleTab: string | null = null;
+  quiet = $state<QuietPolicy | null>(null);
+  private quietTimer: ReturnType<typeof setInterval> | null = null;
+
+  async readQuiet() {
+    if (!this.inTauri) return;
+    this.quiet = await invoke<QuietPolicy>('quietshift_status');
+    if (this.quiet.managed) {
+      this.lastUpdateCheck = null;
+      this.updateStatus = null;
+      this.updateAutoApply = false;
+      if (this.autoUpdateTimer) clearTimeout(this.autoUpdateTimer);
+    }
+  }
+
+  async chooseQuiet(enabled: boolean) {
+    if (!this.inTauri) return;
+    try {
+      await invoke('quietshift_choose', { enabled });
+      await this.readQuiet();
+      if (!this.quiet?.managed) await this.refreshUpdateOverview();
+    } catch {
+      this.pushToast('warn', this.settings.language === 'en-US'
+        ? 'Wait for the current update to finish, then try again.' : '请等当前更新任务结束后再试。');
+    }
+  }
   loading = $state(false);
   busyLabel = $state<string | null>(null);
 
@@ -658,7 +688,10 @@ class AppStore {
         if (card) card.target = payload.target;
       });
       this.unlistenNav = await listen<string>('windeck://navigate', (event) => {
-        if (event.payload) this.applyDeepLink(event.payload);
+        if (event.payload) {
+          void api.takePendingOpenRoute();
+          this.applyDeepLink(event.payload);
+        }
       });
       if (this.unlistenMemCfg) {
         this.unlistenMemCfg();
@@ -876,6 +909,12 @@ class AppStore {
           }
         })
         .catch(() => {});
+      await this.readQuiet();
+      if (this.quiet?.available && !this.quietTimer) {
+        this.quietTimer = setInterval(() => {
+          if (this.activeRoute === 'settings') void this.readQuiet().catch(() => {});
+        }, 15000);
+      }
       if (this.unlistenUpdateState) {
         this.unlistenUpdateState();
       }
@@ -885,6 +924,7 @@ class AppStore {
           if (event.payload) this.applyUpdateOverview(event.payload);
         },
       );
+      if (this.quiet?.managed) return;
       void api
         .getUpdateOverview()
         .then((ov) => this.applyUpdateOverview(ov))
@@ -928,6 +968,7 @@ class AppStore {
   }
 
   applyUpdateOverview(ov: UpdateOverviewStatus) {
+    if (this.quiet?.managed) return;
     this.updateStatus = ov;
     if (ov.latest) {
       this.lastUpdateCheck = ov.latest;
@@ -935,7 +976,7 @@ class AppStore {
   }
 
   private async runSilentUpdateCheck() {
-    if (!this.inTauri || !this.settings.autoCheckUpdates) return;
+    if (!this.inTauri || this.quiet?.managed || !this.settings.autoCheckUpdates) return;
     try {
       const ov = await api.triggerAutoUpdateCheck();
       this.applyUpdateOverview(ov);
@@ -945,6 +986,7 @@ class AppStore {
   }
 
   async refreshUpdateOverview() {
+    if (this.quiet?.managed) return;
     if (!this.inTauri) return;
     try {
       const ov = await api.getUpdateOverview();
@@ -1079,6 +1121,7 @@ class AppStore {
     if (!this.inTauri) return;
     try {
       const saved = await api.saveSettings(normalized);
+      await this.readQuiet();
       const nativeBg = await api.getNativeBackdropActive().catch(() => this.nativeBackdropActive);
       this.settings = {
         ...DEFAULT_SETTINGS,
@@ -1291,6 +1334,8 @@ class AppStore {
   }
 
   destroy() {
+    if (this.quietTimer) clearInterval(this.quietTimer);
+    this.quietTimer = null;
     if (this.btHotplugTimer) {
       clearTimeout(this.btHotplugTimer);
       this.btHotplugTimer = null;

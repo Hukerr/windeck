@@ -1,0 +1,46 @@
+<script lang="ts">
+  import { appStore as app } from '../lib/stores/app.svelte';
+  import { ShieldCheck } from 'lucide-svelte';
+
+  let { prompt = false }: { prompt?: boolean } = $props();
+  let busy = $state(false);
+  const en = $derived(app.settings.language === 'en-US');
+  const label = (zh: string, english: string) => en ? english : zh;
+  const active = $derived(app.quiet?.enabled === true);
+  const summary = $derived.by(() => {
+    if (!active) return label('启用后自动从 GitHub 下载并验证正式版。等你停手、任务结束后切换，无需手动重启。', 'Automatically download and verify GitHub releases. Switch between tasks without a manual restart.');
+    switch (app.quiet?.phase) {
+      case 'checking': return label('正在后台验证更新，可以继续使用。', 'Checking in the background. You can keep working.');
+      case 'waiting': return label('新版已就绪，正在等当前操作完成。', 'Ready to update after your current work.');
+      case 'offline': return label('暂时无法验证更新。将保留当前版本并自动重试。', 'Update unavailable. Keeping this version and retrying later.');
+      case 'observing': return label('新版已接手，正在检查运行状态。', 'Checking the new session.');
+      case 'rolledBack': return label('新版未通过运行检查，已保留可用版本。将跳过这次更新。', 'The new session failed its health check. This release will be skipped.');
+      default: return label('仅自动应用已验证的正式版。异常时返回上一可用版本。', 'Verified stable releases only. Failed handoffs restore the last working version.');
+    }
+  });
+
+  async function choose(value: boolean) {
+    busy = true;
+    try { await app.chooseQuiet(value); }
+    finally { busy = false; }
+  }
+</script>
+
+{#if app.quiet?.available && app.settings.autoCheckUpdates && (!prompt || app.quiet.choice === null)}
+  <div class="flex flex-wrap items-center gap-3 {prompt ? 'border-b border-border bg-accent-soft px-5 py-3' : 'py-1'}">
+    <ShieldCheck class="shrink-0 text-accent" size={17} />
+    <div class="min-w-48 flex-1">
+      <div class="text-[13px] font-semibold text-ink">{label('自动更新', 'Automatic updates')}</div>
+      <div class="mt-0.5 text-[12px] text-ink-muted" aria-live="polite">{summary}</div>
+    </div>
+    {#if prompt}
+      <button class="rounded-lg px-3 py-1.5 text-[12px] text-ink-muted hover:bg-panel" disabled={busy} onclick={() => choose(false)}>{label('沿用原设置', 'Keep current settings')}</button>
+      <button class="rounded-lg bg-accent px-3 py-1.5 text-[12px] font-semibold text-white" disabled={busy} onclick={() => choose(true)}>{label('启用自动更新', 'Enable automatic updates')}</button>
+    {:else}
+      <button role="switch" aria-label={label('自动更新', 'Automatic updates')} aria-checked={active} disabled={busy} onclick={() => choose(!active)}
+        class="relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full {active ? 'bg-accent' : 'bg-border-strong'}">
+        <span class="size-4 rounded-full bg-white shadow-xs {active ? 'translate-x-5' : 'translate-x-1'}"></span>
+      </button>
+    {/if}
+  </div>
+{/if}

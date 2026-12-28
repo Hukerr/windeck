@@ -9,6 +9,7 @@
   import SkeletonPanel from './components/SkeletonPanel.svelte';
   import ToastHost from './components/ToastHost.svelte';
   import Topbar from './components/Topbar.svelte';
+  import QuietUpdates from './components/QuietUpdates.svelte';
   import UpdateBanner from './components/UpdateBanner.svelte';
   import { getCachedView, loadView } from './lib/routes';
   import { appStore } from './lib/stores/app.svelte';
@@ -53,9 +54,6 @@
   });
 
   onMount(() => {
-    void appStore.init();
-    void taskStore.init();
-
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystemTheme = () => {
       if (appStore.settings.theme === 'system') {
@@ -107,7 +105,11 @@
     <div class:has-scroll={scrolled} class="wd-main-glass flex min-w-0 flex-1 flex-col overflow-hidden">
       <Topbar />
 
-      <UpdateBanner />
+      {#if appStore.quiet?.available && appStore.settings.autoCheckUpdates && appStore.quiet.choice === null && appStore.activeRoute !== 'settings'}
+        <QuietUpdates prompt />
+      {:else if !appStore.quiet?.available || (!appStore.quiet.managed && appStore.quiet.choice !== null)}
+        <UpdateBanner />
+      {/if}
 
       {#if !appStore.inTauri}
         <div class="flex items-center gap-2 border-b border-warn/25 bg-warn/10 px-5 py-1.5 text-[11.5px] text-warn">
@@ -167,6 +169,7 @@
       {/if}
 
       <main
+        data-ready={!!activeComponent && !loadError}
         bind:this={mainEl}
         onscroll={(event) => (scrolled = event.currentTarget.scrollTop > 2)}
         class="app-canvas flex-1 overflow-y-auto"
@@ -178,7 +181,7 @@
             </div>
           {/key}
         {:else if loadError}
-          <div class="mx-auto max-w-xl rounded-2xl border border-danger/40 bg-panel p-6 text-center space-y-2">
+          <div data-qs-view-error class="mx-auto max-w-xl rounded-2xl border border-danger/40 bg-panel p-6 text-center space-y-2">
             <div class="text-[14px] font-semibold text-danger">模块加载失败</div>
             <div class="text-[12px] text-ink-subtle font-mono">{loadError}</div>
           </div>

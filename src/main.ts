@@ -46,5 +46,5 @@ const floating = '__TAURI_INTERNALS__' in window
 if (floating) {
   void import('./WeatherWindow.svelte').then(({ default: WeatherWindow }) => mount(WeatherWindow, { target }));
 } else {
-  void import('./App.svelte').then(({ default: App }) => mount(App, { target }));
+  void import('./lib/quietshift').then(({ startMain }) => startMain(target));
 }
