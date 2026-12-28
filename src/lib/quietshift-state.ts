@@ -4,6 +4,7 @@ import type { PrimaryHubId } from './navigation';
 export interface QuietPolicy {
   available: boolean;
   choice: boolean | null;
+  lastCheck?: number | null;
   enabled: boolean;
   managed: boolean;
   hours: number;

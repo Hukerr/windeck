@@ -7,6 +7,10 @@
   const en = $derived(app.settings.language === 'en-US');
   const label = (zh: string, english: string) => en ? english : zh;
   const active = $derived(app.quiet?.enabled === true);
+  const lastCheck = $derived(app.quiet?.lastCheck
+    ? new Date(app.quiet.lastCheck * 1000).toLocaleString(en ? 'en-US' : 'zh-CN', {
+      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }) : '');
   const summary = $derived.by(() => {
     if (!active && app.quiet?.managed) return label('已暂停后台检查和自动更新。你仍然可以查看发布说明。', 'Automatic checks and updates are paused. You can still view release notes.');
     if (!active) return label('自动从 GitHub 获取正式版，核对 WinDeck 项目签名和更新清单。等你操作结束再切换，无需重启。', 'Check both the WinDeck project signature and update manifest for GitHub releases. Switch between tasks without a restart.');
@@ -16,7 +20,9 @@
       case 'offline': return label('暂时无法验证更新。将保留当前版本并自动重试。', 'Update unavailable. Keeping this version and retrying later.');
       case 'observing': return label('新版已接手，正在检查运行状态。', 'Checking the new session.');
       case 'rolledBack': return label('新版未通过运行检查，已保留可用版本。将跳过这次更新。', 'The new session failed its health check. This release will be skipped.');
-      default: return label('仅自动应用已验证的正式版。异常时返回上一可用版本。', 'Verified stable releases only. Failed handoffs restore the last working version.');
+      default: return lastCheck
+        ? label(`上次成功检查于 ${lastCheck}。下次更新会在空闲时自动切换。`, `Last checked ${lastCheck}. Updates apply automatically between tasks.`)
+        : label('仅自动应用已验证的正式版。异常时返回上一可用版本。', 'Verified stable releases only. Failed handoffs restore the last working version.');
     }
   });
 

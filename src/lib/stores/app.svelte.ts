@@ -99,11 +99,15 @@ class AppStore {
   // This is the mounted view's tab, independent of a one-shot navigation request.
   visibleTab: string | null = null;
   quiet = $state<QuietPolicy | null>(null);
-  private quietTimer: ReturnType<typeof setInterval> | null = null;
+  private unlistenQuiet: UnlistenFn | null = null;
+  private quietRead = 0;
 
   async readQuiet() {
     if (!this.inTauri) return;
-    this.quiet = await invoke<QuietPolicy>('quietshift_status');
+    const request = ++this.quietRead;
+    const next = await invoke<QuietPolicy>('quietshift_status');
+    if (request !== this.quietRead) return;
+    this.quiet = next;
     if (this.quiet.managed) {
       this.lastUpdateCheck = null;
       this.updateStatus = null;
@@ -913,10 +917,12 @@ class AppStore {
         })
         .catch(() => {});
       await this.readQuiet();
-      if (this.quiet?.available && !this.quietTimer) {
-        this.quietTimer = setInterval(() => {
-          if (this.activeRoute === 'settings') void this.readQuiet().catch(() => {});
-        }, 15000);
+      if (this.quiet?.available && !this.unlistenQuiet) {
+        this.unlistenQuiet = await listen('windeck://quietshift-phase', () => {
+          void this.readQuiet().catch(() => {});
+        });
+        // Cover a state transition that raced the listener registration.
+        await this.readQuiet();
       }
       if (this.unlistenUpdateState) {
         this.unlistenUpdateState();
@@ -1337,8 +1343,9 @@ class AppStore {
   }
 
   destroy() {
-    if (this.quietTimer) clearInterval(this.quietTimer);
-    this.quietTimer = null;
+    this.unlistenQuiet?.();
+    this.unlistenQuiet = null;
+    this.quietRead++;
     if (this.btHotplugTimer) {
       clearTimeout(this.btHotplugTimer);
       this.btHotplugTimer = null;

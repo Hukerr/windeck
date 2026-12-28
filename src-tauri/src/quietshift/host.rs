@@ -7,7 +7,7 @@ use std::{
     sync::{atomic::AtomicU64, mpsc},
     time::{Duration, Instant},
 };
-use tauri::{ipc::Channel, PhysicalPosition, PhysicalSize};
+use tauri::{ipc::Channel, Emitter, PhysicalPosition, PhysicalSize};
 
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static TICKET: AtomicU64 = AtomicU64::new(1);
@@ -324,6 +324,9 @@ impl Session {
                     Some("observing") => "observing",
                     _ => "idle",
                 };
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.emit("windeck://quietshift-phase", ());
+                }
             }
             "wake" if live && !sealed() => {
                 let target = args.as_str().map(String::from);

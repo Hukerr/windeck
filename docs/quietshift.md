@@ -1,15 +1,15 @@
 # WinDeck 的 QuietShift 自动更新
 
-**v0.2.7 沿用原有更新方式，QuietShift 自动分发尚未启用。** v0.2.5 没有 QuietShift。0.2.6 只用作本地验收基线。v0.2.7 包含接入代码，公开的未签名安装版和便携版不启用无感切换。下面的本地验收使用真实 WinDeck、单独的测试密钥和独立的 Windows 用户数据目录。正式 Windows 签名、线上 GitHub 分发和跨机器接收仍需验证。
+**从 [WinDeck v0.2.8](https://github.com/Hukerr/windeck/releases/tag/v0.2.8) 起，安装版和便携版均支持 QuietShift。** v0.2.7 和更早版本先通过原有更新器升级一次，或从[发行页](https://github.com/Hukerr/windeck/releases/latest)下载新版。每个用户只需在普通权限下选择一次「启用自动更新」。Windows 仍可能提示未知发布者，无需安装额外证书。
 
 ## 用户如何使用
 
 首次通过可信发布渠道安装或替换为带接入能力的签名版。安装版和便携版都以原来的 EXE 为稳定入口。普通用户权限下，如果原来允许检查更新，首次会提供「启用自动更新」和「沿用原设置」。旧版预下载偏好不会代替这次选择。原来关闭检查的用户需自行在软件设置打开检查，才能选择自动更新。
 
 - 启用后，WinDeck 按用户选择的间隔检查正式版。正常周期为 24 到 168 小时，包含托盘运行时间。失败后从 5 秒起逐步延长重试时间，成功时间保存在本地。
-- 更新经过验证后，在输入结束、窗口可交接、重要任务结束时切换。按 `Ctrl+K` 搜索 `QuietShift` 可直达软件设置，查看版本、更新状态、间隔和发布说明。托管模式隐藏旧版安装横幅、倒计时和托盘安装按钮。
+- 更新经过验证后，在输入结束、窗口可交接、重要任务结束时切换。按 `Ctrl+K` 搜索 `QuietShift` 可直达软件设置，查看版本、更新状态、间隔和发布说明。v0.2.9 起设置页还显示上次成功检查的时间。托管模式隐藏旧版安装横幅、倒计时和托盘安装按钮。
 - 关闭自动更新会暂停新请求和切换。正在读取的请求可以结束，尚未交接的候选会被放弃。关闭检查或重新启动不会重新开启旧版后台预下载。要继续时，在软件设置恢复检查和自动更新。
-- 管理员会话、无法确认权限、未签名构建和普通开发构建使用原更新流程。正式自动通道只接受正常 Windows 信任策略认可的构建。安装基础入口、任务计划和提权助手的维护仍走受信安装渠道。必要时从软件设置打开发布页手动修复。
+- 管理员会话、无法确认权限、未签名构建和普通开发构建使用原更新流程。正式自动通道会同时检查 WinDeck 固定的项目签名和独立的 QuietShift 清单签名。安装基础入口、任务计划和提权助手的维护仍走受信安装渠道。必要时从软件设置打开发布页手动修复。
 
 ## 接入位置
 
@@ -27,7 +27,7 @@
 
 ### 交接、任务和存储
 
-1. 稳定入口验证当前权限与 Windows 签名，读取上次确认的版本。启动宿主时，父子进程通过双向标准流交换带请求序号的 JSON，单帧上限 1 MiB。宿主核对两个管道的所有者和路径。环境变量本身不能启动托管角色。
+1. 稳定入口验证当前权限与 WinDeck 项目签名，读取上次确认的版本。启动宿主时，父子进程通过双向标准流交换带请求序号的 JSON，单帧上限 1 MiB。宿主核对两个管道的所有者和路径。环境变量本身不能启动托管角色。
 2. 签名清单只能指定一个 `win32-x64` 的 `windeck.exe`。验证固定应用 ID、公钥、稳定版序号、封禁版本与摘要、清单结构、分块大小和 SHA-256。检查 PE、程序版本和 Authenticode，在创建进程前锁住已验证文件。每次冷启动也会重新验证本地宿主。
 3. 候选进程隐藏预加载代码，执行 `hello → restore`。预热时没有数据库迁移、托盘、常驻监控或业务写权限。只有主 WebView 可连接交接 Channel。天气窗使用原有受限权限。销毁主 WebView 后，Rust 仍持有控制连接。
 4. 输入、组字、拖动、确认弹窗、未保存编辑、查看扫描结果、提权会话、显示倒计时和进行中的清理、安装、扫描等会推迟切换。Rust 工作计数与最后一次交接共用原子状态。防休眠、受管理窗口和进程效率策略等长时间操作可能让更新一直等待。请按原有工作节奏结束操作，无需为更新强制关闭任务。
@@ -37,24 +37,44 @@
 
 运行数据仍位于当前用户的 `%LOCALAPPDATA%\WinDeck`。`quietshift` 目录保存 `current.qsu`、`previous.qsu`、`trial.qsu`、`last-check`、校验后的分块和按摘要分开的宿主。确认新版本后回收已淘汰版本的专属文件。`before-switch.sqlite` 包含本地应用数据，按原库的敏感级别保管。自动回退会重读现有已提交数据，避免覆盖用户的新修改。模式变更必须向前一宿主兼容。不要自动还原整个数据库或在使用中复制单个 `.db` 文件。
 
-## 首次上线条件
+## 维护者如何发布
 
-以下操作涉及正式仓库或生产密钥，需要维护者确认后进行。当前没有运行线上签发、改远端配置、更新用户安装或创建 GitHub Release。
+当前使用项目签名工作站。GitHub Actions 仍负责从开发分支构建 Windows 安装版和便携版，GitHub Release 仍是用户下载入口。项目签名及 QuietShift 签发在有两把私钥的维护者电脑上完成。只有发布附件及清单全部对应同一份构建，客户端才能收到它。仅在网页上创建一个 Release 或上传文件不会签发更新。
 
-1. 审核开发分支的代码和工作流。让正式标签指向对应构建提交，并在默认分支部署接收 `release.published` 的工作流。当前默认分支仍有更早的程序代码，切勿从那里直接打包。保护发布标签和工作流，限制能进入签发环境的受信分支和标签。
-2. 配置 SignPath 的 `SIGNPATH_ORGANIZATION_ID`、`SIGNPATH_API_TOKEN`、`windeck` 项目和 `release-signing`。需对安装包、内置宿主和便携版用一致的有效 Windows 发布证书签名。为 `WINDECK_SCAN_RUNNER` 配置隔离的 Windows 扫描机，满足 [Windows 发布检查](../SECURITY.md#windows-release-checks)。
-3. 创建受保护的 `quietshift-production` 环境，将与仓库公钥对应的 Ed25519 私钥以 `QUIETSHIFT_SIGNING_KEY` 提供给最后的签发步骤。Auto 初始化时的密钥位于开发者账户下的 `.quietshift/auto-signing`，仓库内只有公钥。应另做加密离线备份。不要重新执行 `init`、在日志打印密钥或把它打进程序。公钥 SPKI DER 的 SHA-256 为 `3a0cb8129826f06cf1db47107cde019fe826508e4b794bc85ef99883ee186be7`。
-4. 允许受控任务读取 Actions 制品并普通快进写入 `quietshift-updates`，限制其他写入，禁止强推和删除。对有权修改生产工作流的人和扫描机执行权限做最小化管理。
+### 首次准备
 
-### 每次正常发版
+- Windows 11 x64，Node.js 24、PowerShell 7.3 或以上、Rust、项目锁定的 pnpm 依赖、Windows SDK SignTool、7-Zip、Git 和已登录对应仓库的 GitHub CLI。保持 Microsoft Defender 实时防护和事件日志开启，更新安全情报。
+- [项目发布证书](../src-tauri/src/quietshift/publisher.b64) 只含公开证书，SHA-256 为 `f529dbb34a19282b6b2404903ae7f476152cc6723edbdc7078a48be75babb516`。签名使用维护者个人证书存储中的不可导出私钥。客户端只在本次验证的内存中使用该证书，不会把它放入系统受信任根。Windows 仍可能提示未知发布者。用户不需要安装证书。
+- QuietShift 用另一把 Ed25519 私钥签署版本和宿主内容。公钥 SPKI DER 的 SHA-256 为 `3a0cb8129826f06cf1db47107cde019fe826508e4b794bc85ef99883ee186be7`。私钥保存在维护者用户目录下的 `.quietshift/auto-signing`，不进入源代码、日志、安装包或 CI。单独保护这台工作站，限制仓库和发布分支的写权限，保留可用的恢复方案。
+- 自签名项目证书不提供系统级发布者信誉。首次安装需要从[项目正式发行页](https://github.com/Hukerr/windeck/releases/latest)获取并核对来源。更换项目证书、清单公钥或稳定入口需要提前发布兼容的入口。证书到期或私钥丢失时，原入口不能直接接受新证书签发的宿主。
+- 仓库中也保留了基于 SignPath 和受保护扫描机凭据的工作流。它没有在本次发布中使用。更换签名方案前要先安排信任迁移，避免向现有客户端分发无法通过项目签名校验的宿主。
 
-从待发布提交运行原 Windows 工作流，开启 `publish_release` 并选择 `release-signing`，沿用已有同版本 GitHub Release。可以先上传附件到草稿再由维护者正式发布，也可以先发布再上传。原工作流仍负责 `build-unsigned → sign-and-checksum → verify-release → publish`。仅构建、普通提交、预发布、测试签名和未验证的手工附件不会进入自动通道。
+### 每次发版
 
-上传成功与正式发布事件都会调用同一个幂等签发逻辑。由 `GITHUB_TOKEN` 上传附件后直接检查已公开的 Release。若上传到草稿，须由能触发 `release.published` 的维护者正常发布。若今后改由 `GITHUB_TOKEN` 将草稿转公开，需在发布任务内直接执行同一签发步骤，GitHub 不保证再次触发事件。
+先在正式开发分支把版本号、构建配置和变更提交推送，核对本地 HEAD 与远端一致。默认分支可能仍是较早的程序代码。下面的 PowerShell 命令在仓库根目录运行，工作目录必须在仓库以外。先用工作流输出的运行编号替换示例变量，准备发布说明文件。
 
-签发任务用 Node 24.14.0 校验实际仓库、标签、提交、构建编号和尝试次数、签名制品 ID、扫描凭据及三个公开附件的 SHA-256。用 7-Zip 解出已扫描安装包内的 `windeck.exe`，再次核对摘要后交由 Auto 分块和签发。客户端仅从 `https://raw.githubusercontent.com/Hukerr/windeck/quietshift-updates/latest.qsu` 和同目录的 `blocks/*.qsb` 获取文件。无需再次上传。相同内容可重试，迟到版本跳过，同序号内容不同会失败。
+```powershell
+$tag = 'v' + (Get-Content -Raw package.json | ConvertFrom-Json).version
+$branch = git branch --show-current
+gh workflow run release.yml -R Hukerr/windeck --ref $branch -f tag=$tag -f signing_policy=release-signing -f publish_release=false
 
-**线上验收标准**　记录两个正式标签、工作流运行 ID、签名制品 ID、扫描凭据、宿主摘要、更新分支提交、公开清单摘要和真实客户端新旧 PID。检查 `quietshift` 作业的 `Public signed manifest verified` 及客户端离线重开版本。上传成功或待附件状态不能代替这一步。签名制品及凭据保留 14 天，应在保留期内完成发版和失败重试。公开清单缓存尚未更新时先核查分支，再重试相同签发作业。已发布文件不可同版本替换。
+# 工作流成功后核对运行编号
+$run = Read-Host 'GitHub Actions run ID'
+$stage = Join-Path $env:LOCALAPPDATA "WinDeck-Build\$tag-$run"
+$notes = Join-Path $env:LOCALAPPDATA "WinDeck-Build\$tag-notes.md"
+node scripts/project-release.cjs $run $stage
+```
+
+核对扫描结果、`checked.json`、文件版本、界面和签名。在确认对外发布后，从同一提交使用相同目录执行下列命令。
+
+```powershell
+node scripts/project-release.cjs $run $stage --publish $notes
+```
+
+1. [发布脚本](../scripts/project-release.cjs) 按工作流、运行编号、提交和不可变制品 ID 下载原始 ZIP，核对 GitHub SHA-256，再解包并扫描。在独立目录中用 [Sign-WinDeck.ps1](../scripts/Sign-WinDeck.ps1) 签名内置程序和便携版，重新封装并签名安装包。
+2. [Windows 检查](../scripts/Test-WindowsRelease.ps1) 验证证书、版本、三个 Windows 文件、Defender 结果和校验清单。比较签名前后的主程序，除 PE 校验和及证书信息外，程序字节必须一致。任何告警均停止分发。
+3. 发布时再次扫描，核对 GitHub 草稿、正式标签、目标提交、公开附件和 Latest 状态。从扫描过的安装包中提取同一份 `windeck.exe`，用 Auto 分块并签发，快进更新独立分支 `quietshift-updates`。分支中只有签名清单和内容分块。禁止强推、覆盖同版本或删除旧块。
+4. 以 `Public signed manifest verified` 和客户端实际切换确认生效。清单地址固定为 `https://raw.githubusercontent.com/Hukerr/windeck/quietshift-updates/latest.qsu`。GitHub 的缓存和客户端自己的检查间隔会影响接收时间。网络异常时检查已上传附件和分支，再以完全相同的工作目录和版本重试，切勿重新签署同一版本的不同内容。
 
 ## 本地复测
 
