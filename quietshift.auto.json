@@ -1,0 +1,10 @@
+{
+  "format": "quietshift/auto/1",
+  "id": "local.windeck.desktop",
+  "kind": "tauri",
+  "mode": "standard",
+  "target": "win32-x64",
+  "repository": "Hukerr/windeck",
+  "url": "https://raw.githubusercontent.com/Hukerr/windeck/quietshift-updates/latest.qsu",
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAYYx17dDIZb+/lcYG1G453BDevw8r3dv1HWOKr80+lwM=\n-----END PUBLIC KEY-----\n"
+}

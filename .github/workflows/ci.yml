@@ -41,7 +41,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Test scan verdicts, update actions, search, storage and weather
-        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs
+        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs
 
       - name: Test release safeguards
         shell: pwsh

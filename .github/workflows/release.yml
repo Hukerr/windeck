@@ -1,6 +1,8 @@
 name: Windows release candidates and verified uploads
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -26,7 +28,8 @@ permissions:
 
 jobs:
   build-unsigned:
-    name: Build Unsigned Windows x64 Artifacts
+    if: github.event_name == 'workflow_dispatch'
+    name: build-unsigned
     runs-on: windows-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -81,7 +84,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Test scan verdicts, update actions, search, storage and weather
-        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs
+        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs
 
       - name: Test release safeguards
         shell: pwsh
@@ -133,7 +136,7 @@ jobs:
           retention-days: 7
 
   sign-and-checksum:
-    name: Sign Artifacts via SignPath Foundation
+    name: sign-and-checksum
     needs: build-unsigned
     if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
     runs-on: windows-latest
@@ -206,7 +209,16 @@ jobs:
           path: dist-signed
       - name: Verify signatures, hashes and Defender scans including the embedded EXE
         shell: pwsh
-        run: ./scripts/Test-WindowsRelease.ps1 -Directory dist-signed -RequireSigned
+        env:
+          POLICY: ${{ inputs.signing_policy }}
+          BUNDLE_ID: ${{ needs.sign-and-checksum.outputs.bundle_id }}
+        run: ./scripts/Test-WindowsRelease.ps1 -Directory dist-signed -RequireSigned -Receipt receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ needs.build-unsigned.outputs.tag }}-${{ github.run_attempt }}
+          path: receipt.json
+          if-no-files-found: error
+          retention-days: 14
 
   publish:
     needs: [build-unsigned, sign-and-checksum, verify-release]
@@ -231,3 +243,37 @@ jobs:
             "dist-signed\WinDeck-${env:VERSION}-x64-setup.exe" `
             "dist-signed\WinDeck-${env:VERSION}-x64-portable.exe" `
             "dist-signed\SHA256SUMS.txt"
+
+  quietshift:
+    needs: [publish, sign-and-checksum]
+    if: ${{ always() && !cancelled() && github.repository == 'Hukerr/windeck' && (needs.publish.result == 'success' || (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease)) }}
+    runs-on: windows-latest
+    environment: quietshift-production
+    permissions:
+      contents: write
+      actions: read
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_BUNDLE: ${{ needs.sign-and-checksum.outputs.bundle_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.0'
+      - id: verified
+        name: Match published assets to a protected scan and release-signing run
+        run: node scripts/quietshift-release.cjs inspect
+      - uses: actions/download-artifact@v4
+        if: steps.verified.outputs.id != ''
+        with:
+          artifact-ids: ${{ steps.verified.outputs.id }}
+          run-id: ${{ steps.verified.outputs.run }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/windeck-feed-${{ github.run_id }}-${{ github.run_attempt }}/verified
+      - name: Sign only the verified host and publish the monotonic feed
+        if: steps.verified.outputs.id != ''
+        env:
+          QUIETSHIFT_SIGNING_KEY: ${{ secrets.QUIETSHIFT_SIGNING_KEY }}
+        run: node scripts/quietshift-release.cjs sign

@@ -1,0 +1,10 @@
+{
+  "format": "quietshift/project/1",
+  "id": "local.windeck.desktop",
+  "mode": "standard",
+  "kind": "tauri",
+  "entry": "windeck.exe",
+  "files": [
+    "windeck.exe"
+  ]
+}

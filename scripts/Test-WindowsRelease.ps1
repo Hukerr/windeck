@@ -12,7 +12,8 @@ param(
     [Parameter(Mandatory)][string]$Directory,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = (Get-Content -Raw "$PSScriptRoot/../package.json" | ConvertFrom-Json).version,
     [switch]$RequireSigned,
-    [switch]$WriteManifest
+    [switch]$WriteManifest,
+    [string]$Receipt
 )
 
 $ErrorActionPreference = 'Stop'
@@ -140,6 +141,25 @@ function Test-WinDeckRelease {
             $stream = [IO.File]::Open($manifest, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
             try { $stream.Write([Text.Encoding]::UTF8.GetBytes(($lines -join "`n") + "`n")) }
             finally { $stream.Dispose() }
+        }
+        if ($Receipt) {
+            if (!$RequireSigned -or !$hasManifest -or $env:POLICY -cne 'release-signing' -or
+                $env:BUNDLE_ID -notmatch '^[1-9][0-9]+$' -or $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') {
+                throw 'Only a verified production bundle can receive a receipt.'
+            }
+            $hashes['SHA256SUMS.txt'] = (Get-FileHash -LiteralPath $manifest).Hash.ToLowerInvariant()
+            [ordered]@{
+                repository = $env:GITHUB_REPOSITORY
+                commit = $env:GITHUB_SHA
+                run = $env:GITHUB_RUN_ID
+                attempt = $env:GITHUB_RUN_ATTEMPT
+                bundle = $env:BUNDLE_ID
+                tag = "v$Version"
+                policy = $env:POLICY
+                signer = $signer
+                intelligence = $status.AntivirusSignatureVersion
+                hashes = $hashes
+            } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $Receipt -Encoding utf8NoBOM
         }
         Write-Host 'Verified both release packages and the embedded application.'
     } finally {
