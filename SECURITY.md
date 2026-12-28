@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes target the latest release. Check each release's signing status. Windows binaries for v0.2.7, v0.2.5, v0.2.4, v0.2.3, v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
+Security fixes target the latest release. WinDeck v0.2.8 and v0.2.9 use a self-signed project certificate. Windows may show an unknown publisher. You do not need to install a certificate. Windows binaries for v0.2.7, v0.2.5, v0.2.4, v0.2.3, v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
 
 ## Defender report
 
@@ -20,9 +20,17 @@ The cause is unresolved. Matching hashes establish file identity only. [SmartScr
 - **If affected** — Do not install or upgrade to v0.1.34. Keep the file quarantined and protection enabled. Avoid exclusions. If you ran it, update security intelligence and run a full scan. In Windows Security, open **Virus & threat protection → Protection history**. Record the detection name, affected filename, version and time. Redact usernames and private paths.
 - **Maintainers** — Pause distribution while reviewing the affected build. Check the source, dependencies, signing status and provenance. Recheck the final installer, its extracted program and the portable file before distribution. Preserve the original detection record.
 
+### Release checks for v0.2.9
+
+On 2026-12-28, Microsoft Defender (security intelligence 1.467.208.0) found no threats in the [WinDeck v0.2.9 installer and portable program](https://github.com/Hukerr/windeck/releases/tag/v0.2.9) or in the application extracted from the installer. All three passed the WinDeck project signature check after signing the output of [build 52268480106](https://github.com/Hukerr/windeck/actions/runs/52268480106). The extracted program and the QuietShift host share SHA-256 `e4d63ab901ac9d962f8cef639ff1c691252841993f08b29f371798bb674f1311`. This scan covers only those files at that time.
+
+### Release checks for v0.2.8
+
+On 2026-12-28, Microsoft Defender (security intelligence 1.467.208.0) found no threats in the [WinDeck v0.2.8 installer and portable program](https://github.com/Hukerr/windeck/releases/tag/v0.2.8) or in the application extracted from the installer. All three passed the WinDeck project signature check after signing the output of [build 52264774352](https://github.com/Hukerr/windeck/actions/runs/52264774352). The extracted program and the QuietShift host share SHA-256 `db1684fc44fbce4107976852a53fa563862fb0cbe89b0c3913f37e5625420664`. This scan covers only those files at that time.
+
 ### Release checks for v0.2.7
 
-On 2026-12-28, Microsoft Defender (security intelligence 1.467.208.0) reported no threats in the [WinDeck v0.2.7 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.7) or the application extracted from the installer. All three came from [build 52258799316](https://github.com/Hukerr/windeck/actions/runs/52258799316). The extracted `windeck.exe` had SHA-256 `3d17ff70c8e8ca6a916ecfd94e228db1c2526f5e3a5088a0153604dddb724827`. These results apply only to the files and security intelligence used at scan time. The unsigned packages use the standard updater. QuietShift distribution remains disabled.
+On 2026-12-28, Microsoft Defender (security intelligence 1.467.208.0) reported no threats in the [WinDeck v0.2.7 installer and portable file](https://github.com/Hukerr/windeck/releases/tag/v0.2.7) or the application extracted from the installer. All three came from [build 52258799316](https://github.com/Hukerr/windeck/actions/runs/52258799316). The extracted `windeck.exe` had SHA-256 `3d17ff70c8e8ca6a916ecfd94e228db1c2526f5e3a5088a0153604dddb724827`. These results apply only to the files and security intelligence used at scan time. The unsigned packages use the standard updater. These packages cannot receive QuietShift updates.
 
 ### Release checks for v0.2.5
 
@@ -60,7 +68,7 @@ On 2026-12-25, Microsoft Defender (security intelligence 1.467.152.0) reported n
 
 - **Zero Telemetry & Zero Analytics**: WinDeck does not collect usage statistics, crash telemetry, or advertising identifiers.
 - **Standard updates** check GitHub Releases over HTTPS after the main window opens, subject to the selected interval. Background downloads require their own opt-in. Installation requires a user action. These preferences do not authorize QuietShift.
-- **QuietShift automatic updates** require a Windows-trusted release build, standard privileges, automatic checks and a separate explicit opt-in. Once enabled, the supervisor can check from the tray, retry failed checks and apply verified stable builds without further prompts. It reads only the fixed public manifest and content-addressed blocks on `raw.githubusercontent.com`. Pausing stops new requests and switches without re-enabling previous background downloads. An in-flight read can finish. Only the confirmed build is used offline.
+- **QuietShift automatic updates** require a release signed with the pinned WinDeck certificate, standard privileges, automatic checks and a separate explicit opt-in. Once enabled, the supervisor can check from the tray, retry failed checks and apply verified stable builds without further prompts. It reads only the fixed public manifest and content-addressed blocks on `raw.githubusercontent.com`. Pausing stops new requests and switches without re-enabling previous background downloads. An in-flight read can finish. Only the confirmed build is used offline.
 - **Session data** stays local. The supervisor retains an in-memory snapshot of navigation, window position and the command palette's search and selection. Sensitive-looking queries defer a switch. The snapshot excludes form contents, clipboard state, elevated credentials and executable commands. An SQLite backup in the user profile contains local application data. Treat it as sensitive like the original database. Never attach it to an issue.
 - **HMCL runtime checks** run locally when the optional launcher panel opens or you recheck it. WinDeck reads Java metadata from common installation directories, environment variables and registry entries, checks the Windows architecture, available space on the Downloads drive and physical RAM, and shows the results in that panel. It does not run Java, install dependencies or upload the inventory. The Java link opens Eclipse Adoptium in the system browser on request.
 - **HMCL launcher downloads** require an explicit click. Opening the panel makes no request. WinDeck reads the stable Windows release and its SHA-256 from `hmcl.huangyuhui.net` and accepts only HTTPS links to the HMCL project and its distribution hosts on Glavo, CNB and GitHub. The app checks the executable header and SHA-256, marks the file as an Internet download and saves it to the local Downloads folder without replacing an existing file. WinDeck never runs the launcher or adds it to its own updates.
@@ -74,22 +82,26 @@ On 2026-12-25, Microsoft Defender (security intelligence 1.467.152.0) reported n
 
 ## Code Signing Policy
 
-- The release workflow builds candidates on GitHub-hosted runners. SignPath requires project approval and credentials. Configure signing for the installed application itself as well as the installer and portable file. Signing establishes publisher identity and file integrity.
+- GitHub Actions builds the release candidates. The maintainer signs the application, installer and portable file on the signing workstation. WinDeck checks the exact project certificate with SHA-256 `f529dbb34a19282b6b2404903ae7f476152cc6723edbdc7078a48be75babb516`. It uses a private in-memory trust store and leaves Windows trust settings unchanged. This certificate has no public Windows trust or SmartScreen reputation guarantee.
+- The Authenticode private key stays in the maintainer’s personal Windows certificate store. A separate Ed25519 key signs QuietShift manifests. Neither key goes into the source tree, public downloads or GitHub Actions. A change to either trust anchor requires a migration through a compatible trusted entry point.
 - **Committers, Reviewers, and Approvers**: Repository maintainer [@Hukerr](https://github.com/Hukerr).
 - No third-party proprietary binaries or kernel drivers (such as WinRing0) are bundled or signed.
 
 ### QuietShift release policy
 
-The first managed release must be installed through the trusted release channel. The production client accepts a signed QuietShift manifest for the WinDeck stable channel, then verifies the image size, block and host hashes, x64 PE, version and Windows signature at launch. A failed trial is quarantined locally. A new release must use a higher version. The isolated `quietshift-local` feature is for tests only and cannot be used for publishing.
+Install the first signed version from the [official releases](https://github.com/Hukerr/windeck/releases/latest) and check the published hashes. The production client verifies the signed QuietShift manifest for WinDeck’s stable channel, then checks the image size, block and host hashes, x64 PE, version and pinned Authenticode signature. The client skips a failed trial locally. A fix must use a higher version. The isolated `quietshift-local` feature is for tests only.
 
-The dedicated signing job reads `QUIETSHIFT_SIGNING_KEY` only for the final step in the protected `quietshift-production` environment. Restrict this environment to reviewed release refs and the deploy job, protect the workflow and scanner, and keep a separate offline backup of the signing key. Feed delivery requires the matching release tag, published assets, signed build artifact and Defender receipt. See [deployment, recovery and local tests](https://github.com/Hukerr/windeck/blob/v0.2.7/docs/quietshift.md).
+The [project release script](https://github.com/Hukerr/windeck/blob/v0.2.9/scripts/project-release.cjs) checks the workflow, source commit, artifact IDs and digests, scans the builds and verifies the signed packages. It issues the manifest only after checking the public release tag, commit, latest status and attachment digests. The feed uses the exact executable extracted from the reviewed installer. The optional SignPath workflow uses its own protected runner and signing credentials. Changing signing methods requires a compatible client. See [deployment, recovery and tests](https://github.com/Hukerr/windeck/blob/v0.2.9/docs/quietshift.md).
 
 ## Windows release checks
 
-Use a trusted, isolated Windows machine with Defender in normal mode, real-time protection, a readable Defender operational log, security intelligence updated in the last 48 hours, PowerShell 7.3+ and 7-Zip in Program Files. Use staging copies of the two final, versioned files. Defender may quarantine files. The script never launches a candidate or changes protection settings.
+Use a trusted, isolated Windows machine with Defender in normal mode, real-time protection, a readable Defender operational log, security intelligence updated in the last 48 hours, PowerShell 7.3+ and 7-Zip in Program Files. For project signatures, install the [Windows build prerequisites](docs/guide.en.md) and build the frontend with `pnpm install --frozen-lockfile` and `pnpm build` before running the verifier. Use staging copies of the two final, versioned files. Defender may quarantine files. The script never launches a candidate or changes protection settings.
 
 ```powershell
-# Check a signed candidate against its existing SHA256SUMS.txt.
+# Use the scripts from the release tag. The pinned verifier requires Rust MSVC and Cargo.
+pwsh -NoProfile -File ./scripts/Test-WindowsRelease.ps1 -Directory ./dist-signed -ProjectSigned
+
+# For a publicly trusted Windows certificate, use the separate Windows trust check.
 pwsh -NoProfile -File ./scripts/Test-WindowsRelease.ps1 -Directory ./dist-signed -RequireSigned
 
 # Review a build-only candidate locally. Write a missing manifest after successful scans.
@@ -98,7 +110,7 @@ pwsh -NoProfile -File ./scripts/Test-WindowsRelease.ps1 -Directory ./dist-unsign
 
 The version defaults to `package.json`. All three scans must report a clean result. The script also checks for matching Defender events, missing files, changed hashes and invalid signatures. It stops on unknown scanner output, including unsupported localizations. An unresolved detection still requires review even if a later scan passes.
 
-The build-only workflow produces **unverified** artifacts. A manual release needs a separate review of the final files. Automated release uploads require the release signing policy, matching valid signing certificates on all three executables, a matching manifest and a successful Defender check of the same artifact ID. The default hosted [Windows image](https://github.com/actions/runner-images/blob/main/images/windows/scripts/build/Configure-WindowsDefender.ps1) can have Defender disabled. For automated uploads, set `WINDECK_SCAN_RUNNER` to the label of a trusted, isolated Windows runner with active protection. A missing or inactive scanner blocks the upload.
+The build-only workflow produces **unverified** artifacts. A manual release needs a separate review of the final files. SignPath workflow uploads require the release signing policy, matching valid signing certificates on all three executables, a matching manifest and a successful Defender check of the same artifact ID. The default hosted [Windows image](https://github.com/actions/runner-images/blob/main/images/windows/scripts/build/Configure-WindowsDefender.ps1) can have Defender disabled. For SignPath uploads, set `WINDECK_SCAN_RUNNER` to the label of a trusted, isolated Windows runner with active protection. A missing or inactive scanner blocks the upload.
 
 ## Reporting a Vulnerability
 

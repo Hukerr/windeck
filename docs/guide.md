@@ -6,18 +6,24 @@
 
 ## 下载与更新
 
-[**WinDeck v0.2.7**](https://github.com/Hukerr/windeck/releases/tag/v0.2.7) 适用于 **Windows 11 x64**，需要 WebView2 运行时。首次使用建议下载 **安装版**。升级时请沿用已有的安装版或便携版。
+[**WinDeck v0.2.9**](https://github.com/Hukerr/windeck/releases/tag/v0.2.9) 适用于 **Windows 11 x64**，需要 WebView2 运行时。首次使用建议下载 **安装版**。升级时请沿用已有的安装版或便携版。
 
 | 下载 | 适用场景 | 大小 |
 | --- | --- | ---: |
-| [`WinDeck-0.2.7-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.7/WinDeck-0.2.7-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.87 MiB` |
-| [`WinDeck-0.2.7-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.7/WinDeck-0.2.7-x64-portable.exe) | 单文件便携版，无需安装 | `11.07 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.7/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `191 B` |
+| [`WinDeck-0.2.9-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.9/WinDeck-0.2.9-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.90 MiB` |
+| [`WinDeck-0.2.9-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.9/WinDeck-0.2.9-x64-portable.exe) | 单文件便携版，无需安装 | `11.08 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.9/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `191 B` |
 
 > [!IMPORTANT]
-> v0.2.7 的 Windows 程序未签名，SmartScreen 可能提示发布者未知。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](../SECURITY.md#defender-report)
+> WinDeck 使用项目自签名证书。Windows 仍可能提示发布者未知，无需安装证书。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](../SECURITY.md#defender-report)
 
-**更新方式**　v0.2.7 继续使用「软件设置 → 版本与一键更新」。按 `Ctrl+K` 搜索 `QuietShift` 也能打开此页。默认只提醒，开启预下载后仍需确认安装。当前安装版和便携版均未签名，未启用 [QuietShift 无感更新](https://github.com/Hukerr/windeck/blob/v0.2.7/docs/quietshift.md)。
+**启用 [QuietShift 无感更新](https://github.com/Hukerr/windeck/blob/v0.2.9/docs/quietshift.md)**
+
+1. v0.2.7 及更早版本先用原更新器升级一次，或下载上表中对应的文件。
+2. 以普通用户身份打开 WinDeck，选择一次 **启用自动更新**。也可以按 `Ctrl+K` 搜索 `QuietShift`，在软件设置中打开 **自动更新**。如果之前关过更新检查，请先恢复检查。
+3. WinDeck 默认每 24 小时检查一次，在托盘运行时也会检查。下载并验证完成后，会等你输入结束、任务完成再切换，无需确认安装或重启。新版未通过初期运行检查时，会自动恢复之前可用的版本。
+
+在软件设置中可以查看上次成功检查时间，也可以暂停自动更新。以管理员身份运行时沿用原更新方式。
 
 <details>
 <summary><strong>更新时反复提示「请先退出 WinDeck，以普通权限重新打开后再更新」</strong></summary>
@@ -26,7 +32,7 @@
 2. 如果仍无法自动安装，选 **定位更新包并退出 WinDeck**。在 v0.2.1 或 v0.2.2 中，先点 **打开文件夹**，再从系统托盘退出 WinDeck。若文件夹里只有更早的更新包，请下载上表中的对应文件。
 3. **安装版**双击安装包，按向导操作。**便携版**将新文件复制到原目录，替换旧程序并保留原文件名。如果目录不可写，请联系管理员或将便携版放在有写入权限的目录。
 
-自动检查默认只提醒。后台预下载需要单独开启，下载结束后仍由你确认安装。请保留现有 Windows 安全策略。
+使用原更新器时，自动检查默认只提醒。后台预下载需要单独开启，下载结束后仍由你确认安装。请保留现有 Windows 安全策略。
 
 </details>
 
@@ -36,11 +42,11 @@
 把程序和 `SHA256SUMS.txt` 下载到同一文件夹，在该目录打开 PowerShell。以安装版为例，核对命令输出与清单中同名文件的 SHA-256 是否一致。
 
 ```powershell
-Get-FileHash .\WinDeck-0.2.7-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\WinDeck-0.2.9-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-如果两者不同，请勿运行该文件，回到正式发布页重新下载。哈希一致仅说明文件与清单匹配。[本版构建记录](https://github.com/Hukerr/windeck/actions/runs/52258799316) · [发布前扫描记录](../SECURITY.md#release-checks-for-v027)
+如果两者不同，请勿运行该文件，回到正式发布页重新下载。哈希一致仅说明文件与清单匹配。[本版构建记录](https://github.com/Hukerr/windeck/actions/runs/52268480106) · [发布前扫描记录](../SECURITY.md#release-checks-for-v029)
 
 </details>
 
@@ -152,12 +158,12 @@ Get-Content .\SHA256SUMS.txt
 
 ## 从源码构建
 
-WinDeck 使用 Tauri 2、Rust、Svelte 5 和 SQLite。下列命令检出与下载包对应的 [v0.2.7 源码](https://github.com/Hukerr/windeck/tree/v0.2.7)。默认分支的程序代码可能落后于正式版。
+WinDeck 使用 Tauri 2、Rust、Svelte 5 和 SQLite。下列命令检出与下载包对应的 [v0.2.9 源码](https://github.com/Hukerr/windeck/tree/v0.2.9)。默认分支的程序代码可能落后于正式版。
 
 建议使用 Windows 11 x64、Git、Node.js 22.13 或更高版本、pnpm 10、Rust stable MSVC 和 PowerShell 7.3 以上版本。按 [Tauri 的 Windows 环境说明](https://v2.tauri.app/start/prerequisites/#windows) 安装 C++ 构建工具、Windows SDK 和 WebView2。
 
 ```powershell
-git clone --depth 1 --branch v0.2.7 https://github.com/Hukerr/windeck.git
+git clone --depth 1 --branch v0.2.9 https://github.com/Hukerr/windeck.git
 cd windeck
 pnpm install --frozen-lockfile
 pnpm tauri dev
