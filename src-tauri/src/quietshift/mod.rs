@@ -1,6 +1,9 @@
 //! WinDeck's composable native adapter to QuietShift Auto 1.0.0-rc.2.
 //! The signed entry owns the single-instance listener. Only the engaged child
 //! may open SQLite, register a tray or accept business commands.
+#[cfg(feature = "quietshift-local")]
+#[path = "../../../tests/quietshift-desktop.rs"]
+mod acceptance;
 pub(crate) mod host;
 mod image;
 mod peer;

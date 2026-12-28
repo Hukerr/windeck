@@ -60,6 +60,10 @@ pub(crate) fn quietshift_reply(window: WebviewWindow, id: u64, value: Value) -> 
             && window.label() == "main"
             && serde_json::to_vec(&value).map_err(err)?.len() < LIMIT / 2,
     )?;
+    #[cfg(feature = "quietshift-local")]
+    if id == 2147483647 {
+        return super::acceptance::report(&window, value);
+    }
     if id == 0 {
         if !sealed() && window.try_state::<AppState>().is_some() {
             event("state", value);
@@ -130,6 +134,11 @@ fn snapshot(app: &AppHandle, final_read: bool) -> Result<Value> {
     }
     let snap = if let Some(w) = app.get_webview_window("main") {
         let b = bounds(&w)?;
+        // Windows reports (-32000, -32000) and the icon size when minimized.
+        // Wait for restore instead of replacing the saved normal placement.
+        if b["min"] == true {
+            return Ok(json!({"busy":true}));
+        }
         let data = ui("snapshot", json!({"seal":final_read}))?;
         if data["busy"] == true || data["schema"] != 1 || b != bounds(&w)? {
             if final_read {
@@ -190,6 +199,8 @@ fn prepare(app: &AppHandle, snapshot: &Value) -> Result<()> {
 fn engage(app: &AppHandle, saved: &Value) -> Result<()> {
     let route = saved["open"].as_str().map(String::from);
     on_main(app, move |a| crate::activate(a, route).map_err(err))?;
+    #[cfg(feature = "quietshift-local")]
+    super::acceptance::listen(app);
     let b = &saved["bounds"];
     if b.is_null() {
         if let Some(w) = app.get_webview_window("main") {
@@ -245,7 +256,9 @@ impl Session {
             "hello" if !self.hello => {
                 require(args["protocol"] == PROTOCOL)?;
                 self.hello = true;
-                return Ok(json!({"protocol":PROTOCOL,"version":serial(),"pid":std::process::id()}));
+                return Ok(
+                    json!({"protocol":PROTOCOL,"version":serial(),"pid":std::process::id()}),
+                );
             }
             "restore" if !live => {
                 prepare(app, &args)?;
