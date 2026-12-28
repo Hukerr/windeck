@@ -6,24 +6,28 @@
 
 ## Download and update
 
-[**WinDeck v0.2.9**](https://github.com/Hukerr/windeck/releases/tag/v0.2.9) runs on **Windows 11 x64** with the WebView2 Runtime. Choose the **installer** for a first installation. For an update, match your current installation type.
+[**WinDeck v0.2.10**](https://github.com/Hukerr/windeck/releases/tag/v0.2.10) runs on **Windows 11 x64** with the WebView2 Runtime. Choose the **installer** for a first installation. For an update, match your current installation type.
 
 | Download | When to use it | Size |
 | --- | --- | ---: |
-| [`WinDeck-0.2.9-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.9/WinDeck-0.2.9-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `3.90 MiB` |
-| [`WinDeck-0.2.9-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.9/WinDeck-0.2.9-x64-portable.exe) | Portable program, no installation required | `11.08 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.9/SHA256SUMS.txt) | SHA-256 checksums for both packages | `191 B` |
+| [`WinDeck-0.2.10-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.10/WinDeck-0.2.10-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `3.90 MiB` |
+| [`WinDeck-0.2.10-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.10/WinDeck-0.2.10-x64-portable.exe) | Portable program, no installation required | `11.08 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.10/SHA256SUMS.txt) | SHA-256 checksums for both packages | `193 B` |
 
 > [!IMPORTANT]
 > WinDeck uses a self-signed project certificate. Windows may show an unknown publisher. You do not need to install a certificate. If Windows reports a threat, stop the installation and keep the file quarantined. Leave protection enabled and avoid exclusions. **Avoid v0.1.34, which triggered a Defender detection.** [Detection history and guidance](../SECURITY.md#defender-report)
 
-**Turn on [QuietShift automatic updates](https://github.com/Hukerr/windeck/blob/v0.2.9/docs/quietshift.md)**
+**Turn on [QuietShift automatic updates](https://github.com/Hukerr/windeck/blob/v0.2.10/docs/quietshift.md)**
 
 1. If you use v0.2.7 or earlier, upgrade once with the regular updater or the matching download above.
 2. Open WinDeck as a standard user and choose **Enable automatic updates** once. You can also press `Ctrl+K`, search for `QuietShift` and turn on **Automatic updates** in Settings. If you previously turned off update checks, turn them back on in Settings first.
 3. WinDeck checks every 24 hours by default, including while in the tray. It verifies the download and waits for typing and active tasks to finish. You can keep working without confirming installation or restarting WinDeck. If the new version fails its initial health checks, the previous version returns.
 
-In Settings, you can see the last successful check, change the **Stable release check interval**, or pause automatic updates. Choose 1, 3, 4, 5, 8, 12 or 24 hours, or 3 or 7 days. WinDeck v0.2.8 and v0.2.9 have a 24-hour minimum until you receive a newer version. Elevated sessions use the regular updater.
+In Settings, you can see the last successful check, change the **Stable release check interval**, or pause automatic updates. Choose 1, 3, 4, 5, 8, 12 or 24 hours, or 3 or 7 days. Elevated sessions use the regular updater.
+
+**Upgrading early from v0.2.8 or v0.2.9**
+
+These versions have a minimum interval of 24 hours. Toggling automatic updates does not trigger a check. For an immediate upgrade, save your work and quit WinDeck from the tray. If you installed WinDeck, run the installer above and choose the second option, **直接安装 0.2.10（不卸载）**, to install over the current version. If you use the portable version, replace the portable file. The upgrade preserves your interval. To shorten it, go to **Settings → Stable release check interval**.
 
 <details>
 <summary><strong>WinDeck keeps asking you to reopen as a standard user</strong></summary>
@@ -42,11 +46,11 @@ With the regular updater, checks notify you by default. Background downloads req
 Save the executable and `SHA256SUMS.txt` in the same folder. Open PowerShell there and compare the hash with the line for that filename. This example checks the installer.
 
 ```powershell
-Get-FileHash .\WinDeck-0.2.9-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\WinDeck-0.2.10-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-If the values differ, discard the file and download a fresh copy from the official release. A matching hash confirms that the file matches the manifest. [Windows build](https://github.com/Hukerr/windeck/actions/runs/52268480106) · [Pre-release scans](../SECURITY.md#release-checks-for-v029)
+If the values differ, discard the file and download a fresh copy from the official release. A matching hash confirms that the file matches the manifest. [Windows build](https://github.com/Hukerr/windeck/actions/runs/52288259203) · [Pre-release scans](../SECURITY.md#release-checks-for-v0210)
 
 </details>
 
@@ -158,12 +162,12 @@ WinDeck uses the executable's embedded icon for the main window and keeps the we
 
 ## Build from source
 
-WinDeck uses Tauri 2, Rust, Svelte 5 and SQLite. These commands check out the [v0.2.9 source](https://github.com/Hukerr/windeck/tree/v0.2.9) for the binaries above. The default branch may contain older application code.
+WinDeck uses Tauri 2, Rust, Svelte 5 and SQLite. These commands check out the [v0.2.10 source](https://github.com/Hukerr/windeck/tree/v0.2.10) for the binaries above. The default branch may contain older application code.
 
 Use Windows 11 x64, Git, Node.js 22.13 or later, pnpm 10, stable Rust with MSVC and PowerShell 7.3 or later. Follow the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows) for the C++ build tools, Windows SDK and WebView2.
 
 ```powershell
-git clone --depth 1 --branch v0.2.9 https://github.com/Hukerr/windeck.git
+git clone --depth 1 --branch v0.2.10 https://github.com/Hukerr/windeck.git
 cd windeck
 pnpm install --frozen-lockfile
 pnpm tauri dev
