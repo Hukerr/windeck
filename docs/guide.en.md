@@ -6,18 +6,18 @@
 
 ## Download and update
 
-[**WinDeck v0.2.5**](https://github.com/Hukerr/windeck/releases/tag/v0.2.5) runs on **Windows 11 x64** with the WebView2 Runtime. Choose the **installer** for a first installation. For an update, match your current installation type.
+[**WinDeck v0.2.7**](https://github.com/Hukerr/windeck/releases/tag/v0.2.7) runs on **Windows 11 x64** with the WebView2 Runtime. Choose the **installer** for a first installation. For an update, match your current installation type.
 
 | Download | When to use it | Size |
 | --- | --- | ---: |
-| [`WinDeck-0.2.5-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.5/WinDeck-0.2.5-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `3.77 MiB` |
-| [`WinDeck-0.2.5-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.5/WinDeck-0.2.5-x64-portable.exe) | Portable program, no installation required | `10.80 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.5/SHA256SUMS.txt) | SHA-256 checksums for both packages | `191 B` |
+| [`WinDeck-0.2.7-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.7/WinDeck-0.2.7-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `3.87 MiB` |
+| [`WinDeck-0.2.7-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.7/WinDeck-0.2.7-x64-portable.exe) | Portable program, no installation required | `11.07 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.7/SHA256SUMS.txt) | SHA-256 checksums for both packages | `191 B` |
 
 > [!IMPORTANT]
-> The Windows binaries for v0.2.5 are unsigned. SmartScreen may show an unknown publisher. If Windows reports a threat, stop the installation and keep the file quarantined. Leave protection enabled and avoid exclusions. **Avoid v0.1.34, which triggered a Defender detection.** [Detection history and guidance](../SECURITY.md#defender-report)
+> The Windows binaries for v0.2.7 are unsigned. SmartScreen may show an unknown publisher. If Windows reports a threat, stop the installation and keep the file quarantined. Leave protection enabled and avoid exclusions. **Avoid v0.1.34, which triggered a Defender detection.** [Detection history and guidance](../SECURITY.md#defender-report)
 
-**Automatic updates in development**　The v0.2.5 downloads above predate QuietShift. Obtain the first Windows-signed build with this integration through the trusted release channel. Run it as a standard user and choose **Enable automatic updates** once, or keep your existing settings. WinDeck verifies stable releases in the background and switches between tasks. Settings lets you pause, change the interval or open the release page for repairs. See the [integration and local verification notes](quietshift.md) in Chinese.
+**Updating WinDeck**　Open **Settings → Version & One-Click Updates** or press `Ctrl+K` and search for `QuietShift`. By default, v0.2.7 only notifies you. Even if you enable background downloads, installation requires confirmation. [QuietShift automatic switching](https://github.com/Hukerr/windeck/blob/v0.2.7/docs/quietshift.md) is inactive in both unsigned downloads.
 
 <details>
 <summary><strong>WinDeck keeps asking you to reopen as a standard user</strong></summary>
@@ -36,11 +36,11 @@ Automatic checks notify you by default. Background downloads are opt-in. Install
 Save the executable and `SHA256SUMS.txt` in the same folder. Open PowerShell there and compare the hash with the line for that filename. This example checks the installer.
 
 ```powershell
-Get-FileHash .\WinDeck-0.2.5-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\WinDeck-0.2.7-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-If the values differ, discard the file and download a fresh copy from the official release. A matching hash confirms that the file matches the manifest. [Windows build](https://github.com/Hukerr/windeck/actions/runs/52231224985) · [Pre-release scans](../SECURITY.md#release-checks-for-v025)
+If the values differ, discard the file and download a fresh copy from the official release. A matching hash confirms that the file matches the manifest. [Windows build](https://github.com/Hukerr/windeck/actions/runs/52258799316) · [Pre-release scans](../SECURITY.md#release-checks-for-v027)
 
 </details>
 
@@ -152,12 +152,12 @@ WinDeck uses the executable's embedded icon for the main window and keeps the we
 
 ## Build from source
 
-WinDeck uses Tauri 2, Rust, Svelte 5 and SQLite. These commands check out the [v0.2.5 source](https://github.com/Hukerr/windeck/tree/v0.2.5) for the binaries above. The default branch may contain older application code.
+WinDeck uses Tauri 2, Rust, Svelte 5 and SQLite. These commands check out the [v0.2.7 source](https://github.com/Hukerr/windeck/tree/v0.2.7) for the binaries above. The default branch may contain older application code.
 
 Use Windows 11 x64, Git, Node.js 22.13 or later, pnpm 10, stable Rust with MSVC and PowerShell 7.3 or later. Follow the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows) for the C++ build tools, Windows SDK and WebView2.
 
 ```powershell
-git clone --depth 1 --branch v0.2.5 https://github.com/Hukerr/windeck.git
+git clone --depth 1 --branch v0.2.7 https://github.com/Hukerr/windeck.git
 cd windeck
 pnpm install --frozen-lockfile
 pnpm tauri dev
@@ -168,7 +168,7 @@ After closing the development window, run the checks used by the release workflo
 ```powershell
 pnpm check
 pnpm build
-node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs
+node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs tests/quietshift-state.test.mjs
 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 pwsh -NoProfile -File ./tests/windows-release.test.ps1
 ```

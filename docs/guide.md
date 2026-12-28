@@ -6,18 +6,18 @@
 
 ## 下载与更新
 
-[**WinDeck v0.2.5**](https://github.com/Hukerr/windeck/releases/tag/v0.2.5) 适用于 **Windows 11 x64**，需要 WebView2 运行时。首次使用建议下载 **安装版**。升级时请沿用已有的安装版或便携版。
+[**WinDeck v0.2.7**](https://github.com/Hukerr/windeck/releases/tag/v0.2.7) 适用于 **Windows 11 x64**，需要 WebView2 运行时。首次使用建议下载 **安装版**。升级时请沿用已有的安装版或便携版。
 
 | 下载 | 适用场景 | 大小 |
 | --- | --- | ---: |
-| [`WinDeck-0.2.5-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.5/WinDeck-0.2.5-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.77 MiB` |
-| [`WinDeck-0.2.5-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.5/WinDeck-0.2.5-x64-portable.exe) | 单文件便携版，无需安装 | `10.80 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.5/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `191 B` |
+| [`WinDeck-0.2.7-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.7/WinDeck-0.2.7-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.87 MiB` |
+| [`WinDeck-0.2.7-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.7/WinDeck-0.2.7-x64-portable.exe) | 单文件便携版，无需安装 | `11.07 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.7/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `191 B` |
 
 > [!IMPORTANT]
-> v0.2.5 的 Windows 程序未签名，SmartScreen 可能提示发布者未知。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](../SECURITY.md#defender-report)
+> v0.2.7 的 Windows 程序未签名，SmartScreen 可能提示发布者未知。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](../SECURITY.md#defender-report)
 
-**开发中的自动更新**　上表的 v0.2.5 尚未包含 QuietShift。首次需要从可信发布页取得带接入能力的 Windows 签名版。使用普通权限打开后，可以选择一次「启用自动更新」，也可以沿用原设置。启用后，WinDeck 会在后台验证正式版，等你结束输入和关键任务后自动接手。软件设置里可以暂停、修改检查间隔或打开发布页修复。[接入与本地验收记录](quietshift.md)
+**更新方式**　v0.2.7 继续使用「软件设置 → 版本与一键更新」。按 `Ctrl+K` 搜索 `QuietShift` 也能打开此页。默认只提醒，开启预下载后仍需确认安装。当前安装版和便携版均未签名，未启用 [QuietShift 无感更新](https://github.com/Hukerr/windeck/blob/v0.2.7/docs/quietshift.md)。
 
 <details>
 <summary><strong>更新时反复提示「请先退出 WinDeck，以普通权限重新打开后再更新」</strong></summary>
@@ -36,11 +36,11 @@
 把程序和 `SHA256SUMS.txt` 下载到同一文件夹，在该目录打开 PowerShell。以安装版为例，核对命令输出与清单中同名文件的 SHA-256 是否一致。
 
 ```powershell
-Get-FileHash .\WinDeck-0.2.5-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\WinDeck-0.2.7-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-如果两者不同，请勿运行该文件，回到正式发布页重新下载。哈希一致仅说明文件与清单匹配。[本版构建记录](https://github.com/Hukerr/windeck/actions/runs/52231224985) · [发布前扫描记录](../SECURITY.md#release-checks-for-v025)
+如果两者不同，请勿运行该文件，回到正式发布页重新下载。哈希一致仅说明文件与清单匹配。[本版构建记录](https://github.com/Hukerr/windeck/actions/runs/52258799316) · [发布前扫描记录](../SECURITY.md#release-checks-for-v027)
 
 </details>
 
@@ -152,12 +152,12 @@ Get-Content .\SHA256SUMS.txt
 
 ## 从源码构建
 
-WinDeck 使用 Tauri 2、Rust、Svelte 5 和 SQLite。下列命令检出与下载包对应的 [v0.2.5 源码](https://github.com/Hukerr/windeck/tree/v0.2.5)。默认分支的程序代码可能落后于正式版。
+WinDeck 使用 Tauri 2、Rust、Svelte 5 和 SQLite。下列命令检出与下载包对应的 [v0.2.7 源码](https://github.com/Hukerr/windeck/tree/v0.2.7)。默认分支的程序代码可能落后于正式版。
 
 建议使用 Windows 11 x64、Git、Node.js 22.13 或更高版本、pnpm 10、Rust stable MSVC 和 PowerShell 7.3 以上版本。按 [Tauri 的 Windows 环境说明](https://v2.tauri.app/start/prerequisites/#windows) 安装 C++ 构建工具、Windows SDK 和 WebView2。
 
 ```powershell
-git clone --depth 1 --branch v0.2.5 https://github.com/Hukerr/windeck.git
+git clone --depth 1 --branch v0.2.7 https://github.com/Hukerr/windeck.git
 cd windeck
 pnpm install --frozen-lockfile
 pnpm tauri dev
@@ -168,7 +168,7 @@ pnpm tauri dev
 ```powershell
 pnpm check
 pnpm build
-node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs
+node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs tests/quietshift-state.test.mjs
 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 pwsh -NoProfile -File ./tests/windows-release.test.ps1
 ```
