@@ -17,6 +17,8 @@
 > [!IMPORTANT]
 > v0.2.5 的 Windows 程序未签名，SmartScreen 可能提示发布者未知。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](../SECURITY.md#defender-report)
 
+**开发中的自动更新**　上表的 v0.2.5 尚未包含 QuietShift。首次需要从可信发布页取得带接入能力的 Windows 签名版。使用普通权限打开后，可以选择一次「启用自动更新」，也可以沿用原设置。启用后，WinDeck 会在后台验证正式版，等你结束输入和关键任务后自动接手。软件设置里可以暂停、修改检查间隔或打开发布页修复。[接入与本地验收记录](quietshift.md)
+
 <details>
 <summary><strong>更新时反复提示「请先退出 WinDeck，以普通权限重新打开后再更新」</strong></summary>
 

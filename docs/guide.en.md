@@ -17,6 +17,8 @@
 > [!IMPORTANT]
 > The Windows binaries for v0.2.5 are unsigned. SmartScreen may show an unknown publisher. If Windows reports a threat, stop the installation and keep the file quarantined. Leave protection enabled and avoid exclusions. **Avoid v0.1.34, which triggered a Defender detection.** [Detection history and guidance](../SECURITY.md#defender-report)
 
+**Automatic updates in development**　The v0.2.5 downloads above predate QuietShift. Obtain the first Windows-signed build with this integration through the trusted release channel. Run it as a standard user and choose **Enable automatic updates** once, or keep your existing settings. WinDeck verifies stable releases in the background and switches between tasks. Settings lets you pause, change the interval or open the release page for repairs. See the [integration and local verification notes](quietshift.md) in Chinese.
+
 <details>
 <summary><strong>WinDeck keeps asking you to reopen as a standard user</strong></summary>
 
