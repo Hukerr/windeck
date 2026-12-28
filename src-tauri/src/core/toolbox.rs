@@ -12,10 +12,10 @@ use crate::core::ecoqos::ECOQOS_WHITELIST_KEY;
 use crate::core::error::{AppError, AppResult};
 use crate::core::store::Store;
 use crate::core::types::{
-    default_dashboard_section_order, ActionPreview, ActionSpec, AppSettings, ConfigImportSummary,
-    DashboardLayoutConfig, DashboardWidgetItem, ElevatedCommand, ExeMetaPreview, ExternalToolEntry,
-    FavoriteItem, FileLockHolder, FileLockReport, HistoryItem, ManagedWindowInfo, RiskLevel,
-    SceneProfile, WindowManagerSnapshot,
+    default_dashboard_section_order, update_hours, ActionPreview, ActionSpec, AppSettings,
+    ConfigImportSummary, DashboardLayoutConfig, DashboardWidgetItem, ElevatedCommand,
+    ExeMetaPreview, ExternalToolEntry, FavoriteItem, FileLockHolder, FileLockReport, HistoryItem,
+    ManagedWindowInfo, RiskLevel, SceneProfile, WindowManagerSnapshot,
 };
 use crate::core::win_util::{self, is_protected_process_name};
 
@@ -1671,7 +1671,7 @@ fn normalize_imported_settings(mut settings: AppSettings) -> AppSettings {
     if settings.lan_api_port < 1024 {
         settings.lan_api_port = 17390;
     }
-    settings.update_check_interval_hours = settings.update_check_interval_hours.clamp(24, 168);
+    settings.update_check_interval_hours = update_hours(settings.update_check_interval_hours);
     settings
 }
 
@@ -1923,6 +1923,25 @@ impl ActionHandler for ConfigImportAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_intervals_survive_save_and_backup_without_enabling_checks() {
+        let source = Store::open_in_memory().unwrap();
+        let restored = Store::open_in_memory().unwrap();
+        for hours in [1, 3, 4, 5, 8, 12, 24, 36, 72, 168] {
+            let settings = AppSettings {
+                update_check_interval_hours: hours,
+                auto_check_updates: false,
+                ..AppSettings::default()
+            };
+            let saved = source.save_settings(settings).unwrap();
+            assert_eq!(saved.update_check_interval_hours, hours);
+            import_config_bundle(&restored, &export_config_bundle(&source).unwrap()).unwrap();
+            let saved = restored.get_settings().unwrap();
+            assert_eq!(saved.update_check_interval_hours, hours);
+            assert!(!saved.auto_check_updates);
+        }
+    }
 
     #[test]
     fn config_export_and_import_roundtrip() {

@@ -23,7 +23,7 @@
 2. Open WinDeck as a standard user and choose **Enable automatic updates** once. You can also press `Ctrl+K`, search for `QuietShift` and turn on **Automatic updates** in Settings. If you previously turned off update checks, turn them back on in Settings first.
 3. WinDeck checks every 24 hours by default, including while in the tray. It verifies the download and waits for typing and active tasks to finish. You can keep working without confirming installation or restarting WinDeck. If the new version fails its initial health checks, the previous version returns.
 
-Settings shows the last successful check and lets you pause automatic updates. Elevated sessions use the regular updater.
+In Settings, you can see the last successful check, change the **Stable release check interval**, or pause automatic updates. Choose 1, 3, 4, 5, 8, 12 or 24 hours, or 3 or 7 days. WinDeck v0.2.8 and v0.2.9 have a 24-hour minimum until you receive a newer version. Elevated sessions use the regular updater.
 
 <details>
 <summary><strong>WinDeck keeps asking you to reopen as a standard user</strong></summary>

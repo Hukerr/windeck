@@ -9,11 +9,12 @@ mod image;
 mod peer;
 mod platform;
 mod publisher;
+mod schedule;
 mod supervisor;
 #[cfg(test)]
 mod tests;
 
-use crate::AppState;
+use crate::{core::types::DEFAULT_UPDATE_HOURS, AppState};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, Read},
@@ -222,7 +223,7 @@ fn policy(state: &AppState) -> Value {
     let enabled = controlled() && choice == Some(true) && allowed;
     ENROLLED.store(pref.enrolled(), Ordering::Release);
     json!({"available":controlled(),"choice":choice,"enabled":enabled,"managed":managed(),
-        "hours":settings.map(|s|s.update_check_interval_hours.clamp(24,168)).unwrap_or(24),
+        "hours":settings.map(|s|s.update_check_interval_hours).unwrap_or(DEFAULT_UPDATE_HOURS),
         "phase":*PHASE.lock()})
 }
 #[tauri::command]
@@ -232,13 +233,9 @@ pub fn quietshift_status(
 ) -> Result<Value> {
     require(window.label() == "main")?;
     let mut status = policy(&state);
-    // Read the timestamp only for a UI request, not the supervisor heartbeat.
     if status["enabled"] == true {
-        let checked = image::read(&cache_path().join("last-check"), 32)
-            .ok()
-            .and_then(|v| String::from_utf8(v).ok())
-            .and_then(|v| v.parse::<i64>().ok())
-            .filter(|&t| t > 0 && t <= chrono::Utc::now().timestamp());
+        let checked =
+            schedule::last_check(&cache_path()).filter(|&t| t <= chrono::Utc::now().timestamp());
         status["lastCheck"] = json!(checked);
     }
     Ok(status)

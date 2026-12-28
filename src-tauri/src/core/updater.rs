@@ -1744,7 +1744,7 @@ pub fn maybe_auto_check_and_predownload(
         return out;
     }
 
-    let interval_secs = i64::from(settings.update_check_interval_hours.clamp(24, 168)) * 3600;
+    let interval_secs = i64::from(settings.update_check_interval_hours) * 3600;
     let cooldown_elapsed =
         initial.last_check_ts <= 0 || now_ts.saturating_sub(initial.last_check_ts) >= interval_secs;
     let last_fail = LAST_AUTO_FAIL_TS.load(Ordering::Relaxed);

@@ -110,13 +110,23 @@
     installMode !== 'nsis' && activeDownload?.applyMode === 'nsis',
   );
   let applyLabel = $derived(manualSetup ? '打开安装程序' : '立即更新并重启');
+  const presets = [1, 3, 4, 5, 8, 12, 24, 72, 168];
+  const checkHours = $derived(appStore.settings.updateCheckIntervalHours);
+  // A backup may contain a valid interval outside the current presets.
+  const intervals = $derived(presets.includes(checkHours)
+    ? presets : [...presets, checkHours].sort((a, b) => a - b));
+
+  function intervalLabel(hours: number) {
+    if (hours === 72 || hours === 168) return en ? `${hours / 24} days` : `${hours / 24} 天`;
+    return en ? `${hours} ${hours === 1 ? 'hour' : 'hours'}` : `${hours} 小时`;
+  }
+
   let updatePolicyBadge = $derived.by(() => {
-    if (!appStore.settings.autoCheckUpdates) return '仅手动检查';
-    const h = appStore.settings.updateCheckIntervalHours || 24;
-    const freq = h <= 24 ? '每天 1 次' : h <= 72 ? '每 3 天' : '每周 1 次';
-    return appStore.settings.backgroundDownloadOptIn
-      ? `${freq} · 后台预下载`
-      : `${freq} · 仅提醒`;
+    if (!appStore.settings.autoCheckUpdates) return en ? 'Manual only' : '仅手动检查';
+    const download = appStore.settings.backgroundDownloadOptIn;
+    const period = intervalLabel(checkHours);
+    if (en) return `Every ${period} · ${download ? 'Pre-download' : 'Notify only'}`;
+    return `每 ${period} · ${download ? '后台预下载' : '仅提醒'}`;
   });
   let snoozedUntilLabel = $derived.by(() => {
     const ts = appStore.updateStatus?.snoozedUntilTs ?? 0;
@@ -487,6 +497,26 @@
   {/if}
 {/snippet}
 
+{#snippet intervalSelect(allowOff: boolean)}
+  <select
+    data-qs-persisted
+    class="shrink-0 cursor-pointer rounded-lg bg-surface px-2 py-1 text-[12px] text-ink"
+    aria-label={en ? 'Check interval' : '检查间隔'}
+    value={appStore.settings.autoCheckUpdates ? checkHours : 0}
+    onchange={(event) => {
+      const hours = Number(event.currentTarget.value);
+      patch(hours ? { autoCheckUpdates: true, updateCheckIntervalHours: hours } : { autoCheckUpdates: false });
+    }}
+  >
+    {#if allowOff}
+      <option value={0}>{en ? 'Off' : '关闭'}</option>
+    {/if}
+    {#each intervals as hours (hours)}
+      <option value={hours}>{intervalLabel(hours)}</option>
+    {/each}
+  </select>
+{/snippet}
+
 {#snippet updateHelp()}
   {#if action === 'switch' || action === 'manual'}
     <div class="space-y-1.5 text-[12px] leading-relaxed text-ink-muted" role="status">
@@ -547,17 +577,8 @@
       <QuietUpdates />
       {#if appStore.quiet.managed && appStore.quiet.choice}
         <div class="flex items-center justify-between text-[12px] text-ink-muted">
-          <span>{appStore.settings.language === 'en-US' ? 'Check for stable releases' : '检查正式版本'}</span>
-          <select data-qs-persisted class="rounded-lg bg-surface px-2 py-1 text-ink" aria-label={appStore.settings.language === 'en-US' ? 'Check interval' : '检查间隔'}
-            value={appStore.settings.autoCheckUpdates ? appStore.settings.updateCheckIntervalHours : 0}
-            onchange={(e) => {
-              const hours = Number(e.currentTarget.value);
-              patch({autoCheckUpdates: hours > 0, updateCheckIntervalHours: hours || appStore.settings.updateCheckIntervalHours});
-            }}>
-            {#each [0, 24, 72, 168] as h}
-              <option value={h}>{appStore.settings.language === 'en-US' ? (h ? h + ' h' : 'Off') : (h ? h + ' 小时' : '关闭')}</option>
-            {/each}
-          </select>
+          <span>{en ? 'Stable release check interval' : '正式版检查间隔'}</span>
+          {@render intervalSelect(true)}
         </div>
       {/if}
     </section>
@@ -655,23 +676,7 @@
                 每个周期内最多静默检查一次；每个新版本仅首次展示轻横幅，关闭后保留顶栏与托盘安静徽章。
               </div>
             </div>
-            <div class="wd-seg inline-flex items-center rounded-[8px] p-0.5 text-[11.5px]" role="group" aria-label="检查频率">
-              {#each [
-                { hours: 24, label: '每天 1 次' },
-                { hours: 72, label: '每 3 天' },
-                { hours: 168, label: '每周 1 次' },
-              ] as opt (opt.hours)}
-                <button
-                  type="button"
-                  onclick={() => patch({ updateCheckIntervalHours: opt.hours })}
-                  class="rounded-[6px] px-2.5 py-1 font-medium cursor-pointer {(appStore.settings.updateCheckIntervalHours || 24) === opt.hours
-                    ? 'wd-seg-active text-ink'
-                    : 'text-ink-subtle hover:text-ink'}"
-                >
-                  {opt.label}
-                </button>
-              {/each}
-            </div>
+            {@render intervalSelect(false)}
           </div>
 
           <div class="flex items-center justify-between gap-4 border-t border-border/70 pt-2.5">

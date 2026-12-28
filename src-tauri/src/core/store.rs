@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use crate::core::error::{AppError, AppResult};
 use crate::core::types::{
-    AppSettings, AuditEntry, DbStats, ProxyTrafficAppStat, ProxyTrafficBucket, ProxyTrafficReport,
-    ProxyTrafficSummary, RiskLevel, SceneProfile, SnapshotRecord,
+    update_hours, AppSettings, AuditEntry, DbStats, ProxyTrafficAppStat, ProxyTrafficBucket,
+    ProxyTrafficReport, ProxyTrafficSummary, RiskLevel, SceneProfile, SnapshotRecord,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -268,6 +268,7 @@ impl Store {
         if !matches!(settings.language.as_str(), "zh-CN" | "en-US") {
             settings.language = "zh-CN".to_string();
         }
+        settings.update_check_interval_hours = update_hours(settings.update_check_interval_hours);
         Ok(settings)
     }
 
@@ -293,7 +294,7 @@ impl Store {
         if settings.lan_api_port < 1024 {
             settings.lan_api_port = 17390;
         }
-        settings.update_check_interval_hours = settings.update_check_interval_hours.clamp(24, 168);
+        settings.update_check_interval_hours = update_hours(settings.update_check_interval_hours);
         let raw = serde_json::to_string(&settings)?;
         self.set_kv(SETTINGS_KEY, &raw)?;
         Ok(settings)

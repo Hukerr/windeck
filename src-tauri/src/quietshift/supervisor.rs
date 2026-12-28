@@ -15,7 +15,7 @@ const PREVIOUS: &str = "previous.qsu";
 const INTERVAL: u64 = if cfg!(feature = "quietshift-local") {
     2
 } else {
-    24 * 3600
+    DEFAULT_UPDATE_HOURS as u64 * 3600
 };
 
 pub fn run(args: &[String]) {
@@ -270,7 +270,7 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
         }
         forward(&mut active, &rx);
         if Instant::now() >= policy_due {
-            let Ok(p) = active.call("policy", Value::Null) else {
+            let Ok(p) = active.call("policy", json!({"minHours":1})) else {
                 // Failure to read policy never authorizes a check or kills a
                 // live user task. Recheck process state on the next pass.
                 enabled = false;
@@ -278,23 +278,17 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
                 continue;
             };
             let on = p["enabled"] == true;
-            let period = p["hours"].as_u64().unwrap_or(24).clamp(24, 168) * 3600;
+            let period = schedule::period(&p);
             if on && (!enabled || (!cfg!(feature = "quietshift-local") && interval != period)) {
                 if !cfg!(feature = "quietshift-local") {
                     interval = period;
                 }
-                let last = image::read(&root.join("last-check"), 32)
-                    .ok()
-                    .and_then(|v| String::from_utf8(v).ok())
-                    .and_then(|v| v.parse::<i64>().ok())
-                    .unwrap_or(0);
-                let elapsed = chrono::Utc::now().timestamp().saturating_sub(last);
-                due = Instant::now()
-                    + Duration::from_secs(if elapsed >= 0 {
-                        interval.saturating_sub(elapsed as u64)
-                    } else {
-                        0
-                    });
+                let remaining = schedule::remaining(
+                    interval,
+                    schedule::last_check(&root),
+                    chrono::Utc::now().timestamp(),
+                );
+                due = Instant::now() + Duration::from_secs(remaining);
             }
             enabled = on;
             policy_due = Instant::now()
@@ -409,6 +403,8 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
             Ok(()) => {
                 let _ = fs::remove_file(root.join(TRIAL));
                 record_check(&root);
+                // Waiting for the user may have outlasted the interval.
+                due = Instant::now() + Duration::from_secs(interval);
                 trace("confirmed");
                 if let (Some((_, stale)), Some(prior)) = (retired, &active_raw) {
                     if let (Ok(stale), Ok(prior)) = (image::decode(&stale), image::decode(prior)) {

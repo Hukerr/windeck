@@ -270,6 +270,7 @@ struct Session {
     hello: bool,
     shown: bool,
     saved: Option<Value>,
+    legacy_timer: schedule::LegacyTimer,
 }
 impl Session {
     fn call(&mut self, app: &AppHandle, method: &str, args: Value) -> Result<Value> {
@@ -314,8 +315,17 @@ impl Session {
                     )?;
                 }
             }
-            "policy" if live => return Ok(policy(&app.state::<AppState>())),
+            "policy" if live => {
+                let mut p = policy(&app.state::<AppState>());
+                // Older launchers send null and cannot time sub-day checks.
+                if args.is_null() {
+                    self.legacy_timer
+                        .apply(&mut p, &cache_path(), chrono::Utc::now().timestamp());
+                }
+                return Ok(p);
+            }
             "phase" if live => {
+                self.legacy_timer.reset();
                 *PHASE.lock() = match args.as_str() {
                     Some("waiting") => "waiting",
                     Some("checking") => "checking",

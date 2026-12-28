@@ -123,8 +123,10 @@ fn default_window_backdrop() -> String {
     "acrylic".to_string()
 }
 
-fn default_update_check_interval_hours() -> u32 {
-    24
+pub(crate) const DEFAULT_UPDATE_HOURS: u32 = 24;
+
+pub(crate) fn update_hours(hours: u32) -> u32 {
+    hours.clamp(1, 168)
 }
 
 fn default_language() -> String {
@@ -176,8 +178,7 @@ pub struct AppSettings {
     /// New opt-in key: older builds saved an implicit true for autoPredownloadUpdates.
     #[serde(default)]
     pub background_download_opt_in: bool,
-    /// Minimum hours between silent automatic update checks (24..=168, default 24).
-    #[serde(default = "default_update_check_interval_hours")]
+    /// Minimum hours between successful automatic checks (1..=168, default 24).
     pub update_check_interval_hours: u32,
 }
 
@@ -198,7 +199,7 @@ impl Default for AppSettings {
             lan_api_port: 17390,
             auto_check_updates: true,
             background_download_opt_in: false,
-            update_check_interval_hours: 24,
+            update_check_interval_hours: DEFAULT_UPDATE_HOURS,
         }
     }
 }

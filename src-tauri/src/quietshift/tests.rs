@@ -10,6 +10,59 @@ fn signed(key: &SigningKey, id: &str, version: u64, content: &Value) -> Vec<u8> 
 }
 
 #[test]
+fn intervals_start_at_the_last_success_and_include_the_due_second() {
+    let last = 1_800_000_000;
+    for h in [1, 3, 4, 5, 8, 12, 24, 72, 168] {
+        let period = schedule::period(&json!({"hours":h}));
+        assert_eq!(period, h * 3600);
+        let due = last + period as i64;
+        assert_eq!(schedule::remaining(period, Some(last), due - 1), 1);
+        assert_eq!(schedule::remaining(period, Some(last), due), 0);
+        assert_eq!(schedule::remaining(period, Some(last), due + 1), 0);
+        assert_eq!(schedule::remaining(period, None, last), 0);
+        assert_eq!(schedule::remaining(period, Some(last), last - 1), 0);
+    }
+    assert_eq!(schedule::period(&json!({})), 24 * 3600);
+    assert_eq!(schedule::period(&json!({"hours":0})), 3600);
+    assert_eq!(schedule::period(&json!({"hours":999})), 168 * 3600);
+}
+
+#[test]
+fn legacy_launcher_rearms_once_without_losing_the_success_time() {
+    let root = std::env::temp_dir().join(format!("wd-schedule-{}", uuid::Uuid::new_v4()));
+    image::folder(&root).unwrap();
+    let file = root.join("last-check");
+    let last = 1_800_000_000;
+    let now = last + 4 * 3600;
+    image::commit(&file, last.to_string().as_bytes()).unwrap();
+    let poll = |timer: &mut schedule::LegacyTimer, hours: u32, enabled: bool| {
+        let mut p = json!({"enabled":enabled,"hours":hours});
+        timer.apply(&mut p, &root, now);
+        p["enabled"] == true
+    };
+    let mut timer = schedule::LegacyTimer::default();
+    assert!(!poll(&mut timer, 5, true));
+    assert!(!poll(&mut timer, 1, false));
+    assert!(file.exists());
+    // Shortening to three hours expires the old timer immediately.
+    assert!(!poll(&mut timer, 3, true));
+    assert!(!file.exists());
+    assert_eq!(schedule::last_check(&root), Some(last));
+    // An intervening restart or a longer interval must not lose the cooldown.
+    let mut timer = schedule::LegacyTimer::default();
+    assert!(!poll(&mut timer, 24, true));
+    assert!(poll(&mut timer, 3, true));
+    timer.reset();
+    assert!(poll(&mut timer, 3, true)); // leave failure backoff to the launcher
+    image::commit(&file, now.to_string().as_bytes()).unwrap();
+    timer.reset();
+    assert_eq!(schedule::last_check(&root), Some(now));
+    assert!(!poll(&mut timer, 3, true));
+    assert!(file.exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn stopping_automatic_updates_does_not_revive_legacy_downloads() {
     let store = crate::core::store::Store::open_in_memory().unwrap();
     let choose = |v| {
