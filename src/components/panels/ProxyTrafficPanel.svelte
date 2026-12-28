@@ -599,7 +599,7 @@
   ];
 </script>
 
-<div class="space-y-4">
+<div class="space-y-4" data-qs-busy={confirmClear ? true : undefined}>
   <!-- Top Sub-View Switcher & Master Control Card -->
   <section class="rounded-xl border border-border bg-panel p-4 space-y-3.5">
     <div class="flex flex-wrap items-start justify-between gap-3">

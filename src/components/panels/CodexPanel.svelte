@@ -153,7 +153,7 @@
   </div>
 {/snippet}
 
-<div class="space-y-4">
+<div class="space-y-4" data-qs-busy={confirming ? true : undefined}>
   <section class="rounded-2xl border border-border bg-panel">
     <header class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
       <div class="flex items-center gap-2.5">

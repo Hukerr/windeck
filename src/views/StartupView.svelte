@@ -477,7 +477,7 @@
   </div>
 {/snippet}
 
-<div class="mx-auto max-w-5xl space-y-4 {isSimple ? '' : 'max-w-6xl'}">
+<div class="mx-auto max-w-5xl space-y-4 {isSimple ? '' : 'max-w-6xl'}" data-qs-busy={confirmDeleteId || warnToggleItem ? true : undefined}>
   <!-- Mode Header Banner (Always visible, one-click Simple <-> Expert) -->
   <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-panel px-5 py-4">
     <div class="space-y-0.5">

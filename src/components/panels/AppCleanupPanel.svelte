@@ -135,7 +135,7 @@
   }
 </script>
 
-<section class="manager wd-glass-card rounded-2xl text-ink" data-no-i18n aria-label={t('应用清理与卸载', 'App cleanup and uninstall')}>
+<section class="manager wd-glass-card rounded-2xl text-ink" data-qs-busy={busy || selected.length > 0 || !cleanup ? true : undefined} data-no-i18n aria-label={t('应用清理与卸载', 'App cleanup and uninstall')}>
   <header class="flex flex-wrap items-center justify-between gap-3">
     <div class="wd-seg flex rounded-xl p-1">
       <button type="button" class:wd-seg-active={cleanup} aria-pressed={cleanup} disabled={busy} onclick={() => switchTab(true)}>

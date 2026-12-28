@@ -82,7 +82,7 @@
   }
 </script>
 
-<div class="space-y-4">
+<div class="space-y-4" data-qs-busy={confirmPkg || removing ? true : undefined}>
   <section class="rounded-xl border border-border bg-panel p-5">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="space-y-1">

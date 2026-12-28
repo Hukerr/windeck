@@ -171,7 +171,7 @@
   {/if}
 </section>
 {#if !loading && !task.cacheCleaning && selected.length}
-  <div class="line between action">
+  <div class="line between action" data-qs-busy>
     <div>
       <b>{t(`已选 ${selected.length} 项`, `${selected.length} selected`)} · {t('估算', 'Est.')} {formatBytes(sumBytes(selected))}</b>
       <button class="link ml-2" onclick={() => checked = {}}>{t('清除选择', 'Deselect')}</button>

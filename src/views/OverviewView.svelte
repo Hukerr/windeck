@@ -585,7 +585,7 @@
   });
 </script>
 
-<div class="mx-auto max-w-[1200px] space-y-6">
+<div class="mx-auto max-w-[1200px] space-y-6" data-qs-busy={widgetGalleryOpen || widgetEditMode ? true : undefined}>
   <div class="flex flex-wrap items-center justify-between gap-4">
     <div class="min-w-0">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">

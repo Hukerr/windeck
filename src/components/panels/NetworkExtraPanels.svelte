@@ -581,7 +581,7 @@
 {/if}
 
 {#if confirmRepair}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]">
+  <div data-qs-busy class="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]">
     <div class="w-full max-w-md rounded-xl border border-border-strong bg-panel p-5 shadow-2xl space-y-3">
       <h4 class="text-[14.5px] font-semibold text-warn">
         确认执行「{confirmRepair === 'winsock_reset' ? '重置 Winsock 协议栈' : '重置 TCP/IP'}」？

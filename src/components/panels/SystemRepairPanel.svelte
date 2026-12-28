@@ -164,7 +164,7 @@
   }
 </script>
 
-<div class="space-y-4">
+<div class="space-y-4" data-qs-busy={confirmOp ? true : undefined}>
   <section class="rounded-xl border border-border bg-panel p-5">
     <div class="flex items-start gap-3">
       <Wrench class="mt-0.5 h-5 w-5 shrink-0 text-accent" />

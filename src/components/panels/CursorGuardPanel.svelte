@@ -506,7 +506,7 @@
   });
 </script>
 
-<div class="space-y-4">
+<div class="space-y-4" data-qs-busy={confirmKillKey ? true : undefined}>
   <!-- Main Guard Card -->
   <div class="rounded-xl border border-border bg-panel p-4 space-y-4">
     <!-- Header + primary actions -->

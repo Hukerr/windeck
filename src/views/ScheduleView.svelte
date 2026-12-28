@@ -321,7 +321,7 @@
   });
 </script>
 
-<div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}">
+<div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}" data-qs-busy={confirmAction || confirmDeleteName || delayMins !== 0 || forceClose ? true : undefined}>
   <!-- Header Banner -->
   <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-panel px-5 py-4">
     <div class="space-y-0.5">

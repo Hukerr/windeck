@@ -51,6 +51,14 @@
   // WSL config draft
   let wslDraft = $state<WslConfigData | null>(null);
   let wslRaw = $state('');
+  // Compare drafts here. PATH entries and WSL contents never enter a snapshot.
+  const hasLocalDraft = $derived.by(() => {
+    if (!twData) return false;
+    const entries = pathScope === 'user' ? twData.userPath : twData.systemPath;
+    return entries.length !== pathLines.length || entries.some((e, i) => e.raw !== pathLines[i]) ||
+      wslRaw !== twData.wsl.config.rawContent ||
+      (wslDraft && JSON.stringify(wslDraft) !== JSON.stringify(twData.wsl.config));
+  });
 
   const appearanceItems: {
     key: string;
@@ -358,7 +366,7 @@
   });
 </script>
 
-<div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}">
+<div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}" data-qs-busy={hasLocalDraft ? true : undefined}>
   <!-- Header -->
   {#if !appStore.isFocusedDetail || (activeTab !== 'repair' && activeTab !== 'context' && activeTab !== 'ime' && activeTab !== 'storage')}
     <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-panel px-5 py-3.5">

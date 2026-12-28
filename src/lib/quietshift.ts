@@ -38,7 +38,7 @@ function watchChanges() {
   let last = performance.now();
   let composing = false;
   let pointer = false;
-  const dirty = new Set<HTMLElement>();
+  const dirty = new WeakSet<HTMLElement>();
   let latest = '';
   let timer: ReturnType<typeof setTimeout> | undefined;
   const changed = () => {
@@ -60,8 +60,8 @@ function watchChanges() {
   }
   window.addEventListener('input', e => {
     if (e.target instanceof HTMLElement && e.target !== search() &&
-        e.target.matches('textarea, input:not([type=checkbox],[type=radio],[type=range]), [contenteditable]')) {
-      dirty.add(e.target);
+        e.target.matches('textarea, input, select, [contenteditable]')) {
+      if (!e.target.hasAttribute('data-qs-persisted')) dirty.add(e.target);
     }
   }, true);
   window.addEventListener('compositionstart', () => { composing = true; });
@@ -73,17 +73,19 @@ function watchChanges() {
     window.addEventListener(name, () => { pointer = false; changed(); }, true);
   }
   const editing = () => {
-    for (const field of dirty) {
-      if (field.isConnected) return true;
-      dirty.delete(field);
+    // Do not keep a reference to a detached editor or copy sensitive values.
+    for (const field of document.querySelectorAll<HTMLElement>('textarea, input, select, [contenteditable]')) {
+      if (!dirty.has(field)) continue;
+      // Clearing a value may itself be an unsaved edit.
+      return true;
     }
     return false;
   };
   return () => !composing && !pointer && !editing() && performance.now() - last > 2000 &&
     !app.loading && !app.busyLabel && !app.updateApplyBusy && !app.elevation.active &&
-    !tasks.activeBadges.length && !tasks.healthOpen && main()?.dataset.ready === 'true' &&
+    !tasks.activeBadges.length && !tasks.healthOpen && !tasks.viewingResult && main()?.dataset.ready === 'true' &&
     !document.querySelector('dialog[open], [role="dialog"]:not([data-qs-palette]), [role="alertdialog"], [aria-modal=true]:not([data-qs-palette]), [data-qs-busy]') &&
-    (!document.activeElement?.matches('input,textarea,[contenteditable]') || document.activeElement === search());
+    (!document.activeElement?.matches('input,textarea,select,[contenteditable]') || document.activeElement === search());
 }
 
 async function restore(target: HTMLElement, saved: Session | null) {
@@ -119,6 +121,7 @@ async function restore(target: HTMLElement, saved: Session | null) {
     await delay(40);
   }
   if (saved.palette && search()?.value !== saved.palette.query) throw Error('Search restoration failed');
+  if (main()?.dataset.ready !== 'true') throw Error('View did not finish loading');
   if (!main() || app.activeRoute !== saved.route || app.activeHub !== saved.hub ||
       (saved.tab && app.visibleTab !== saved.tab)) throw Error('View restoration failed');
 }

@@ -432,7 +432,7 @@
   });
 </script>
 
-<div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}">
+<div class="mx-auto {isSimple ? 'max-w-5xl space-y-4' : 'max-w-6xl space-y-5'}" data-qs-busy={pendingNetConfirm || confirmKillPid !== null || customDnsAlias ? true : undefined}>
   <!-- Header (hidden on self-contained focused panels to eliminate redundant chrome) -->
   {#if !appStore.isFocusedDetail || activeTab === 'basic' || activeTab === 'remote' || activeTab === 'hosts' || activeTab === 'ports'}
     <section class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-panel px-5 py-3.5">

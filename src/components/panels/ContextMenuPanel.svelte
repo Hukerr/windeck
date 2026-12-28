@@ -361,7 +361,7 @@
   }
 </script>
 
-<div class="space-y-4">
+<div class="space-y-4" data-qs-busy={batchBusy || busyId || lastChange || showPreview ? true : undefined}>
   <!-- Top Studio Header -->
   <section class="wd-glass-card rounded-2xl p-4 sm:p-5 space-y-3.5">
     <div class="flex flex-wrap items-start justify-between gap-3">

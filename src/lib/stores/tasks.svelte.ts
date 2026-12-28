@@ -97,6 +97,22 @@ class TaskStore {
   lockScanning = $state(false);
   lockReport = $state<FileLockReport | null>(null);
 
+  // An open report may contain private paths, hosts or command output. Leave
+  // it with this renderer until the user leaves the result, never serialize it.
+  get viewingResult(): boolean {
+    if (appStore.activeHub) return false;
+    const tab = appStore.visibleTab;
+    switch (appStore.activeRoute) {
+      case 'hardware': return (tab === 'space' || tab === 'caches') && !!(this.spaceRes || this.driveReport);
+      case 'network': return tab === 'diag-dns' ? this.dnsResults.length > 0 :
+        (tab === 'diag' || tab === 'speed') && !!this.speedLatest;
+      case 'toolbox': return tab === 'filelock' && !!this.lockReport;
+      case 'schedule': return this.ntpProbes.length > 0;
+      case 'system': return !!this.repairLastResult;
+      default: return false;
+    }
+  }
+
   private unlistenHealth: UnlistenFn | null = null;
   private initialized = false;
   private lastNotifiedHealthRunId = 0;

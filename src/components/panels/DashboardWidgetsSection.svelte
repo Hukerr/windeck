@@ -530,7 +530,7 @@
 </script>
 
 {#if widgets.length > 0 || editing}
-  <div>
+  <div data-qs-busy={confirmPowerKey ? true : undefined}>
     <div class="mb-2 flex flex-wrap items-center justify-between gap-2 px-0.5">
       <div class="flex flex-wrap items-center gap-2">
         <h3 class="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-muted">

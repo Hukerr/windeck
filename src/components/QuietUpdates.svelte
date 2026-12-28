@@ -8,6 +8,7 @@
   const label = (zh: string, english: string) => en ? english : zh;
   const active = $derived(app.quiet?.enabled === true);
   const summary = $derived.by(() => {
+    if (!active && app.quiet?.managed) return label('已暂停后台检查和自动更新。你仍然可以查看发布说明。', 'Automatic checks and updates are paused. You can still view release notes.');
     if (!active) return label('启用后自动从 GitHub 下载并验证正式版。等你停手、任务结束后切换，无需手动重启。', 'Automatically download and verify GitHub releases. Switch between tasks without a manual restart.');
     switch (app.quiet?.phase) {
       case 'checking': return label('正在后台验证更新，可以继续使用。', 'Checking in the background. You can keep working.');

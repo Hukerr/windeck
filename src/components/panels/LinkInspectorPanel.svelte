@@ -375,7 +375,7 @@
   }
 </script>
 
-<div class="mx-auto max-w-5xl space-y-4">
+<div class="mx-auto max-w-5xl space-y-4" data-qs-busy={fileBusy || urlBusy || defenderBusy || fileReport || urlReport || showKeyPanel ? true : undefined}>
   <!-- Header Card -->
   <section class="rounded-2xl border border-border bg-panel px-5 py-4 space-y-3.5">
     <div class="flex flex-wrap items-start justify-between gap-3">

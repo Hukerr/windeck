@@ -165,7 +165,7 @@
   }
 </script>
 
-<section class="rounded-xl border border-border bg-panel p-4 space-y-4">
+<section class="rounded-xl border border-border bg-panel p-4 space-y-4" data-qs-busy={confirmUnblockKey ? true : undefined}>
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div class="space-y-0.5">
       <div class="flex items-center gap-2">

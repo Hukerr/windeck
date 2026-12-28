@@ -83,7 +83,7 @@
   onMount(() => reset(false, incident));
 </script>
 
-<div class="space-y-3 text-[12px]" data-no-i18n>
+<div class="space-y-3 text-[12px]" data-no-i18n data-qs-busy={confirmClear ? true : undefined}>
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div class="flex flex-wrap items-center gap-2">
       <div class="inline-flex rounded-lg border border-border bg-surface p-0.5">

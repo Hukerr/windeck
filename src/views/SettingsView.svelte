@@ -149,8 +149,15 @@
     appStore.updateAutoApply = false;
   }
 
+  $effect(() => {
+    if (appStore.quiet?.managed) {
+      stopDlPolling();
+      cancelAutoApplyCountdown();
+    }
+  });
+
   function scheduleAutoApply() {
-    if (autoApplyTimer !== null || applyBusy || readyAction(dlStatus) !== 'install') return;
+    if (appStore.quiet?.managed || autoApplyTimer !== null || applyBusy || readyAction(dlStatus) !== 'install') return;
     const asset = dlStatus?.assetName;
     autoApplySecs = 2;
     autoApplyTimer = setInterval(() => {
@@ -538,10 +545,10 @@
       </div>
       {/if}
       <QuietUpdates />
-      {#if appStore.quiet.managed}
+      {#if appStore.quiet.managed && appStore.quiet.choice}
         <div class="flex items-center justify-between text-[12px] text-ink-muted">
           <span>{appStore.settings.language === 'en-US' ? 'Check for stable releases' : '检查正式版本'}</span>
-          <select class="rounded-lg bg-surface px-2 py-1 text-ink" aria-label={appStore.settings.language === 'en-US' ? 'Check interval' : '检查间隔'}
+          <select data-qs-persisted class="rounded-lg bg-surface px-2 py-1 text-ink" aria-label={appStore.settings.language === 'en-US' ? 'Check interval' : '检查间隔'}
             value={appStore.settings.autoCheckUpdates ? appStore.settings.updateCheckIntervalHours : 0}
             onchange={(e) => {
               const hours = Number(e.currentTarget.value);
