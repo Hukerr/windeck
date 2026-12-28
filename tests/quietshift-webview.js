@@ -11,6 +11,13 @@ async (action, scanRoot) => {
         [...document.querySelectorAll('button')].find(b => b.innerText.trim() === '启用自动更新');
       if (!toggle) throw Error('missing opt-in');
       if ((toggle.getAttribute('aria-checked') === 'true') !== (action === 'enable')) toggle.click();
+    } else if (action === 'draft' || action === 'discard') {
+      // Only touch the unsaved preset. Never apply a Windows power action.
+      const names = action === 'draft' ? ['日常省心','办公专注'] : ['撤销修改'];
+      const button = [...document.querySelectorAll('main button')].find(b =>
+        names.includes(b.innerText.trim()) && (action === 'discard' || b.classList.contains('bg-surface')));
+      if (!button) throw Error('missing power form');
+      button.click();
     } else if (action === 'weather') {
       const layout = await call('get_dashboard_layout');
       if (!layout.widgets.length) {
@@ -56,6 +63,7 @@ async (action, scanRoot) => {
     await report({action, version:document.body.innerText.match(/v\d+\.\d+\.\d+/)?.[0],
       isSettings:!!$('button[aria-label="自动更新"]'), scan:!!window.scanFinished,
       dns:!!$('main')?.innerText.includes('DNS 延迟'),
+      draft:!!$('main [data-qs-busy]'),
       loaded:$('main')?.dataset.ready, scroll:$('main')?.scrollTop,
       text:f?.value, selection:f && [f.selectionStart,f.selectionEnd,f.selectionDirection],
       focus:!!f && f===document.activeElement, match:$('[data-selected=true]')?.innerText.slice(0,64),

@@ -69,7 +69,8 @@ pub fn listen(app: &AppHandle) {
                     let _ = w.set_focus();
                 }
                 "inspect" | "type" | "edit" | "enable" | "disable" | "find" | "enter"
-                | "dialog" | "cancel" | "weather" | "compose" | "done" | "typing" | "scan" => {
+                | "dialog" | "cancel" | "weather" | "compose" | "done" | "typing" | "scan"
+                | "draft" | "discard" => {
                     let call = format!(
                         "({})({},{})",
                         include_str!("quietshift-webview.js"),
