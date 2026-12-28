@@ -13,6 +13,18 @@ function Assert-Rejected([string]$Reason, [scriptblock]$Action) {
 
 $work = [IO.Directory]::CreateTempSubdirectory('WinDeck-release-test-').FullName
 try {
+    $metadata = [pscustomobject]@{
+        ProductName='WinDeck'; ProductVersion='0.2.7'
+        FileMajorPart=0; FileMinorPart=2; FileBuildPart=7; FilePrivatePart=0
+    }
+    Assert-WinDeckVersion $metadata '0.2.7'
+    Assert-Rejected 'version metadata' { Assert-WinDeckVersion $metadata '0.2.6' }
+    $metadata.FileBuildPart = 6
+    Assert-Rejected 'version metadata' { Assert-WinDeckVersion $metadata '0.2.7' }
+    $metadata.FileBuildPart = 7
+    $metadata.ProductName = 'another product'
+    Assert-Rejected 'version metadata' { Assert-WinDeckVersion $metadata '0.2.7' }
+
     $file = Join-Path $work 'sample.txt'
     [IO.File]::WriteAllText($file, 'inert data')
     $hash = (Get-FileHash -LiteralPath $file).Hash

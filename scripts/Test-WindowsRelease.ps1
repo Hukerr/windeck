@@ -68,6 +68,14 @@ function Assert-ReleaseManifest([string]$Path, [string[]]$Lines) {
     }
 }
 
+function Assert-WinDeckVersion($Info, [string]$Expected) {
+    $numeric = "$($Info.FileMajorPart).$($Info.FileMinorPart).$($Info.FileBuildPart)"
+    if ($Info.ProductName -cne 'WinDeck' -or $Info.ProductVersion -cne $Expected -or
+        $numeric -cne $Expected -or $Info.FilePrivatePart -ne 0) {
+        throw "Windows version metadata does not match WinDeck $Expected."
+    }
+}
+
 function Test-WinDeckRelease {
     $root = (Get-Item -LiteralPath $Directory).FullName
     $setup = "WinDeck-$Version-x64-setup.exe"
@@ -106,6 +114,7 @@ function Test-WinDeckRelease {
                 }
                 $hashes[$name] = (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
             }
+            Assert-WinDeckVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($path)) $Version
             $signature = Get-AuthenticodeSignature -LiteralPath $path
             Write-Host "$name SHA256=$($hashes[$name]) Authenticode=$($signature.Status)"
             if ($signature.Status -eq 'NotSigned' -and !$RequireSigned) {
