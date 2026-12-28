@@ -102,27 +102,6 @@
   onclose={() => { if (!dialog.open) { showing = false; void cancel(); } }} onkeydown={e => e.stopPropagation()} onclick={e => { if (e.target === dialog) dialog.close(); }}>
   <div>
     <header>
-      <svg class="sky" viewBox="0 0 240 68" preserveAspectRatio="none" shape-rendering="crispEdges" aria-hidden="true">
-        <defs>
-          <linearGradient id="hmcl-dusk" x2="0" y2="1">
-            <stop stop-color="#142749" /><stop offset=".57" stop-color="#367692" /><stop offset="1" stop-color="#ffc080" />
-          </linearGradient>
-          <linearGradient id="hmcl-shade">
-            <stop stop-color="#0c1b36" /><stop offset="1" stop-color="#0e2340" stop-opacity="0" />
-          </linearGradient>
-        </defs>
-        <path fill="url(#hmcl-dusk)" d="M0 0h240v68H0z" />
-        <path fill="#fff7c9" d="M175 16h9v2h4v4h2v9h-2v4h-4v2h-9v-2h-4v-4h-2v-9h2v-4h4zM142 12h1v1h-1zM212 29h1v1h-1zM156 5h1v1h-1zM193 8h1v1h-1zM119 19h1v1h-1z" />
-        <path fill="#fed0a7" opacity=".72" d="M119 32h11v-2h13v2h12v1h-36zM185 28h9v-2h8v2h4v1h-21zM156 36h23v1h-23z" />
-        <path fill="#48798c" d="M0 40h83v5h21v-6h15v6h9v3h16v-6h5v-4h8v4h7v4h8v4h18v-6h8v-4h12v-4h12v-5h18v37H0z" />
-        <path fill="#225463" d="M0 45h109v4h12v-7h9v-5h9v8h6v5h12v3h10v4h22v-5h17v-7h12v-4h22v27H0z" />
-        <path fill="#163141" d="M0 46h95v4h17v4h18v3h13v4h26v4h17v-5h10v-5h12v-3h11v-5h21v21H0z" />
-        {#each [[152, 60], [200, 54], [214, 51], [228, 46]] as tree}
-          <path transform={`translate(${tree[0]} ${tree[1]})`} fill="#153344" d="M-1 2v-5h-5v-3h2v-3h2v-2h-1v-3h2v-4h2v4h2v3h-1v2h2v3h2v3H1v5z" />
-        {/each}
-        <path fill="#82c2a0" d="M 169 65 h 17 v 1 h -17 Z M 186 60 h 10 v 1 h -10 Z M 196 55 h 12 v 1 h -12 Z M 208 52 h 11 v 1 h -11 Z M 219 47 h 21 v 1 h -21 Z" />
-        <path fill="url(#hmcl-shade)" d="M0 0h166v68H0z" />
-      </svg>
       <button class="close" type="button" aria-label={busy ? t('取消下载并关闭', 'Cancel download and close') : t('关闭', 'Close')}
         onclick={() => dialog.close()}><X size={16} /></button>
       <h2 id="hmcl-title">HMCL</h2>
@@ -182,12 +161,18 @@
   .cube:hover, .cube:focus-visible { opacity: 1; color: var(--status-ok); background: var(--bg-sub-tile); }
   dialog { margin: auto; width: min(476px, 92vw); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; background: var(--bg-solid); color: var(--text-ink); border: 1px solid var(--line-border); border-radius: 20px; box-shadow: 0 24px 80px #0004; }
   dialog::backdrop { background: #07112678; backdrop-filter: blur(4px); }
-  header { position: relative; isolation: isolate; color: #fff; padding: 38px 24px 30px; }
-  header .sky { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; }
+  header {
+    position: relative;
+    padding: 38px 24px 30px;
+    color: #fff;
+    background:
+      linear-gradient(90deg, #050c218c, #050c2166 28%, transparent 43%),
+      #0a1431 url('../../assets/hmcl-valley.webp') center 30% / cover no-repeat;
+  }
   h2 { font: 750 32px/1.1 var(--font-sans); letter-spacing: .06em; }
-  header p { font-size: 13px; color: #d9e8fc; margin-top: 4px; }
-  .close { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border-radius: 50%; color: #fff; background: #0c1b365e; }
-  .close:hover { background: #0c1b36b0; }
+  header p { font-size: 13px; color: #e3efff; margin-top: 4px; }
+  .close { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border-radius: 50%; color: #fff; background: #0c1b3699; }
+  .close:hover { background: #0c1b36d6; }
   .body { padding: 20px 24px 22px; font-size: 13px; }
   .status { background: var(--bg-sub-tile); border-radius: 12px; padding: 12px; margin-top: 16px; }
   progress { display: block; margin-top: 8px; width: 100%; height: 6px; accent-color: var(--accent-main); }
