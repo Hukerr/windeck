@@ -4,7 +4,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI32, Ordering},
         mpsc, Arc,
     },
     time::{Duration, Instant},
@@ -125,6 +125,37 @@ fn control_point(
     Ok(())
 }
 
+fn advertising_error(error: BluetoothError) -> &'static str {
+    match error {
+        BluetoothError::RadioNotAvailable | BluetoothError::DisabledByUser => "radioOff",
+        BluetoothError::ResourceInUse => "bleBusy",
+        BluetoothError::DisabledByPolicy | BluetoothError::ConsentRequired => "bleDenied",
+        BluetoothError::NotSupported | BluetoothError::TransportNotSupported => "unsupported",
+        _ => "bleBroadcast",
+    }
+}
+
+// Windows can report Aborted with BluetoothError::Success immediately after
+// StartAdvertising, then transition to Started. A transient state must never
+// allow input or cause us to tear down an otherwise healthy GATT service.
+fn ready(
+    status: GattServiceProviderAdvertisementStatus,
+    error: BluetoothError,
+    elapsed: Duration,
+) -> Result<bool> {
+    use GattServiceProviderAdvertisementStatus as State;
+    if matches!(
+        status,
+        State::Started | State::StartedWithoutAllAdvertisementData
+    ) {
+        return Ok(true);
+    }
+    if elapsed >= Duration::from_secs(5) {
+        return Err(advertising_error(error));
+    }
+    Ok(false)
+}
+
 struct Peripheral {
     provider: GattServiceProvider,
     reports: Vec<GattLocalCharacteristic>,
@@ -188,12 +219,54 @@ impl Peripheral {
         p.SetIsDiscoverable(true)?;
         self.provider.StartAdvertisingWithParameters(&p)
     }
+    fn start(&self, stop: &AtomicBool) -> Result<()> {
+        let error = Arc::new(AtomicI32::new(BluetoothError::Success.0));
+        let last = error.clone();
+        let token = self
+            .provider
+            .AdvertisementStatusChanged(&TypedEventHandler::<
+                GattServiceProvider,
+                GattServiceProviderAdvertisementStatusChangedEventArgs,
+            >::new(move |_, event| {
+                if let Some(Ok(e)) = event.as_ref().map(|e| e.Error()) {
+                    if e != BluetoothError::Success {
+                        last.store(e.0, Ordering::Release);
+                    }
+                }
+                Ok(())
+            }));
+        let wait = || -> Result<()> {
+            self.advertise().map_err(|_| "bleBroadcast")?;
+            let start = Instant::now();
+            while !stop.load(Ordering::Acquire) {
+                let state = self
+                    .provider
+                    .AdvertisementStatus()
+                    .map_err(|_| "bleBroadcast")?;
+                if ready(
+                    state,
+                    BluetoothError(error.load(Ordering::Acquire)),
+                    start.elapsed(),
+                )? {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Ok(())
+        };
+        let result = wait();
+        if let Ok(token) = token {
+            let _ = self.provider.RemoveAdvertisementStatusChanged(token);
+        }
+        result
+    }
     fn target(&self) -> WinResult<Peer> {
-        use GattServiceProviderAdvertisementStatus as Status;
-        match self.provider.AdvertisementStatus()? {
-            Status::Started | Status::StartedWithoutAllAdvertisementData => (),
-            Status::Created => return Ok(Peer::new("starting")),
-            _ => return Err(E_FAIL.into()),
+        use GattServiceProviderAdvertisementStatus as State;
+        if !matches!(
+            self.provider.AdvertisementStatus()?,
+            State::Started | State::StartedWithoutAllAdvertisementData
+        ) {
+            return Ok(Peer::new("starting"));
         }
         if self.suspended.load(Ordering::Acquire) || self.boot.load(Ordering::Acquire) {
             return Ok(Peer::new("suspended"));
@@ -372,6 +445,7 @@ struct Pending {
     epoch: u32,
     report: Report,
     created: Instant,
+    sent: mpsc::Sender<()>,
 }
 pub struct Control {
     tx: mpsc::SyncSender<Pending>,
@@ -426,15 +500,19 @@ impl Control {
     pub fn release(&self) {
         self.status.lock().disarm();
     }
-    pub fn input(&self, epoch: u32, input: Input) -> Result<()> {
+    pub fn input(&self, epoch: u32, input: Input) -> Result<mpsc::Receiver<()>> {
         let report = input.encode()?;
         let mut s = self.status.lock();
         if !s.armed || s.epoch != epoch || s.mask & (1 << (report.id - 1)) == 0 {
             return Err("notArmed");
         }
+        // Acknowledge transmission, not admission to the queue. The viewer
+        // coalesces pointer moves while the radio is busy, preserving releases.
+        let (sent, completion) = mpsc::channel();
         if self
             .tx
             .try_send(Pending {
+                sent,
                 epoch,
                 report,
                 created: Instant::now(),
@@ -444,7 +522,7 @@ impl Control {
             s.disarm();
             return Err("busy");
         }
-        Ok(())
+        Ok(completion)
     }
 }
 
@@ -458,11 +536,12 @@ fn run(
     if check != "supported" {
         return Err(check);
     }
-    let hid = Peripheral::create().map_err(|_| "bleError")?;
+    let hid = Peripheral::create().map_err(|_| "bleService")?;
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
-    hid.advertise().map_err(|_| "bleError")?;
+    hid.start(stop)?;
+    let mut interrupted = None;
     let mut peer = Peer::default();
     let mut deadline = Instant::now();
     let mut held: [Option<Report>; 4] = Default::default();
@@ -479,9 +558,16 @@ fn run(
             break Ok(());
         }
         if Instant::now() >= deadline {
-            let Ok(next) = hid.target() else {
-                break Err("bleError");
-            };
+            let next = hid.target().unwrap_or_else(|_| Peer::new("starting"));
+            if next.phase == "starting" {
+                // Stop forwarding immediately. Give the radio a short chance to recover.
+                if interrupted.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3)
+                {
+                    break Err("bleInterrupted");
+                }
+            } else {
+                interrupted = None;
+            }
             if next != peer {
                 let mut s = status.lock();
                 s.disarm();
@@ -492,7 +578,8 @@ fn run(
                 clear(&mut held, &peer.id);
                 peer = next;
             }
-            deadline = Instant::now() + Duration::from_millis(750);
+            deadline = Instant::now()
+                + Duration::from_millis(if interrupted.is_some() { 100 } else { 750 });
         }
         let mut s = status.lock();
         if s.armed && !allowed() {
@@ -527,6 +614,7 @@ fn run(
             continue;
         }
         held[slot] = msg.report.release();
+        let _ = msg.sent.send(());
     };
     clear(&mut held, &peer.id);
     result
@@ -589,7 +677,7 @@ mod tests {
     }
     #[test]
     fn arm_is_bound_to_the_current_peer_and_capabilities() {
-        let (tx, _rx) = mpsc::sync_channel(2);
+        let (tx, rx) = mpsc::sync_channel(2);
         let c = Control {
             tx,
             status: Arc::new(Mutex::new(Status::new("pairing"))),
@@ -612,11 +700,77 @@ mod tests {
                 }
             )
             .is_err());
-        c.input(0, Input::Home { down: true }).unwrap();
+        let completion = c.input(0, Input::Home { down: true }).unwrap();
+        assert_eq!(completion.try_recv(), Err(mpsc::TryRecvError::Empty));
+        let first = rx.try_recv().unwrap();
+        first.sent.send(()).unwrap();
+        assert_eq!(completion.try_recv(), Ok(()));
+        let cancelled = c.input(0, Input::Home { down: false }).unwrap();
+        drop(rx.try_recv().unwrap());
+        assert_eq!(cancelled.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         c.release();
         assert!(c.input(0, Input::Home { down: true }).is_err());
         assert!(c.arm(0).is_err());
     }
+    #[test]
+    #[ignore = "Explicit local BLE radio check. Advertises briefly without pairing or sending input"]
+    fn check_advertising() {
+        if std::env::var("WINDECK_BLE_CHECK").as_deref() != Ok("1") {
+            eprintln!("Set WINDECK_BLE_CHECK=1 to run the radio test");
+            return;
+        }
+        let control = Control::start(|| false).expect("start control");
+        let start = Instant::now();
+        let phase = loop {
+            let s = control.status();
+            assert!(!s.armed);
+            if s.phase != "starting" || start.elapsed() >= Duration::from_secs(9) {
+                break s.phase;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        eprintln!("ready in {:?}: {phase}", start.elapsed());
+        assert!(matches!(
+            phase,
+            "pairing" | "paired" | "multiple" | "unknown"
+        ));
+        std::thread::sleep(Duration::from_millis(900));
+        let s = control.status();
+        assert!(!s.armed);
+        assert!(matches!(
+            s.phase,
+            "pairing" | "paired" | "multiple" | "unknown"
+        ));
+        drop(control);
+    }
+
+    #[test]
+    fn transient_advertising_failure_is_not_terminal() {
+        use GattServiceProviderAdvertisementStatus as State;
+        let ok = BluetoothError::Success;
+        let ms = Duration::from_millis;
+        assert_eq!(ready(State::Created, ok, ms(0)), Ok(false));
+        assert_eq!(ready(State::Aborted, ok, ms(50)), Ok(false));
+        assert_eq!(ready(State::Started, ok, ms(180)), Ok(true));
+        assert_eq!(
+            ready(State::StartedWithoutAllAdvertisementData, ok, ms(900)),
+            Ok(true)
+        );
+        assert_eq!(ready(State::Aborted, ok, ms(5000)), Err("bleBroadcast"));
+        assert_eq!(
+            ready(State::Stopped, BluetoothError::ResourceInUse, ms(5000)),
+            Err("bleBusy")
+        );
+        assert_eq!(
+            advertising_error(BluetoothError::ConsentRequired),
+            "bleDenied"
+        );
+        assert_eq!(
+            advertising_error(BluetoothError::DisabledByUser),
+            "radioOff"
+        );
+    }
+
     #[test]
     #[ignore = "Requires Windows BLE peripheral hardware. Never starts advertising"]
     fn provision_without_advertising() {

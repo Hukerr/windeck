@@ -81,10 +81,15 @@ export function receiverMessage(code: string, en: boolean) {
     ended: ['投屏已结束，蓝牙控制已关闭。', 'Mirroring ended and Bluetooth control stopped.'],
     busy: ['正在准备，请稍候。', 'Getting ready. Please wait.'],
     closed: ['镜像窗口已关闭。', 'The viewer is closed.'],
-    decode: ['无法显示画面，请断开后重新投屏。', 'Cannot display the picture. Disconnect and mirror again.'],
+    decode: ['正在等待完整画面。持续无画面时，请结束并选择「兼容」重连。', 'Waiting for a key frame. If the screen stays blank, stop and reconnect in Compatible mode.'],
+    notReady: ['请先点一下镜像窗口，让它保持在前台，再试一次。', 'Bring the viewer to the front and try again.'],
     probe: ['检测失败，请重新检测。', 'Could not check this PC. Try again.'],
   };
   return messages[code]?.[en ? 1 : 0] ?? (en ? 'Operation unavailable. Check the session and try again.' : '当前操作不可用，请检查连接后重试。');
+}
+
+export function bluetoothFailed(phase: string) {
+  return ['unavailable', 'unsupported', 'radioOff', 'bleError', 'bleService', 'bleBusy', 'bleDenied', 'bleBroadcast', 'bleInterrupted'].includes(phase);
 }
 
 export function bluetoothMessage(phase: string, en: boolean) {
@@ -100,7 +105,12 @@ export function bluetoothMessage(phase: string, en: boolean) {
     suspended: ['手机已暂停输入，请唤醒手机并重新连接。', 'Input suspended. Wake the phone and reconnect.'],
     unknown: ['读不到设备名称，请重新配对。', 'Cannot identify the device. Pair again.'],
     paired: ['已配对', 'Paired'],
-    bleError: ['蓝牙服务不可用。请关闭其他蓝牙控制工具后重试。', 'Bluetooth service unavailable. Close other Bluetooth control tools and try again.'],
+    bleError: ['无法启动蓝牙控制，请重试。', 'Could not start Bluetooth control. Try again.'],
+    bleService: ['无法创建蓝牙键鼠服务。请关闭其他蓝牙反控工具后重试。', 'Could not create the Bluetooth input service. Close other Bluetooth control tools and try again.'],
+    bleBusy: ['蓝牙广播正被占用。请关闭其他蓝牙反控工具后重试。', 'Bluetooth advertising is busy. Close other Bluetooth control tools and try again.'],
+    bleDenied: ['Windows 限制了蓝牙广播，请检查蓝牙权限。', 'Windows blocked Bluetooth advertising. Check Bluetooth permissions.'],
+    bleBroadcast: ['电脑未能开始蓝牙广播。请检查电脑蓝牙是否开启，然后重试。', 'Bluetooth advertising failed to start. Check Bluetooth on this PC and try again.'],
+    bleInterrupted: ['蓝牙连接已中断。请检查电脑和手机蓝牙，然后重试。', 'Bluetooth stopped. Check Bluetooth on both devices and try again.'],
   };
   return messages[phase]?.[en ? 1 : 0] ?? (en ? 'Checking Bluetooth…' : '正在检测蓝牙…');
 }

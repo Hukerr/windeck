@@ -5,7 +5,7 @@ mod map;
 mod receiver;
 
 use crate::{quietshift::Work, tray};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use receiver::{Receiver, Screen};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -28,6 +28,7 @@ struct Session {
     english: bool,
     hwnd: usize,
     screen: Mutex<Screen>,
+    frame_ready: Condvar,
     control: Mutex<Option<hid::Control>>,
     receiver: Mutex<Option<(Receiver, Work)>>,
 }
@@ -40,6 +41,7 @@ impl Session {
             }
             *s = Screen::default();
             s.phase = reason;
+            self.frame_ready.notify_all();
         }
         self.control.lock().take();
         self.receiver.lock().take();
@@ -108,13 +110,14 @@ fn receive(weak: Weak<Session>, mut pipe: std::process::ChildStdout) {
                 }),
             }
         };
+        session.frame_ready.notify_one();
         if let Some(reason) = error {
             session.stop(reason);
             break;
         }
     }
 }
-fn open(window: &WebviewWindow, work: Work) -> Result<()> {
+fn open(window: &WebviewWindow, work: Work, quality: receiver::Quality) -> Result<()> {
     let _guard = OPENING.try_lock().ok_or("busy")?;
     let app = window.app_handle();
     if let Some(existing) = app.get_webview_window(LABEL) {
@@ -131,7 +134,7 @@ fn open(window: &WebviewWindow, work: Work) -> Result<()> {
         .engine
         .get_settings()
         .is_ok_and(|s| s.language == "en-US");
-    let (receiver, pipe) = Receiver::launch(&name)?;
+    let (receiver, pipe) = Receiver::launch(&name, quality)?;
     let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("WinDeck · iPhone")
         .inner_size(430., 760.)
@@ -153,6 +156,7 @@ fn open(window: &WebviewWindow, work: Work) -> Result<()> {
         english,
         hwnd,
         screen: Mutex::new(Screen::default()),
+        frame_ready: Condvar::new(),
         control: Mutex::new(None),
         receiver: Mutex::new(Some((receiver, work))),
     });
@@ -201,13 +205,24 @@ fn open(window: &WebviewWindow, work: Work) -> Result<()> {
 pub(crate) enum Action {
     Probe,
     Status,
-    Open,
+    Open {
+        #[serde(default)]
+        quality: receiver::Quality,
+    },
     Stop,
-    Bluetooth { enabled: bool },
-    Arm { epoch: u32 },
+    Bluetooth {
+        enabled: bool,
+    },
+    Arm {
+        epoch: u32,
+    },
     Release,
-    Pin { enabled: bool },
-    Fit { wide: bool },
+    Pin {
+        enabled: bool,
+    },
+    Fit {
+        wide: bool,
+    },
 }
 #[tauri::command]
 pub(crate) async fn mirror_action(
@@ -238,8 +253,8 @@ pub(crate) async fn mirror_action(
                 "phase": current().map_or("off", |s| s.screen.lock().phase)
             }))
         }
-        Action::Open if main => {
-            tauri::async_runtime::spawn_blocking(move || open(&window, _flight))
+        Action::Open { quality } if main => {
+            tauri::async_runtime::spawn_blocking(move || open(&window, _flight, quality))
                 .await
                 .map_err(|_| "launch")??;
         }
@@ -306,7 +321,11 @@ pub(crate) async fn mirror_action(
 }
 
 #[tauri::command]
-pub(crate) fn mirror_input(window: WebviewWindow, epoch: u32, input: hid::Input) -> Result<()> {
+pub(crate) async fn mirror_input(
+    window: WebviewWindow,
+    epoch: u32,
+    input: hid::Input,
+) -> Result<()> {
     if window.label() != LABEL {
         return Err("denied");
     }
@@ -314,29 +333,38 @@ pub(crate) fn mirror_input(window: WebviewWindow, epoch: u32, input: hid::Input)
     if !s.allowed() {
         return Err("notReady");
     }
-    s.control
+    let completion = s
+        .control
         .lock()
         .as_ref()
         .ok_or("pairing")?
         .input(epoch, input)?;
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || {
+        completion
+            .recv_timeout(Duration::from_millis(500))
+            .map_err(|_| "notArmed")
+    })
+    .await
+    .map_err(|_| "notArmed")?
 }
 
 #[tauri::command]
-pub(crate) fn mirror_frame(window: WebviewWindow, after: u32) -> Result<tauri::ipc::Response> {
+pub(crate) async fn mirror_frame(window: WebviewWindow) -> Result<tauri::ipc::Response> {
     if window.label() != LABEL {
         return Err("denied");
     }
     let session = current()?;
-    let screen = session.screen.lock();
-    let mut bytes = Vec::new();
-    if screen.serial != after && !screen.frame.is_empty() {
-        bytes.reserve(16 + screen.frame.len());
-        bytes.extend_from_slice(&screen.serial.to_le_bytes());
-        for n in screen.geometry {
-            bytes.extend_from_slice(&n.to_le_bytes());
+    // Only the viewer has a single outstanding request. Wake on frame arrival
+    // without polling on a timer or blocking the WebView's message pump.
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut screen = session.screen.lock();
+        if screen.empty() && matches!(screen.phase, "starting" | "waiting" | "live") {
+            session
+                .frame_ready
+                .wait_for(&mut screen, Duration::from_millis(120));
         }
-        bytes.extend_from_slice(&screen.frame);
-    }
-    Ok(tauri::ipc::Response::new(bytes))
+        tauri::ipc::Response::new(screen.drain())
+    })
+    .await
+    .map_err(|_| "closed")
 }

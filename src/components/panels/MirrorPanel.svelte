@@ -11,8 +11,10 @@
   let error = $state('');
   let busy = $state(false);
   let reading = false;
+  const hasDecoder = typeof VideoDecoder !== 'undefined' && typeof EncodedVideoChunk !== 'undefined';
+  let quality = $state(hasDecoder ? 'smooth' : 'compatible');
   const blocked = $derived(probe?.elevated ? 'elevated' : probe && !probe.receiver ? 'missing' : '');
-  const action = <T,>(op: string) => invoke<T>('mirror_action', { request: { op } });
+  const action = <T,>(op: string) => invoke<T>('mirror_action', { request: op === 'open' ? { op, quality } : { op } });
 
   async function status() {
     if (reading || !appStore.inTauri) return;
@@ -45,6 +47,20 @@
       <div class="eyebrow"><Airplay size={15} /> AirPlay <span></span> {en ? 'Local network' : '局域网'}</div>
       <h2>{en ? 'iPhone Mirroring' : 'iPhone 镜像'}</h2>
       <p>{en ? 'View your screen in a resizable window. Pair over Bluetooth if you also want to click, swipe or type.' : '把手机画面放到独立窗口，大小和置顶由你决定。需要点击、滑动或打字时，再连接蓝牙。'}</p>
+      {#if !session.open}
+        <div class="qualities" role="group" aria-label={en ? 'Video quality' : '画面模式'}>
+          {#each [['smooth', en ? 'Smooth' : '流畅', '60 fps'], ['sharp', en ? 'Sharp' : '高清', '60 fps'], ['compatible', en ? 'Compatible' : '兼容', '30 fps']] as item}
+            <button type="button" class:chosen={quality === item[0]} aria-pressed={quality === item[0]}
+              disabled={busy || (!hasDecoder && item[0] !== 'compatible')} onclick={() => quality = item[0]}>
+              {item[1]} <small>{item[2]}</small>
+            </button>
+          {/each}
+        </div>
+        <p class="quality-note">
+          {quality === 'compatible' ? (en ? 'Lower resolution for older PCs. Uses the receiver decoder.' : '降低分辨率，由接收器解码，适合直传时没有画面的电脑。')
+            : (en ? 'Direct H.264 · Up to ' : 'H.264 直传 · 最高 ') + (quality === 'smooth' ? '1600 × 900' : '1920 × 1080') + (en ? ' · Actual fps varies with iPhone activity.' : ' · 实际帧率随手机画面变化。')}
+        </p>
+      {/if}
       <div class="actions">
         <button class="primary" type="button" disabled={busy || !appStore.inTauri || (!session.open && (!probe || !!blocked))} onclick={() => perform('open')}>
           <MonitorSmartphone size={17} />
@@ -102,7 +118,12 @@
   .eyebrow span { height: 3px; width: 3px; border-radius: 50%; background: currentColor; }
   h2 { margin: 7px 0; font-size: 26px; font-weight: 680; letter-spacing: -.7px; }
   p, .note { color: var(--text-muted); line-height: 1.65; }
-  .actions { margin-top: 20px; flex-wrap: wrap; }
+  .actions { margin-top: 15px; flex-wrap: wrap; }
+  .qualities { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 16px; }
+  .qualities button { padding: 6px 10px; font-size: 12px; gap: 5px; }
+  .qualities .chosen { border-color: var(--accent-main); color: var(--accent-main); background: var(--accent-soft); }
+  .qualities small { font-size: 10px; opacity: .84; }
+  .quality-note { margin-top: 7px; font-size: 11.5px; }
   button, summary { cursor: pointer; }
   button { color: var(--text-ink); background: var(--bg-panel-alt); border: 1px solid var(--line-border); border-radius: 10px; padding: 9px 15px; font-weight: 550; }
   button:disabled { opacity: .55; cursor: default; }

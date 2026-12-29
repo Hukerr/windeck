@@ -2,8 +2,9 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { Airplay, Bluetooth, Check, ChevronDown, CircleStop, Copy, Hand, House, Keyboard, MousePointer2, Pin, PinOff, Proportions, ShieldCheck, X } from 'lucide-svelte';
-  import { bluetoothMessage, pictureBounds, receiverMessage, supports, type Viewer, type PointerMode } from './lib/mirror';
+  import { bluetoothFailed, bluetoothMessage, pictureBounds, receiverMessage, supports, type Viewer, type PointerMode } from './lib/mirror';
   import { controlSurface } from './lib/mirror-controls';
+  import { videoPlayer, type Picture } from './lib/mirror-video';
 
   let status = $state<Viewer>();
   let canvas: HTMLCanvasElement;
@@ -18,7 +19,10 @@
   let controller: ReturnType<typeof controlSurface> | undefined;
   let disposed = false;
   let lastDraw = 0;
-  let serial = 0;
+  let fps = $state(0);
+  let measured = 0;
+  let intervalStart = 0;
+  let player: ReturnType<typeof videoPlayer> | undefined;
   let change = 0;
   let failures = 0;
   const en = $derived(!!status?.english);
@@ -26,6 +30,7 @@
   const mask = $derived(ble?.mask ?? 0);
   const enabled = $derived(!!ble && ble.phase !== 'off');
   const paired = $derived(ble?.phase === 'paired');
+  const retry = $derived(bluetoothFailed(ble?.phase ?? ''));
   const armed = $derived(epoch !== null);
   const phase = $derived(status?.phase ?? 'starting');
   const done = $derived(!['starting', 'waiting', 'live'].includes(phase));
@@ -47,7 +52,9 @@
     release();
     if (pictured) canvas.width = 0;
     pictured = false;
-    serial = 0;
+    player?.close();
+    player = undefined;
+    measured = intervalStart = fps = 0;
     settings = false;
   }
   async function refresh() {
@@ -58,9 +65,7 @@
       failures = 0;
       status = next;
       if (!next.ble.armed || next.ble.epoch !== epoch || !next.live || performance.now() - lastDraw > 8000) release();
-      if (next.phase !== 'live') {
-        if (pictured || done) clear();
-      }
+      if (done) clear();
       if (next.ble.phase === 'paired' && !supports(next.ble.mask, mode)) {
         mode = supports(next.ble.mask, 'touch') ? 'touch' : 'mouse';
       }
@@ -84,6 +89,10 @@
         controller = controlSurface(canvas, mode, mask, (input) => invoke('mirror_input', { epoch: token, input }), release);
       } else {
         if (op === 'stop' || op === 'bluetooth' || op === 'fit') release();
+        if (op === 'bluetooth' && retry && 'enabled' in args && args.enabled) {
+          await action('bluetooth', { enabled: false });
+          if (disposed) return;
+        }
         await action(op, args);
         if (op === 'pin') pinned = !pinned;
       }
@@ -99,55 +108,67 @@
     alert = '';
     settings = !settings;
   }
-  async function frame() {
-    const bytes = await invoke<ArrayBuffer>('mirror_frame', { after: serial });
-    if (disposed || !bytes.byteLength || bytes.byteLength <= 16 || phase !== 'live') return;
-    const header = new DataView(bytes, 0, 16);
-    const geometry = Array.from({ length: 6 }, (_, i) => header.getUint16(4 + 2 * i, true));
-    const image = await createImageBitmap(new Blob([bytes.slice(16)], { type: 'image/jpeg' }));
-    try {
-      if (disposed || phase !== 'live') return;
-      const { x, y, width, height } = pictureBounds(image.width, image.height, geometry);
-      if (canvas.width !== width || canvas.height !== height) {
-        release();
-        canvas.width = width;
-        canvas.height = height;
-        wide = width > height;
-      }
-      const context = canvas.getContext('2d', { alpha: false });
-      if (!context) throw Error();
-      context.drawImage(image, x, y, width, height, 0, 0, width, height);
-      lastDraw = performance.now();
-      serial = header.getUint32(0, true);
-      pictured = true;
-      if (alert === 'decode') alert = '';
-    } finally { image.close(); }
+  function paint(image: Picture, geometry: number[]) {
+    if (disposed || done) return;
+    const w = 'displayWidth' in image ? image.displayWidth : image.width;
+    const h = 'displayHeight' in image ? image.displayHeight : image.height;
+    const { x, y, width, height } = pictureBounds(w, h, geometry);
+    if (canvas.width !== width || canvas.height !== height) {
+      release();
+      canvas.width = width;
+      canvas.height = height;
+      wide = width > height;
+    }
+    const context = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    if (!context) throw Error();
+    context.drawImage(image, x, y, width, height, 0, 0, width, height);
+    const now = performance.now();
+    if (!intervalStart || now - lastDraw > 1500) { intervalStart = now; measured = fps = 0; }
+    else if (++measured && now - intervalStart >= 1000) {
+      fps = Math.round(measured * 1000 / (now - intervalStart));
+      measured = 0;
+      intervalStart = now;
+    }
+    lastDraw = now;
+    if (!pictured && phase !== 'live') void refresh();
+    pictured = true;
+    if (alert === 'decode') alert = '';
+  }
+  function decodeFailed() {
+    if (!disposed && !done) { release(); alert = 'decode'; }
   }
   onMount(() => {
-    let timer: ReturnType<typeof setTimeout>;
     let ticker: ReturnType<typeof setTimeout>;
     const poll = async () => {
       if (!busy) await refresh();
       if (!disposed) ticker = setTimeout(poll, done ? 1500 : 420);
     };
     const draw = async () => {
-      const start = performance.now();
-      const rendering = !document.hidden && phase === 'live';
-      if (rendering) {
-        try { await frame(); }
-        catch { release(); alert = 'decode'; }
+      // One long poll at a time. Native code signals it when data arrives.
+      // Drain even when minimized to keep H.264 references current.
+      while (!disposed && !done) {
+        try {
+          const bytes = await invoke<ArrayBuffer>('mirror_frame');
+          if (!disposed && !done && bytes.byteLength) {
+            player ??= videoPlayer(paint, decodeFailed);
+            await player.push(bytes);
+          }
+        } catch {
+          if (disposed || done) return;
+          if (pictured) decodeFailed();
+          await new Promise(resolve => setTimeout(resolve, 150));
+        }
       }
-      if (!disposed) timer = setTimeout(draw, rendering ? Math.max(0, 25 - (performance.now() - start)) : 150);
     };
     void poll();
     void draw();
-    return () => { disposed = true; clearTimeout(ticker); clearTimeout(timer); clear(); };
+    return () => { disposed = true; clearTimeout(ticker); clear(); };
   });
 </script>
 
 <div class="viewer" class:armed>
   <header>
-    <div class="state"><i class:on={viewing && status?.live} class:ended={done}></i><span>{title}</span></div>
+    <div class="state"><i class:on={viewing && status?.live} class:ended={done}></i><span>{title}</span>{#if fps && viewing && status?.live}<small>{fps} fps</small>{/if}</div>
     <button type="button" disabled={busy} class:active={pinned} aria-pressed={pinned} title={en ? 'Always on top' : '窗口置顶'} onclick={() => perform('pin', { enabled: !pinned })}>
       {#if pinned}<PinOff size={16} />{:else}<Pin size={16} />{/if}
     </button>
@@ -187,9 +208,15 @@
         <button type="button" title={en ? 'Close controls' : '收起控制设置'} onclick={controls}><X size={17} /></button>
       </div>
       {#if !enabled || !paired}
-        <p>{en ? 'Enable Bluetooth here. On iPhone open Settings → Bluetooth, select this PC, then check the pairing prompts on both devices.' : '在这里开启蓝牙配对。到 iPhone「设置 → 蓝牙」选择下方电脑，在两台设备上核对配对提示。'}</p>
-        <div class="device">{status?.computer || (en ? 'This PC' : '当前电脑')}</div>
-        {#if enabled}<p class="accent">{bluetoothMessage(ble?.phase ?? '', en)}</p>{/if}
+        {#if !retry}
+          <p>{!enabled ? (en ? 'Start Bluetooth pairing here first. The video and input use separate connections.' : '请先在下方开启蓝牙配对。投屏和控制需要分别连接。')
+            : (en ? 'On iPhone open Settings → Bluetooth, select this PC and check the pairing prompts on both devices.' : '到 iPhone「设置 → 蓝牙」选择下方电脑，在两台设备上核对配对提示。')}</p>
+          <div class="device">{status?.computer || (en ? 'This PC' : '当前电脑')}</div>
+        {/if}
+        {#if enabled}<p class="accent" role="status">{bluetoothMessage(ble?.phase ?? '', en)}</p>{/if}
+        {#if retry}
+          <button class="primary" type="button" disabled={busy} onclick={() => perform('bluetooth', { enabled: true })}>{en ? 'Retry Bluetooth' : '重试蓝牙'}</button>
+        {/if}
         <button class:primary={!enabled} type="button" disabled={busy} onclick={() => perform('bluetooth', { enabled: !enabled })}>
           {enabled ? (en ? 'Stop Bluetooth' : '关闭蓝牙控制') : (en ? 'Start Bluetooth pairing' : '开启蓝牙配对')}
         </button>
@@ -216,7 +243,7 @@
         <button type="button" class="active" onclick={release}><Check size={15} />{en ? 'Release · Esc' : '退出控制 · Esc'}</button>
         {#if mask & 4}<button type="button" title={en ? 'Home' : '主屏幕'} onclick={() => controller?.home()}><House size={16} /></button>{/if}
       {:else}
-        <span>{paired ? ble?.name : enabled ? bluetoothMessage(ble?.phase ?? '', en) : (en ? 'Video only' : '仅投屏')}</span>
+        <span>{paired ? ble?.name : retry ? (en ? 'Bluetooth paused' : '蓝牙控制已停止') : enabled ? bluetoothMessage(ble?.phase ?? '', en) : (en ? 'Video only' : '仅投屏')}</span>
       {/if}
       <button type="button" class="configure" class:active={settings} disabled={busy || phase === 'starting'} aria-expanded={settings} onclick={controls}>
         <Bluetooth size={15} />{en ? 'Controls' : '控制'}<ChevronDown size={13} />
@@ -233,6 +260,8 @@
   footer { border-top: 1px solid #ffffff12; }
   footer span, .state { margin-left: 5px; color: #cad4e5; }
   .state { flex: 1; min-width: 0; }
+  .state small { color: #98b2cb; flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+  @media (max-width: 365px) { .state small { display: none; } }
   .state span, footer span, .peer strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   i { width: 7px; height: 7px; border-radius: 50%; background: #67baff; flex-shrink: 0; }
   i.on { background: #58d4a3; box-shadow: 0 0 9px #58d4a357; }

@@ -148,6 +148,22 @@ static GstFlowReturn deliver_sample(GstAppSink *sink, gpointer context) {
 '''
 patch('renderers/video_renderer.c', [
     ('#include <gst/app/gstappsrc.h>', '#include <gst/app/gstappsrc.h>\n' + sink),
+    # The WebView decodes the direct path. Do not wait for the unused
+    # GStreamer decoder to preroll, including after a phone rotation.
+    ('    renderer = renderer_used;', '''    if (!video_is_jpeg && !video_is_h265 && getenv("WINDECK_H264")) return 0;
+    renderer = renderer_used;'''),
+    # One AirPlay access unit is one Annex B packet. Preserve parameter sets,
+    # slices and all inter-frame dependencies. Only the compatibility mode
+    # decodes and re-encodes each frame in the receiver.
+    ('    g_assert(data_len != 0);', '''    g_assert(data_len != 0);
+    if (getenv("WINDECK_H264")) {
+        if (!data || *data_len < 4 || *data_len > 4194304 || data[0]) {
+            viewer_send('X', NULL, 0);
+        } else {
+            viewer_send('H', data, (unsigned int)*data_len);
+        }
+        return 0;
+    }'''),
     ('                g_string_append(launch, videosink);\n                g_string_append(launch, " name=");', '''                if (!strcmp(videosink, "appsink"))
                     g_string_append(launch, "video/x-raw,format=I420 ! queue max-size-buffers=1 leaky=downstream ! jpegenc quality=85 ! ");
                 g_string_append(launch, videosink);

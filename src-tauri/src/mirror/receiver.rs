@@ -3,7 +3,7 @@
 use super::{Error, Result};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     fs,
     io::{self, Read},
     os::windows::{
@@ -112,6 +112,15 @@ fn bind(child: &Child) -> windows::core::Result<OwnedHandle> {
     }
 }
 
+#[derive(Clone, Copy, Default, serde::Deserialize, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum Quality {
+    #[default]
+    Smooth,
+    Sharp,
+    Compatible,
+}
+
 pub struct Receiver {
     child: Child,
     _job: OwnedHandle,
@@ -125,12 +134,12 @@ impl Drop for Receiver {
     }
 }
 impl Receiver {
-    pub fn launch(name: &str) -> Result<(Self, ChildStdout)> {
+    pub fn launch(name: &str, quality: Quality) -> Result<(Self, ChildStdout)> {
         let dir = root()?;
         verify(&dir, PIN.ok_or("missing")?)?;
-        Self::spawn(&dir, name, false)
+        Self::spawn(&dir, name, quality, false)
     }
-    fn spawn(dir: &Path, name: &str, check: bool) -> Result<(Self, ChildStdout)> {
+    fn spawn(dir: &Path, name: &str, quality: Quality, check: bool) -> Result<(Self, ChildStdout)> {
         let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("launch")?);
         let cache = std::env::temp_dir().join(format!("wd-gst-{}.bin", uuid::Uuid::new_v4()));
         let mut cmd = Command::new(dir.join("uxplay.exe"));
@@ -144,9 +153,17 @@ impl Receiver {
             "-m",
             "-a",
             "-s",
-            "1920x1080",
+            match quality {
+                Quality::Smooth => "1600x900@60",
+                Quality::Sharp => "1920x1080@60",
+                Quality::Compatible => "1280x720@30",
+            },
             "-fps",
-            "30",
+            if quality == Quality::Compatible {
+                "30"
+            } else {
+                "60"
+            },
             "-vsync",
             "no",
             "-vd",
@@ -179,6 +196,9 @@ impl Receiver {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .creation_flags(0x08000000);
+        if quality != Quality::Compatible {
+            cmd.env("WINDECK_H264", "1");
+        }
         if check {
             cmd.env("WINDECK_RECEIVER_CHECK", "1");
         }
@@ -203,6 +223,7 @@ pub enum Event {
     Ready,
     Pin(String),
     Frame(Vec<u8>),
+    Discontinuity,
     Geometry([u16; 6]),
     Disconnect,
 }
@@ -229,6 +250,15 @@ pub fn read(reader: &mut impl Read) -> io::Result<Event> {
                 u16::from_le_bytes([b[2 * i], b[2 * i + 1]])
             })))
         }
+        (b'X', 0) => Ok(Event::Discontinuity),
+        (b'H', 4..=MAX_FRAME) => {
+            let mut frame = vec![0; n];
+            reader.read_exact(&mut frame)?;
+            if !frame.starts_with(b"\0\0\0\x01") && !frame.starts_with(b"\0\0\x01") {
+                return Ok(Event::Discontinuity);
+            }
+            Ok(Event::Frame(frame))
+        }
         (b'J', 4..=MAX_FRAME) => {
             let mut frame = vec![0; n];
             reader.read_exact(&mut frame)?;
@@ -241,11 +271,23 @@ pub fn read(reader: &mut impl Read) -> io::Result<Event> {
     }
 }
 
+// H.264 delta frames are only meaningful in order. Drain consecutive
+// access units together. A gap in serial numbers tells the viewer to
+// restart at an IDR instead of drawing corrupted inter-frame predictions.
+const MAX_PENDING: usize = 90;
+const MAX_BYTES: usize = 12 * 1024 * 1024;
+struct Packet {
+    serial: u32,
+    geometry: [u16; 6],
+    bytes: Vec<u8>,
+}
+
 pub struct Screen {
     pub phase: &'static str,
-    pub frame: Vec<u8>,
-    pub serial: u32,
-    pub geometry: [u16; 6],
+    pending: VecDeque<Packet>,
+    bytes: usize,
+    serial: u32,
+    geometry: [u16; 6],
     pub pin: Option<(String, Instant)>,
     started: Instant,
     last: Option<Instant>,
@@ -254,7 +296,8 @@ impl Default for Screen {
     fn default() -> Self {
         Self {
             phase: "starting",
-            frame: Vec::new(),
+            pending: VecDeque::new(),
+            bytes: 0,
             serial: 0,
             geometry: [0; 6],
             pin: None,
@@ -264,6 +307,22 @@ impl Default for Screen {
     }
 }
 impl Screen {
+    pub fn empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+    pub fn drain(&mut self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.bytes + 20 * self.pending.len());
+        for p in self.pending.drain(..) {
+            out.extend_from_slice(&p.serial.to_le_bytes());
+            for n in p.geometry {
+                out.extend_from_slice(&n.to_le_bytes());
+            }
+            out.extend_from_slice(&(p.bytes.len() as u32).to_le_bytes());
+            out.extend_from_slice(&p.bytes);
+        }
+        self.bytes = 0;
+        out
+    }
     pub fn live(&self) -> bool {
         self.phase == "live"
             && self
@@ -284,10 +343,29 @@ impl Screen {
             Event::Pin(code) if self.serial == 0 => self.pin = Some((code, Instant::now())),
             Event::Pin(_) => return Err("ended"),
             Event::Geometry(g) => self.geometry = g,
+            Event::Discontinuity => {
+                self.serial = self.serial.wrapping_add(1).max(1);
+            }
             Event::Frame(frame) => {
                 self.phase = "live";
                 self.serial = self.serial.wrapping_add(1).max(1);
-                self.frame = frame;
+                // Only the JPEG fallback has independent frames.
+                if frame.starts_with(&[255, 216]) {
+                    self.pending.clear();
+                    self.bytes = 0;
+                }
+                while self.pending.len() >= MAX_PENDING || self.bytes + frame.len() > MAX_BYTES {
+                    let Some(old) = self.pending.pop_front() else {
+                        break;
+                    };
+                    self.bytes -= old.bytes.len();
+                }
+                self.bytes += frame.len();
+                self.pending.push_back(Packet {
+                    serial: self.serial,
+                    geometry: self.geometry,
+                    bytes: frame,
+                });
                 self.last = Some(Instant::now());
                 self.pin = None;
             }
@@ -325,11 +403,50 @@ mod tests {
         assert_eq!(screen.update(read(&mut wire).unwrap()), Err("ended"));
     }
     #[test]
+    fn queue_preserves_dependencies_geometry_and_discontinuities() {
+        let mut s = Screen::default();
+        for n in 1..=3u16 {
+            s.update(Event::Geometry([n; 6])).unwrap();
+            let event = read(&mut &b"H\x05\0\0\0\0\0\0\x01\x41"[..]).unwrap();
+            s.update(event).unwrap();
+            if n == 1 {
+                s.update(Event::Discontinuity).unwrap();
+            }
+        }
+        let bytes = s.drain();
+        assert!(s.empty());
+        assert_eq!(bytes.len(), 75);
+        for (i, p) in bytes.chunks_exact(25).enumerate() {
+            assert_eq!(p[0], [1, 3, 4][i]);
+            assert_eq!(p[4], (i + 1) as u8);
+            assert_eq!(p[16], 5);
+            assert_eq!(p[24], 0x41);
+        }
+        for _ in 0..100 {
+            s.update(Event::Frame(vec![0; 4])).unwrap();
+        }
+        assert_eq!(s.pending.len(), MAX_PENDING);
+        assert_eq!(s.bytes, 4 * MAX_PENDING);
+        for _ in 0..5 {
+            s.update(Event::Frame(vec![0; MAX_FRAME])).unwrap();
+        }
+        assert_eq!(s.bytes, MAX_BYTES);
+        s.update(Event::Frame(vec![255, 216, 255, 217])).unwrap();
+        assert_eq!(s.drain().len(), 24);
+        assert!(s.empty());
+        assert_eq!(
+            read(&mut &b"H\x04\0\0\0oops"[..]).unwrap(),
+            Event::Discontinuity
+        );
+    }
+
+    #[test]
     #[ignore = "Requires a locally staged receiver, never advertises"]
     fn local_video_preflight() {
         let dir = PathBuf::from(std::env::var_os("WINDECK_TEST_RECEIVER").unwrap());
         verify(&dir, PIN.unwrap()).unwrap();
-        let (mut job, mut pipe) = Receiver::spawn(&dir, "WinDeck-Check", true).unwrap();
+        let (mut job, mut pipe) =
+            Receiver::spawn(&dir, "WinDeck-Check", Quality::Smooth, true).unwrap();
         let mut header = [0; 5];
         pipe.read_exact(&mut header).unwrap();
         assert_eq!(&header, b"T\0\0\0\0");

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SUB_TOOL_SHORTCUTS } from '../src/lib/catalog.ts';
-import { boundedDelta, pictureBounds, screenPoint, supports, usage } from '../src/lib/mirror.ts';
+import { bluetoothFailed, bluetoothMessage, boundedDelta, pictureBounds, screenPoint, supports, usage } from '../src/lib/mirror.ts';
 import { getHubAllFeatures, getHubById, resolveFeatureLocation } from '../src/lib/navigation.ts';
 import { createDefaultDashboardLayout } from '../src/lib/widgets.ts';
 
@@ -11,6 +11,16 @@ test('iPhone mirroring opens from Display & Devices or an optional shortcut', ()
   assert.equal(resolveFeatureLocation('display', 'mirror').feature?.id, item.id);
   assert.equal(SUB_TOOL_SHORTCUTS.find(s => s.tab === 'mirror')?.route, 'display');
   assert.ok(!createDefaultDashboardLayout().widgets.some(w => w.target?.includes('mirror')));
+});
+
+test('Bluetooth only offers a retry for failed sessions, with a localized reason', () => {
+  for (const phase of ['off', 'starting', 'supported', 'pairing', 'paired', 'multiple', 'unknown', 'suspended']) {
+    assert.equal(bluetoothFailed(phase), false);
+  }
+  for (const phase of ['bleError', 'bleService', 'bleBusy', 'bleDenied', 'bleBroadcast', 'bleInterrupted', 'radioOff', 'unavailable', 'unsupported']) {
+    assert.equal(bluetoothFailed(phase), true);
+    for (const en of [true, false]) assert.notEqual(bluetoothMessage(phase, en), bluetoothMessage('', en));
+  }
 });
 
 test('portrait pointer projection excludes the side bars and clamps a drag at the edge', () => {
