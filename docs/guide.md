@@ -6,18 +6,18 @@
 
 ## 下载与更新
 
-[**WinDeck v0.2.10**](https://github.com/Hukerr/windeck/releases/tag/v0.2.10) 适用于 **Windows 11 x64**，需要 WebView2 运行时。首次使用建议下载 **安装版**。升级时请沿用已有的安装版或便携版。
+[**WinDeck v0.2.11**](https://github.com/Hukerr/windeck/releases/tag/v0.2.11) 适用于 **Windows 11 x64**，需要 WebView2 运行时。首次使用建议下载 **安装版**。升级时请沿用已有的安装版或便携版。
 
 | 下载 | 适用场景 | 大小 |
 | --- | --- | ---: |
-| [`WinDeck-0.2.10-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.10/WinDeck-0.2.10-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `3.90 MiB` |
-| [`WinDeck-0.2.10-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.10/WinDeck-0.2.10-x64-portable.exe) | 单文件便携版，无需安装 | `11.08 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.10/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `193 B` |
+| [`WinDeck-0.2.11-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.11/WinDeck-0.2.11-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `4.00 MiB` |
+| [`WinDeck-0.2.11-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.11/WinDeck-0.2.11-x64-portable.exe) | 单文件便携版，无需安装 | `11.32 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.11/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `193 B` |
 
 > [!IMPORTANT]
 > WinDeck 使用项目自签名证书。Windows 仍可能提示发布者未知，无需安装证书。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](../SECURITY.md#defender-report)
 
-**启用 [QuietShift 无感更新](https://github.com/Hukerr/windeck/blob/v0.2.10/docs/quietshift.md)**
+**启用 [QuietShift 无感更新](https://github.com/Hukerr/windeck/blob/v0.2.11/docs/quietshift.md)**
 
 1. v0.2.7 及更早版本先用原更新器升级一次，或下载上表中对应的文件。
 2. 以普通用户身份打开 WinDeck，选择一次 **启用自动更新**。也可以按 `Ctrl+K` 搜索 `QuietShift`，在软件设置中打开 **自动更新**。如果之前关过更新检查，请先恢复检查。
@@ -27,7 +27,7 @@
 
 **从 v0.2.8 或 v0.2.9 提前升级**
 
-这两个版本的检查间隔最短为 24 小时，关闭再开启自动更新不会提前检查。若想立即升级，先保存工作并从托盘完全退出 WinDeck。安装版用户运行上表中的安装包，检测到旧版时选 **直接安装 0.2.10（不卸载）**。便携版用户用新版便携程序替换原文件。升级后仍保留原间隔，可在 **软件设置 → 正式版检查间隔** 改为 3 小时。
+这两个版本的检查间隔最短为 24 小时，关闭再开启自动更新不会提前检查。若想立即升级，先保存工作并从托盘完全退出 WinDeck。安装版用户运行上表中的安装包，检测到旧版时选 **直接安装 0.2.11（不卸载）**。便携版用户用新版便携程序替换原文件。升级后仍保留原间隔，可在 **软件设置 → 正式版检查间隔** 改为 3 小时。
 
 <details>
 <summary><strong>更新时反复提示「请先退出 WinDeck，以普通权限重新打开后再更新」</strong></summary>
@@ -46,7 +46,7 @@
 把程序和 `SHA256SUMS.txt` 下载到同一文件夹，在该目录打开 PowerShell。以安装版为例，核对命令输出与清单中同名文件的 SHA-256 是否一致。
 
 ```powershell
-Get-FileHash .\WinDeck-0.2.10-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\WinDeck-0.2.11-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -98,6 +98,23 @@ Get-Content .\SHA256SUMS.txt
 本地城市索引按 [2025 年行政区划代码](https://github.com/yescallop/areacodes/blob/master/data/2025.txt)（CC0）核对，采用 [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) 的城市名与坐标（CC0），淮安坐标来自 [GeoNames](https://www.geonames.org/1797873/) 经 [Open-Meteo](https://open-meteo.com/en/licence) 提供。
 
 气温和天气来自 [Open-Meteo](https://open-meteo.com/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)），温度取整为摄氏度，湖景根据预报绘制。免费接口适用于非商业用途，详见[服务条款](https://open-meteo.com/en/terms)。
+
+</details>
+
+<details>
+<summary>可选组件 · 米家（实验功能）</summary>
+
+米家默认不显示。在「首页工作台 → 自定义 → 实时组件」找到「米家」，点「添加 → 完成」。在卡片上点「扫码连接米家」。在手机米家 App 里点「＋ → 扫一扫」，核对后确认登录。已有有效登录时可以直接查看设备。仅支持中国大陆地区，使用非公开米家云接口。登录权限可能涵盖账号下的其他设备，请勿分享二维码。
+
+- 在卡片里点 **全部设备**，可搜索名称、型号或房间，筛选共享、在线或离线设备。账号下的自有设备、单独共享和共享家庭会合并去重。房间信息以米家返回的内容为准。目录上限为 512 台，最多补查 8 个家庭。页面提示加载不全时，请稍后刷新并核对手机上的共享权限。
+- 在「全部设备」里点设备右上角的星标，即可**收藏到卡片**。最多收藏 64 台，首页最多显示 4 台。没有收藏时，组件会从设备列表选取。
+- **查看通用面板**时，WinDeck 按需从 `miot-spec.org` 获取公开的 MIoT 型号规格，在本次会话中缓存。WinDeck 只向该站点查询公开产品类型，不向它发送设备编号、房间、账号或登录凭据。温度范围、步长、档位等按机型显示。每次只预览一项更改，点「确认发送」后才会向米家提交。
+- **可调范围**取决于设备和权限。部分灯具、风扇、空调、加湿器、净化器和音箱可控制常用功能。空调只在制冷、除湿或送风时开放调节，音箱静音仅作用于扬声器。通用面板不提供加热、解锁、插座通断、麦克风控制或启动清扫。其他设备可能只显示读数或基础信息。离线、只读、状态不完整或安全限制会阻止相应操作。部分蓝牙设备仍需网关。
+- **专属面板**支持部分米家智能电热水瓶 5L 和智投洗 Pro 滚筒 10kg 型号。点卡片可查看水温、保温设定、洗衣进度和耗材。首次连接只读取状态。
+- **洗衣机设置**。在「洗涤方案」点「全部 26 种」选程序，再选温度、漂洗次数和脱水转速。关机时可预选，关闭面板会清除未应用的选择。开机后，先确认切换程序，等洗衣机返回新预设，再核对并应用其他改动。「更多设置」提供浸泡、洗涤时长、蒸汽除菌等选项。「智能投放」提供自动投放开关和用量。实际可用的组合取决于当前程序、固件、共享权限和安全保护。
+- **操作前确认**。每次确认后会重新查询设备状态。应用设置不会自动启动洗衣。若回读的设置不一致，请稍后刷新。加热或开始洗衣前需额外检查现场安全。收到「结果未知」提示时，先在设备或米家 App 上核实，避免重复操作。WinDeck 不提供远程出水或解锁。
+- **桌面提醒**可在卡片右上角的「管理米家连接」里开启。本次运行期间，WinDeck 会在托盘继续查询洗衣完成、加热结束、耗材不足和可读取的设备故障。提醒取决于相邻读数，可能延迟或漏报。
+- **登录与收藏**默认只在本次运行有效。扫码时勾选「在此电脑上记住登录」，Windows 会为当前用户加密保存登录和收藏。要切换账号，在「管理米家连接」里点「重新扫码」。新登录会重置收藏。选择「断开连接」会清除本机登录和收藏。移除卡片会停止提醒。重新添加后可继续使用有效的登录和收藏。
 
 </details>
 
@@ -162,12 +179,12 @@ Get-Content .\SHA256SUMS.txt
 
 ## 从源码构建
 
-WinDeck 使用 Tauri 2、Rust、Svelte 5 和 SQLite。下列命令检出与下载包对应的 [v0.2.10 源码](https://github.com/Hukerr/windeck/tree/v0.2.10)。默认分支的程序代码可能落后于正式版。
+WinDeck 使用 Tauri 2、Rust、Svelte 5 和 SQLite。下列命令检出与下载包对应的 [v0.2.11 源码](https://github.com/Hukerr/windeck/tree/v0.2.11)。默认分支的程序代码可能落后于正式版。
 
 建议使用 Windows 11 x64、Git、Node.js 22.13 或更高版本、pnpm 10、Rust stable MSVC 和 PowerShell 7.3 以上版本。按 [Tauri 的 Windows 环境说明](https://v2.tauri.app/start/prerequisites/#windows) 安装 C++ 构建工具、Windows SDK 和 WebView2。
 
 ```powershell
-git clone --depth 1 --branch v0.2.10 https://github.com/Hukerr/windeck.git
+git clone --depth 1 --branch v0.2.11 https://github.com/Hukerr/windeck.git
 cd windeck
 pnpm install --frozen-lockfile
 pnpm tauri dev
