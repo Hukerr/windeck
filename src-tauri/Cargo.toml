@@ -39,6 +39,13 @@ parking_lot = "0.12"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Devices_Enumeration",
+    "Devices_Radios",
+    "Foundation_Collections",
+    "Storage_Streams",
+    "Win32_System_JobObjects",
+    "Win32_System_WinRT",
     "Win32_Devices_Display",
     "Win32_Foundation",
     "Win32_Globalization",

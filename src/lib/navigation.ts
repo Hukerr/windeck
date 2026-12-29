@@ -18,6 +18,7 @@ export type FeatureIconId =
   | 'radio'
   | 'monitor'
   | 'bluetooth'
+  | 'smartphone'
   | 'scan-eye'
   | 'scan-search'
   | 'keyboard'
@@ -348,7 +349,7 @@ export const PRIMARY_HUBS: HubDefinition[] = [
     shortDesc: '多屏布局与亮度、单应用音频切换、蓝牙 / 2.4G 外设电量与屏幕键盘自检',
     gradient: 'linear-gradient(180deg, #64d2ff 0%, #2563eb 100%)',
     icon: 'monitor',
-    keywords: ['显示', '屏幕', '多屏', '亮度', '声音', '耳机', '音箱', '蓝牙', '2.4g', '外设', '电量', '键盘', '坏点', 'display'],
+    keywords: ['显示', '屏幕', '多屏', '亮度', '声音', '耳机', '音箱', '蓝牙', '2.4g', '外设', '电量', '键盘', '坏点', 'display', 'iPhone', 'airplay', '投屏', '手机镜像'],
     prefetchRoutes: ['display'],
     sections: [
       {
@@ -365,6 +366,17 @@ export const PRIMARY_HUBS: HubDefinition[] = [
             iconBg: 'linear-gradient(180deg, #64d2ff 0%, #2563eb 100%)',
             badge: '常用',
             keywords: ['多屏', '分辨率', '刷新率', '亮度', 'ddc', '声音', '切耳机', '切音箱', '单应用音量', '没声音', 'hdr', '夜间模式'],
+          },
+          {
+            id: 'feat:phone-mirror',
+            route: 'display',
+            tab: 'mirror',
+            title: 'iPhone 镜像',
+            desc: '通过 AirPlay 在独立窗口查看 iPhone，配对蓝牙后可用鼠标和键盘操作',
+            icon: 'smartphone',
+            iconBg: 'linear-gradient(160deg, #48c6dd, #2465cc)',
+            badge: '体验版',
+            keywords: ['iphone', '手机', '镜像', '苹果', '投屏', 'airplay', '反控', '蓝牙', '键鼠', 'mirror'],
           },
         ],
       },

@@ -38,12 +38,13 @@ if (typeof window !== 'undefined') {
 }
 
 const target = document.getElementById('app')!;
-const floating = '__TAURI_INTERNALS__' in window
-  ? getCurrentWindow().label === 'weather'
-  : import.meta.env.DEV && new URLSearchParams(location.search).has('weather');
+const label = '__TAURI_INTERNALS__' in window ? getCurrentWindow().label : '';
+const preview = (key: string) => !label && import.meta.env.DEV && new URLSearchParams(location.search).has(key);
 
-// The weather window doesn't start the dashboard or its system monitors.
-if (floating) {
+// Detached windows must not start the dashboard or its system monitors.
+if (label === 'phone-mirror' || preview('mirror')) {
+  void import('./MirrorWindow.svelte').then(({ default: MirrorWindow }) => mount(MirrorWindow, { target }));
+} else if (label === 'weather' || preview('weather')) {
   void import('./WeatherWindow.svelte').then(({ default: WeatherWindow }) => mount(WeatherWindow, { target }));
 } else {
   void import('./lib/quietshift').then(({ startMain }) => startMain(target));

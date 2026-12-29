@@ -4,6 +4,7 @@
     AppWindow,
     Ban,
     Bluetooth,
+    Smartphone,
     Box,
     ClipboardList,
     Clock,
@@ -84,6 +85,8 @@
   <Radio {size} class={className} />
 {:else if name === 'monitor'}
   <Monitor {size} class={className} />
+{:else if name === 'smartphone'}
+  <Smartphone {size} class={className} />
 {:else if name === 'bluetooth'}
   <Bluetooth {size} class={className} />
 {:else if name === 'scan-eye'}

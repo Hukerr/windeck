@@ -1190,6 +1190,8 @@ pub fn release_main_window(app: &AppHandle) {
 }
 
 fn run_shutdown_cleanup(app: &AppHandle) {
+    #[cfg(windows)]
+    crate::mirror::shutdown();
     let state = app.state::<AppState>();
     let _ = state.health_runner.cancel(None);
     let _ = state.engine.cancel_update_download();

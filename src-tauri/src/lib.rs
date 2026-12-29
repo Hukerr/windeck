@@ -1,6 +1,8 @@
 pub mod core;
 pub mod elevation;
 mod mijia;
+#[cfg(windows)]
+mod mirror;
 mod quietshift;
 #[cfg(windows)]
 mod taskbar;
@@ -2273,6 +2275,12 @@ pub fn run() {
         quietshift::quietshift_status,
         quietshift::quietshift_choose,
         mijia::mijia,
+        #[cfg(windows)]
+        mirror::mirror_action,
+        #[cfg(windows)]
+        mirror::mirror_frame,
+        #[cfg(windows)]
+        mirror::mirror_input,
         get_overview,
         list_actions,
         preview_action,
@@ -2479,6 +2487,12 @@ pub fn run() {
         })
         .invoke_handler(move |req: tauri::ipc::Invoke<tauri::Wry>| {
             let name = req.message.command();
+            if req.message.webview().label() == "phone-mirror"
+                && !matches!(name, "mirror_action" | "mirror_frame" | "mirror_input")
+            {
+                req.resolver.reject("denied");
+                return true;
+            }
             if !matches!(name, "quietshift_attach" | "quietshift_reply")
                 && (quietshift::sealed() || req.message.webview().try_state::<AppState>().is_none())
             {

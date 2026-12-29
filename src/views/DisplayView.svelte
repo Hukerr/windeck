@@ -14,11 +14,13 @@
     RefreshCw,
     RotateCcw,
     ScanEye,
+    Smartphone,
     Sun,
     Volume2,
     VolumeX,
   } from 'lucide-svelte';
   import ModeToggle from '../components/ModeToggle.svelte';
+  import MirrorPanel from '../components/panels/MirrorPanel.svelte';
   import BluetoothPanel from '../components/panels/BluetoothPanel.svelte';
   import DisplayLayoutMap from '../components/panels/DisplayLayoutMap.svelte';
   import DisplayPresetsPanel from '../components/panels/DisplayPresetsPanel.svelte';
@@ -35,7 +37,7 @@
 
   let dispData = $state<DisplayAudioSnapshot | null>(null);
   let loading = $state(false);
-  let activeTab = $state<'main' | 'bluetooth' | 'screentest' | 'keyboard'>('main');
+  let activeTab = $state<'main' | 'mirror' | 'bluetooth' | 'screentest' | 'keyboard'>('main');
   let selectedKey = $state<string | null>(null);
   let identifying = $state(false);
   let identifyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -120,7 +122,7 @@
   $effect(() => {
     void appStore.tabRequestNonce;
     const req = appStore.consumeTabFor('display');
-    if (req === 'screentest' || req === 'keyboard' || req === 'bluetooth' || req === 'main') {
+    if (req === 'mirror' || req === 'screentest' || req === 'keyboard' || req === 'bluetooth' || req === 'main') {
       activeTab = req;
     }
   });
@@ -536,6 +538,7 @@
   <section class="flex flex-wrap gap-2">
     {#each [
       { id: 'main', label: isSimple ? '屏幕与声音控制' : '显示 / DDC / WASAPI' },
+      { id: 'mirror', label: 'iPhone 镜像' },
       { id: 'bluetooth', label: isSimple ? '外设电量（蓝牙/2.4G）' : '外设电量 · 蓝牙/2.4G' },
       { id: 'screentest', label: isSimple ? '屏幕坏点 / 漏光检测' : '显示器纯色自检' },
       { id: 'keyboard', label: isSimple ? '键盘按键测试' : '键盘触发与无冲测试' },
@@ -548,6 +551,7 @@
           : 'border-border bg-panel text-ink-muted hover:text-ink'}"
       >
         {#if t.id === 'keyboard'}<Keyboard size={14} class={activeTab === t.id ? 'text-accent' : ''} />
+        {:else if t.id === 'mirror'}<Smartphone size={14} class={activeTab === t.id ? 'text-accent' : ''} />
         {:else if t.id === 'bluetooth'}<Bluetooth size={14} class={activeTab === t.id ? 'text-accent' : ''} />
         {:else}<Monitor size={14} class={activeTab === t.id ? 'text-accent' : ''} />{/if}
         <span>{t.label}</span>
@@ -556,7 +560,9 @@
   </section>
   {/if}
 
-  {#if activeTab === 'bluetooth'}
+  {#if activeTab === 'mirror'}
+    <MirrorPanel />
+  {:else if activeTab === 'bluetooth'}
     <BluetoothPanel {isSimple} />
   {:else if activeTab === 'screentest'}
     <DisplaySelfTestPanels mode="screentest" />
