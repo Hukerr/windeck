@@ -20,6 +20,8 @@ pub(crate) mod hmcl;
 #[cfg(windows)]
 pub mod input_method;
 pub mod ip_guard;
+#[cfg(windows)]
+pub(crate) mod dpapi;
 pub mod link_inspector;
 pub mod mem_guard;
 pub mod network;

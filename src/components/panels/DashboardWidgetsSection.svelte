@@ -420,6 +420,8 @@
         return '我的收藏夹';
       case 'calendar':
         return '日历与节日';
+      case 'mijia':
+        return '米家';
       case 'weather':
         return '像素天气';
       case 'note':
@@ -1783,6 +1785,12 @@
                 {/if}
               </div>
 
+            {:else if w.kind === 'mijia'}
+              {#await import('./MijiaWidget.svelte') then { default: MijiaWidget }}
+                <MijiaWidget title={w.customTitle} {editing} accent={paletteFor(w, 'mijia').solid} />
+              {:catch}
+                <p class="p-4 text-[12px] text-ink-muted" role="alert">{appStore.settings.language === 'en-US' ? 'Could not load this widget. Reopen Home to retry.' : '组件加载失败，请重新进入首页。'}</p>
+              {/await}
             {:else if w.kind === 'weather'}
               <WeatherWidget widget={w} {editing} accent={paletteFor(w, 'weather').solid} />
 

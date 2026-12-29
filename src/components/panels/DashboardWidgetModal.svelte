@@ -14,6 +14,7 @@
     EyeOff,
     FolderOpen,
     HardDrive,
+    HousePlug,
     LayoutGrid,
     Layers,
     Pipette,
@@ -628,6 +629,8 @@
                       <Star size={15} />
                     {:else if item.kind === 'weather'}
                       <CloudSun size={15} />
+                    {:else if item.kind === 'mijia'}
+                      <HousePlug size={15} />
                     {:else if item.kind === 'calendar'}
                       <CalendarDays size={15} />
                     {:else}

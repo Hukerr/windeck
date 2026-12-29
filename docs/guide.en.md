@@ -101,6 +101,23 @@ Weather data by [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://
 
 </details>
 
+<details>
+<summary>Optional widget · Xiaomi Home (experimental)</summary>
+
+Xiaomi Home is hidden by default. Go to **Home → Customize → Live Widgets**, find **Xiaomi Home** and choose **Add → Done**. Select **Connect Xiaomi Home** on the card. Use **+ → Scan** in the mobile app and review the sign-in request. A valid saved session opens your device list directly. This experimental feature uses an unofficial mainland China cloud interface. Sign-in may cover more devices than WinDeck supports. Keep the QR code private.
+
+- Open **All devices** on the card to search by name, model or room. Filter by shared, online or offline status. WinDeck combines your devices, individual shares and shared homes. Room names come from Xiaomi Home. The directory supports up to 512 devices and checks up to eight additional home lists. If the list is incomplete, refresh later and check access in the mobile app.
+- **Pin favorites** with the star on each device in **All devices**. You can star up to 64 devices. The widget shows up to four favorites or a selection from the directory if you have none.
+- **Open a device** to look up its public MIoT product specification on `miot-spec.org` as needed. WinDeck caches specifications for this session. The public lookup excludes your account, rooms, credentials and device IDs. Controls follow model-specific limits, steps and options. Preview one setting at a time and choose **Confirm** to send it.
+- **Available controls** depend on the device and your access. Some lights, fans, air conditioners, humidifiers, purifiers and speakers support adjustments. Adjust air conditioners in cooling, dry or fan mode. Speaker mute affects audio output only. Generic controls exclude heating, unlocking, outlet switching, microphone access and starting a vacuum. Other devices may show just readings or basic details. Offline devices, read-only access, incomplete readings and safety locks restrict changes. Some Bluetooth devices still require a gateway.
+- **Dedicated panels** cover selected 5 L hot water dispensers and 10 kg Pro washers. Connecting only reads state. Open a card to see water temperature, wash progress or supply levels.
+- **Washer settings.** In **Wash**, select **All 26** to choose a program, then choose temperature, rinses and spin speed. Picks made while the washer is off stay in this panel until it closes. Power on, confirm any program change and review the new presets before applying the remaining edits. **Options** covers soaking, wash time and steam. **Dosing** covers automatic dispensing and dose levels. Availability depends on the current program, firmware, shared access and safety controls.
+- **Review each command.** WinDeck checks the appliance again after confirmation. Applying settings never starts the washer. If the readings still differ, refresh before trying again. Before starting heat or a wash cycle, verify that it is safe to do so in person. If a result is uncertain, check the appliance or mobile app before trying again. Remote dispensing and unlocking are unavailable.
+- **Desktop alerts** can be enabled under **Manage Xiaomi Home** for the current session. While in the tray, WinDeck continues to check for finished cycles, low supplies and readable faults. Alerts depend on changes between samples and may be delayed or missed.
+- **Sign-in and favorites** last until WinDeck exits unless you choose **Remember me on this PC**. Windows encrypts saved sessions and favorites for the current user. Choose **Manage Xiaomi Home → Scan again** to switch accounts. A new sign-in resets favorites. **Disconnect** clears both. Removing the widget stops alerts. Add it again to use any valid saved session and favorites.
+
+</details>
+
 ## App cleanup and uninstall
 
 Open **Apps & Privacy → App Cleanup & Uninstall** or run `windeck.exe --open software:cleanup`.

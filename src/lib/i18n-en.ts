@@ -712,6 +712,9 @@ const EXACT: Record<string, string> = {
   'SMART · 空间分析': 'SMART · Storage Map',
   '我的组件': 'My Widgets',
   '实时组件': 'Live Widgets',
+  '米家': 'Xiaomi Home',
+  '实验功能': 'Experimental',
+  '扫码连接米家，在首页查看收藏的设备并打开控制面板。仅限中国大陆地区。': 'Scan with Xiaomi Home to see and control your favorites on the dashboard. Mainland China only.',
   '像素天气': 'Pixel Weather',
   '逐时预报': 'Hourly',
   '按公网 IP 估算城市并获取天气，随城市切换像素风景。也可离线添加，稍后手选城市。':

@@ -1,5 +1,6 @@
 pub mod core;
 pub mod elevation;
+mod mijia;
 mod quietshift;
 #[cfg(windows)]
 mod taskbar;
@@ -255,6 +256,8 @@ fn sync_imported_theme(app: &AppHandle) {
     if let Ok(settings) = state.engine.get_settings() {
         state.float_ball.sync_app_theme(&settings);
     }
+    app.state::<Arc<mijia::Controller>>()
+        .sync_layout(&state.engine.get_dashboard_layout());
     weather_window::sync(app, None);
 }
 
@@ -913,6 +916,7 @@ fn save_dashboard_layout(
     layout: crate::core::types::DashboardLayoutConfig,
 ) -> AppResult<crate::core::types::DashboardLayoutConfig> {
     let saved = state.engine.save_dashboard_layout(layout)?;
+    app.state::<Arc<mijia::Controller>>().sync_layout(&saved);
     weather_window::sync(&app, Some(&saved));
     Ok(saved)
 }
@@ -2268,6 +2272,7 @@ pub fn run() {
         quietshift::host::quietshift_reply,
         quietshift::quietshift_status,
         quietshift::quietshift_choose,
+        mijia::mijia,
         get_overview,
         list_actions,
         preview_action,
@@ -2458,6 +2463,7 @@ pub fn run() {
     ]);
     let app = builder
         .manage(Arc::new(crate::core::hardware::space::Controller::default()))
+        .manage(Arc::new(mijia::Controller::default()))
         .setup(move |app| {
             if quietshift::controlled() {
                 quietshift::host::listen(app.handle().clone())?;

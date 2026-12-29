@@ -1464,6 +1464,7 @@ const VALID_DASHBOARD_WIDGET_KINDS: &[&str] = &[
     "system_brief",
     "favorites_grid",
     "calendar",
+    "mijia",
     "weather",
     "note",
 ];
@@ -1475,6 +1476,10 @@ const VALID_DASHBOARD_WIDGET_ACCENTS: &[&str] = &[
 ];
 
 const MAX_DASHBOARD_WIDGETS: usize = 48;
+
+// A fixed widget ID was shipped in the local preview's template DB. Manually
+// added widgets always get a new ID, even if the user removed and re-added it.
+const PREVIEW_MI_WIDGET: &str = "dw_39be471aa8134811852cd6dc2946ed38";
 
 fn cap_chars(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
@@ -1514,13 +1519,26 @@ fn normalize_dashboard_layout(mut cfg: DashboardLayoutConfig) -> DashboardLayout
         if !VALID_DASHBOARD_WIDGET_KINDS.contains(&kind.as_str()) {
             continue;
         }
+        if kind == "sub_tool" && w.target.trim().split(':').next() == Some("mijia") {
+            continue; // The preview's standalone route was retired.
+        }
+        if kind == "mijia"
+            && (w.id.trim() == PREVIEW_MI_WIDGET
+                || widgets.iter().any(|v: &DashboardWidgetItem| v.kind == "mijia"))
+        {
+            continue;
+        }
         let mut id = cap_chars(w.id.trim(), 64);
         if id.is_empty() || !seen_ids.insert(id.clone()) {
             id = format!("dw_{}", Uuid::new_v4().simple());
             seen_ids.insert(id.clone());
         }
         // A weather target can hold eight city tuples and the selected index.
-        let target_limit = if kind == "weather" { 4096 } else { 160 };
+        let target_limit = match kind.as_str() {
+            "weather" => 4096,
+            "mijia" => 0,
+            _ => 160,
+        };
         let target = cap_chars(w.target.trim(), target_limit);
         let size = if VALID_DASHBOARD_WIDGET_SIZES.contains(&w.size.trim()) {
             w.size.trim().to_string()
@@ -1538,6 +1556,7 @@ fn normalize_dashboard_layout(mut cfg: DashboardLayoutConfig) -> DashboardLayout
             .filter(|t| !t.is_empty());
         let note_text = w
             .note_text
+            .filter(|_| kind != "mijia")
             .map(|t| cap_chars(t.trim_end(), 2000))
             .filter(|t| !t.trim().is_empty() || kind == "note");
         widgets.push(DashboardWidgetItem {
@@ -1991,6 +2010,30 @@ mod tests {
     }
 
     #[test]
+    fn mijia_requires_an_explicit_dashboard_widget() {
+        let store = Store::open_in_memory().unwrap();
+        let layout = serde_json::json!({
+            "widgets": [
+                {"id": PREVIEW_MI_WIDGET, "kind": "mijia"},
+                {"id": "pin", "kind": "sub_tool", "target": "mijia"},
+                {"id": "other", "kind": "sub_tool", "target": "hardware"}
+            ]
+        });
+        store.set_kv(DASHBOARD_LAYOUT_KEY, &layout.to_string()).unwrap();
+        let mut current = get_dashboard_layout(&store);
+        assert_eq!(current.widgets.len(), 1);
+        assert_eq!(current.widgets[0].id, "other");
+        current.widgets.push(serde_json::from_value(serde_json::json!({
+            "id": "chosen", "kind": "mijia", "size": "md", "accent": "teal"
+        })).unwrap());
+        save_dashboard_layout(&store, current.clone()).unwrap();
+        assert_eq!(get_dashboard_layout(&store).widgets, current.widgets);
+        current.widgets.pop();
+        save_dashboard_layout(&store, current.clone()).unwrap();
+        assert_eq!(get_dashboard_layout(&store).widgets, current.widgets);
+    }
+
+    #[test]
     fn dashboard_layout_defaults_and_normalization() {
         let store = Store::open_in_memory().unwrap();
         let def = get_dashboard_layout(&store);
@@ -2072,6 +2115,18 @@ mod tests {
         assert_eq!(saved.widgets[0].custom_title.as_deref(), Some("测试工具"));
         assert_ne!(saved.widgets[0].id, saved.widgets[1].id);
         assert_eq!(saved.widgets[1].size, "lg");
+
+        // The Xiaomi Home widget stores no identity or connection data in layouts.
+        let mut home = restored.widgets[2].clone();
+        home.kind = "mijia".into();
+        home.note_text = Some("not part of the layout".into());
+        let mut imported = restored.clone();
+        imported.widgets = vec![home.clone(), home];
+        let normalized = normalize_dashboard_layout(imported);
+        assert_eq!(normalized.widgets.len(), 1);
+        assert_eq!(normalized.widgets[0].kind, "mijia");
+        assert!(normalized.widgets[0].target.is_empty());
+        assert!(normalized.widgets[0].note_text.is_none());
 
         // Enforce upper bound
         let too_many = (0..=MAX_DASHBOARD_WIDGETS)

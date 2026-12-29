@@ -1335,6 +1335,7 @@ export type DashboardWidgetKind =
   | 'system_brief'
   | 'favorites_grid'
   | 'calendar'
+  | 'mijia'
   | 'weather'
   | 'note';
 

@@ -141,6 +141,14 @@ export const LIVE_WIDGET_CATALOG: LiveWidgetMeta[] = [
     defaultAccent: 'amber',
     allowMultiple: true,
   },
+  {
+    kind: 'mijia',
+    label: '米家',
+    desc: '扫码连接米家，在首页查看收藏的设备并打开控制面板。仅限中国大陆地区。',
+    defaultSize: 'md',
+    badge: '实验功能',
+    defaultAccent: 'teal',
+  },
 ];
 
 export interface NativeToolMeta {

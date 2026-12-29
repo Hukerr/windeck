@@ -50,6 +50,9 @@ import type {
   WindowBackdrop,
 } from '../types';
 
+// Older profiles can reference retired pages in history and favorites.
+const isCurrentPage = (item: FavoriteItem | HistoryItem) => MODULES.some(m => m.id === item.route);
+
 export interface ToastItem {
   id: number;
   kind: 'info' | 'ok' | 'warn' | 'error';
@@ -249,7 +252,7 @@ class AppStore {
         const lbl = labelOverride || loc.feature?.title || loc.advanced?.label || meta.label;
         void api
           .recordHistory(route, tab, lbl)
-          .then((h) => (this.history = h))
+          .then((h) => (this.history = h.filter(isCurrentPage)))
           .catch(() => {});
       }
       if (route === 'audit') {
@@ -677,10 +680,10 @@ class AppStore {
       void applyAppLanguage(this.settings.language);
       this.overview = overview;
       this.elevation = elevation;
-      this.favorites = favorites;
+      this.favorites = favorites.filter(isCurrentPage);
       this.dashboardLayout = this.normalizeLocalLayout(dashboardLayout);
       this.weatherIntro = weatherIntro && this.dashboardLayout.widgets.length === 0;
-      this.history = history;
+      this.history = history.filter(isCurrentPage);
       this.externalTools = externalTools;
       this.syncCountdownTimer();
       if (pending) {
