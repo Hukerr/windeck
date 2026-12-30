@@ -2,10 +2,9 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-  import { ChevronDown, CircleAlert, CircleCheck, ExternalLink, Gamepad2, Laptop, Loader2, Monitor, MonitorPlay,
-    Plus, Power, RefreshCw, Settings2, ShieldCheck, Smartphone, Stethoscope } from 'lucide-svelte';
+  import { ChevronDown, CircleAlert, CircleCheck, ExternalLink, Loader2, Monitor, MonitorPlay,
+    RefreshCw, Settings2, ShieldCheck, Smartphone, Stethoscope } from 'lucide-svelte';
   import StreamingDialog from '../components/panels/StreamingDialog.svelte';
-  import StreamingArt from '../components/panels/StreamingArt.svelte';
   import { api, formatApiError } from '../lib/api';
   import { appStore } from '../lib/stores/app.svelte';
   import { canManage, canOpen, canRepair, checks, missingApps, padStatus, primary, targets,
@@ -32,7 +31,7 @@
   const waiting = $derived(busy || !!progress);
   const percent = $derived(progress?.total ? Math.min(100, Math.floor(100 * progress.received / progress.total)) : 0);
   const label = $derived({
-    enable:t('开启电脑串流','Enable PC streaming'), start:t('启动串流服务','Start streaming'),
+    enable:t('开启串流','Enable streaming'), start:t('启动串流服务','Start streaming'),
     stop:t('停止串流服务','Stop streaming'), automatic:t('随 Windows 启动','Start with Windows'),
     manual:t('改为手动启动','Start manually'), upgrade:t('安装更新','Install update'),
     trust:t('验证本机服务','Verify host'), repair:t('一键修复','Repair'), diagnose:t('一键修复','Repair'),
@@ -51,22 +50,21 @@
   } as Record<string,string>)[progress?.phase ?? ''] ?? t('正在处理…','Working…'));
   const invokeHost = <T,>(request: Input) => invoke<T>('streaming', { request });
   const title = $derived.by(() => {
+    if (!info || action === 'enable') return '';
     if (active) return t('串流会话尚未结束','Streaming session open');
     if (ready) return t('串流已就绪','Ready to stream');
     if (info?.host.apollo) return t('检测到 Apollo','Apollo detected');
     if (action === 'start') return t('串流服务已停止','Streaming is off');
-    if (action === 'diagnose' || action === 'repair') return info ? t('连接需要检查','Check your connection') : t('把电脑里的游戏带到掌机上','Take your PC games with you');
-    if (action === 'enable') return t('把电脑里的游戏带到掌机上','Take your PC games with you');
+    if (action === 'diagnose' || action === 'repair') return t('连接需要检查','Check your connection');
     return label[action];
   });
   function description(s: Snapshot) {
     const h = s.host;
-    if (active) return t('要进行维护，请先在掌机上退出游戏或桌面。','End the game or desktop session on your handheld before maintenance.');
+    if (active) return t('如需维护，请先在掌机上结束串流。','End the stream on your handheld before maintenance.');
     if (ready) return t('在 LinDeck 里选择下方电脑。首次输入配对码，以后直接连接。','Choose this PC in LinDeck. Pair once and connect directly next time.');
     if (h.residue) return t('发现原有的串流文件。请用官方安装程序检查，避免覆盖已有设置。','Previous host files found. Review them with the official installer before setup.');
     if (h.apollo || h.foreign || !h.standard) return t('已保留原有的串流环境，避免重复安装或同时运行两个服务。','Existing streaming setup preserved to avoid conflicts.');
     if (!h.privateLan) return t('请连接可信的家庭网络，在 Windows 中选择“专用网络”。','Connect to a trusted home network and mark it as Private in Windows.');
-    if (action === 'enable') return t('在家用 Steam Deck 玩电脑游戏，或直接操作 Windows 桌面。','Play Windows games or control your desktop on Steam Deck over your home network.');
     if (action === 'start') return t('保留原来的设置和配对记录。启动后，就可以从掌机发起连接。','Start the host to connect with your saved settings and paired devices.');
     if (action === 'trust') return t('需要 Windows 授权核对这台电脑上的串流服务。','Windows needs your approval to verify this PC.');
     if (action === 'initialize') return t('只需一次授权，WinDeck 就能在本机安全管理设备。','Allow WinDeck to set up local device management once.');
@@ -127,7 +125,7 @@
     finally { polling = false; }
   }
   onMount(() => {
-    if (!appStore.inTauri) { problem=t('请在 Windows 版 WinDeck 中打开串流中心。','Open in WinDeck on Windows.'); return; }
+    if (!appStore.inTauri) { problem=t('请在 Windows 版 WinDeck 中打开串流。','Open in WinDeck on Windows.'); return; }
     let detach: undefined | (() => void);
     void getCurrentWebviewWindow().listen<Progress>('windeck://streaming-progress', ({payload}) => {
       if (disposed) return;
@@ -140,27 +138,28 @@
   });
 </script>
 
-<div class="stream mx-auto max-w-6xl" data-no-i18n data-qs-busy={waiting ? 'true' : undefined}>
-  <section class="hero">
-    <div class="intro">
-      <div class="brand"><Gamepad2 size={18}/>{t('家庭局域网','Home network')}</div>
-      <h2>{#if ready || active}<i class="dot"></i>{/if}{title}</h2>
-      <p>{info ? description(info) : t('让 Steam Deck 和电脑连接同一个家庭网络。','Connect your PC and Steam Deck to the same home network.')}</p>
-      {#if info?.host.installed && !info.host.apollo}
-        <div class="pc"><Laptop size={16}/>{t('电脑名称','PC name')} <strong>{info.access.hostName || info.host.computer}</strong></div>
+<div class="stream mx-auto {appStore.settings.uiMode === 'simple' ? 'max-w-5xl' : 'max-w-6xl'}" data-no-i18n data-qs-busy={waiting ? 'true' : undefined}>
+  {#if info || waiting}
+    <section class="summary" class:compact={!title} aria-label={t('串流','Streaming')}>
+      {#if info && title}
+        <div class="status">
+          <h2>{#if ready || active}<i class="dot"></i>{/if}{title}</h2>
+          <p>{description(info)}</p>
+          {#if info.host.installed && !info.host.apollo}
+            <div class="pc">{t('电脑名称','PC name')} <strong>{info.access.hostName || info.host.computer}</strong></div>
+          {/if}
+        </div>
       {/if}
       {#if waiting}
         <div class="waiting" role="status"><Loader2 class="animate-spin" size={17}/>{info ? phase : t('正在检测这台电脑…','Checking this PC…')}</div>
         {#if progress?.phase === 'downloading'}<progress aria-label={phase} max="100" value={percent}></progress>{/if}
       {:else if info}
         <button class="primary" onclick={() => ask(action)}>
-          {#if action === 'pair'}<Plus size={18}/>{:else if action === 'repair' || action === 'diagnose'}<Stethoscope size={18}/>{:else if action === 'enable' || action === 'start'}<Power size={17}/>{:else}<ShieldCheck size={17}/>{/if}
           {fallbackOnly ? t('查看检测结果','View diagnostics') : label[action]}
         </button>
       {/if}
-    </div>
-    <div class="art"><StreamingArt/></div>
-  </section>
+    </section>
+  {/if}
   {#if problem}
     <div class="flash warning" role="alert"><CircleAlert size={17}/><span>{problem}</span>
       <button disabled={waiting} onclick={() => run({kind:'inspect'})}>{t('重新检测','Recheck')}</button></div>
@@ -196,7 +195,6 @@
         {:else}
           {#each devices as device}
             <div class="row">
-              <span class="tile"><Gamepad2 size={19}/></span>
               <div class="grow"><strong>{device.name || 'Moonlight'}</strong><p>{device.enabled ? t('已授权','Authorized') : t('已停用','Disabled')}</p></div>
               <button disabled={waiting || s.session !== 'free'} onclick={() => ask('revoke',device.uuid,device.name)}>{label.revoke}</button>
             </div>
@@ -213,7 +211,7 @@
               <button disabled={waiting || s.session !== 'free'} onclick={() => ask('addDefaults')}>{label.addDefaults}</button></div>
           {/if}
           {#if !['viGem','virtualHid'].includes(pad)}
-            <div class="row"><Gamepad2 size={18}/><div class="grow"><strong>{t('掌机手柄','Gamepad support')}</strong>
+            <div class="row"><div class="grow"><strong>{t('掌机手柄','Gamepad support')}</strong>
               <p>{checks(s,t).at(-1)?.detail}</p></div>
               <button onclick={() => {advanced = true; void tick().then(() => document.getElementById('support-pad')?.scrollIntoView({block:'center'}));}}>{t('查看选项','Options')}</button>
             </div>
@@ -343,23 +341,22 @@
 <style>
   .stream { display:grid; gap:16px; color:var(--text-ink); font-size:14px; container-type:inline-size; }
   section,.flash { min-width:0; padding:20px 24px; background:var(--bg-panel); border:1px solid var(--line-border); border-radius:18px; box-shadow:var(--panel-highlight); }
-  .hero { position:relative; overflow:hidden; padding:clamp(24px,4cqi,52px); display:grid; grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); align-items:center; gap:20px; background:radial-gradient(ellipse at 90% 10%,#41ceb626,transparent 52%),linear-gradient(125deg,var(--bg-panel) 27%,var(--accent-soft)); }
-  .art { max-width:395px; width:100%; justify-self:center; }
-  .intro { display:grid; gap:14px; justify-items:start; }
-  .brand,.pc,.waiting,h3,.flash,button,.between,.actions,.row,summary { display:flex; align-items:center; gap:9px; }
-  .brand,.waiting { font-weight:600; color:var(--accent-main); }
-  h2 { font-size:clamp(24px,3.1cqi,35px); font-weight:700; line-height:1.3; letter-spacing:-.03em; }
+  .summary { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; }
+  .summary.compact { padding:0; background:none; border:0; box-shadow:none; }
+  .status { flex:1 1 24em; min-width:0; display:grid; gap:6px; }
+  .pc,.waiting,h3,.flash,button,.between,.actions,.row,summary { display:flex; align-items:center; gap:9px; }
+  .waiting { font-weight:600; color:var(--accent-main); }
+  h2 { font-size:19px; font-weight:650; line-height:1.4; }
   h3 { font-size:17px; font-weight:620; }
   h4 { font-weight:640; margin:22px 0 12px; padding-top:20px; border-top:1px solid var(--line-border); font-size:16px; }
   h4:first-child { margin-top:0; padding-top:0; border:0; }
   .pc,p { color:var(--text-muted); line-height:1.65; }
   p,.row strong,.pc,.flash { overflow-wrap:anywhere; }
   .pc { flex-wrap:wrap; font-size:13px; } strong { color:var(--text-ink); font-weight:600; }
-  .intro p { max-width:29em; font-size:15px; }
   button { background:var(--bg-panel-alt); color:var(--text-ink); border-radius:10px; padding:8px 13px; border:1px solid var(--line-border-strong); font-size:13px; font-weight:550; transition:background .14s; }
   button:hover:not(:disabled) { background:var(--accent-soft); border-color:var(--accent-main); }
   button:disabled { opacity:.48; }
-  button.primary { background:var(--glass-btn-pri); color:var(--accent-ink); border-color:transparent; box-shadow:var(--glass-btn-shadow); font-size:15px; padding:12px 20px; border-radius:13px; margin-top:6px; }
+  button.primary { background:var(--glass-btn-pri); color:var(--accent-ink); border-color:transparent; box-shadow:var(--glass-btn-shadow); font-size:14px; padding:10px 18px; }
   button.primary:hover:not(:disabled) { background:var(--glass-btn-pri); filter:brightness(1.08); }
   .link { color:var(--accent-main); padding:7px 5px; background:transparent; border-color:transparent; }
   .danger { color:var(--status-danger); }
@@ -372,8 +369,7 @@
   .row:last-child { padding-bottom:0; border:0; }
   .row p,.small { font-size:13px; }
   .grow,.flash span { flex:1; min-width:min(170px,100%); }
-  .tile,.count { background:var(--accent-soft); color:var(--accent-main); display:grid; place-items:center; border-radius:10px; width:36px; height:36px; }
-  .count { width:23px; height:23px; font-size:12px; }
+  .count { background:var(--accent-soft); color:var(--accent-main); display:grid; place-items:center; border-radius:10px; width:23px; height:23px; font-size:12px; }
   .flash { padding:12px 18px; color:var(--accent-main); flex-wrap:wrap; }
   .warning { color:var(--status-warn); }
   .empty { margin-top:12px; }
@@ -395,10 +391,9 @@
   .switch[aria-checked=true],.switch[aria-checked=true]:hover { background:var(--glass-btn-pri); justify-content:flex-end; }
   progress { width:min(100%,320px); height:7px; accent-color:var(--accent-main); }
   @container(max-width:650px) {
-    .hero { grid-template-columns:minmax(0,1fr); padding:24px; }
-    .art { grid-row:1; max-width:210px; }
-    .intro { justify-items:center; text-align:center; }
-    .pc { justify-content:center; }
+    .summary { align-items:stretch; flex-direction:column; }
+    .status { flex:none; }
+    button.primary { justify-content:center; }
     section { padding:16px; } .folds { padding:0 16px; }
     .check { grid-template-columns:18px 1fr; gap:2px 8px; }
     .check p { grid-column:2; }

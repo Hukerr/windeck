@@ -52,7 +52,14 @@ import type {
 } from '../types';
 
 // Older profiles can reference retired pages in history and favorites.
-const isCurrentPage = (item: FavoriteItem | HistoryItem) => MODULES.some(m => m.id === item.route);
+function currentPages<T extends FavoriteItem | HistoryItem>(items: T[]): T[] {
+  return items.filter(item => MODULES.some(m => m.id === item.route)).map(item => {
+    // Older snapshots store the previous streaming title and promotional copy.
+    if (item.route !== 'streaming') return item;
+    const { label, shortDesc } = getModuleMeta(item.route);
+    return 'desc' in item ? { ...item, label, desc: shortDesc } : { ...item, label };
+  });
+}
 
 export interface ToastItem {
   id: number;
@@ -253,7 +260,7 @@ class AppStore {
         const lbl = labelOverride || loc.feature?.title || loc.advanced?.label || meta.label;
         void api
           .recordHistory(route, tab, lbl)
-          .then((h) => (this.history = h.filter(isCurrentPage)))
+          .then((h) => (this.history = currentPages(h)))
           .catch(() => {});
       }
       if (route === 'audit') {
@@ -681,10 +688,10 @@ class AppStore {
       void applyAppLanguage(this.settings.language);
       this.overview = overview;
       this.elevation = elevation;
-      this.favorites = favorites.filter(isCurrentPage);
+      this.favorites = currentPages(favorites);
       this.dashboardLayout = this.normalizeLocalLayout(dashboardLayout);
       this.weatherIntro = weatherIntro && this.dashboardLayout.widgets.length === 0;
-      this.history = history.filter(isCurrentPage);
+      this.history = currentPages(history);
       this.externalTools = externalTools;
       this.syncCountdownTimer();
       if (pending) {

@@ -15,8 +15,8 @@ pub(super) const SERVICE: &str = "SunshineService";
 pub(super) const FIREWALL: &str = include_str!("firewall.ps1");
 pub(super) const UNTRUSTED: &str =
     "当前安装位置或服务与官方安装不一致。请在原安装程序或管理页面中处理，WinDeck 不会接管。";
-pub(super) const BUSY: &str = "电脑可能正在串流或有游戏尚未退出。请先在掌机里结束游戏，再重试。";
-pub(super) const UNSURE: &str = "暂时无法确认串流空闲，为保护游戏进度已停止这次操作。请稍后重试。";
+pub(super) const BUSY: &str = "请先在掌机上结束当前串流，再重试。";
+pub(super) const UNSURE: &str = "暂时无法确认串流是否已结束，本次操作已暂停。请稍后重试。";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]

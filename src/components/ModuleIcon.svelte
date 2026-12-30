@@ -1,7 +1,6 @@
 <script lang="ts">
   import {
     Clock,
-    Gamepad2,
     HardDrive,
     History,
     LayoutDashboard,
@@ -39,8 +38,6 @@
   <ServerCog {size} class={className} />
 {:else if route === 'network'}
   <Network {size} class={className} />
-{:else if route === 'streaming'}
-  <Gamepad2 {size} class={className} />
 {:else if route === 'display'}
   <MonitorSpeaker {size} class={className} />
 {:else if route === 'software'}
@@ -55,6 +52,6 @@
   <ShieldCheck {size} class={className} />
 {:else if route === 'audit'}
   <History {size} class={className} />
-{:else}
+{:else if route !== 'streaming'}
   <Settings {size} class={className} />
 {/if}

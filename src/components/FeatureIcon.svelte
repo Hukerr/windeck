@@ -13,7 +13,6 @@
     FileCode2,
     FileKey2,
     FolderSearch,
-    Gamepad2,
     Gauge,
     Globe,
     HardDrive,
@@ -86,8 +85,6 @@
   <Radio {size} class={className} />
 {:else if name === 'monitor'}
   <Monitor {size} class={className} />
-{:else if name === 'gamepad'}
-  <Gamepad2 {size} class={className} />
 {:else if name === 'smartphone'}
   <Smartphone {size} class={className} />
 {:else if name === 'bluetooth'}

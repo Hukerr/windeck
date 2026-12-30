@@ -95,7 +95,7 @@ impl Preferences {
     }
     pub fn defer(&mut self) {
         self.retry_after = now() + 900;
-        self.notice = "游戏结束、电脑空闲后再尝试更新。".into()
+        self.notice = "串流结束且电脑空闲后会再次尝试更新。".into()
     }
     pub fn attempted(&mut self) {
         self.attempted = self.latest.as_ref().map(|r| r.version.clone());

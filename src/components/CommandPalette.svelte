@@ -359,7 +359,7 @@
                 >
                   <FeatureIcon name={item.featureIcon} size={13.5} />
                 </div>
-              {:else}
+              {:else if !item.fromHub}
                 <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-panel">
                   {#if item.route}
                     <ModuleIcon route={item.route} size={14} class={active ? 'text-accent' : 'text-ink-subtle'} />
@@ -372,7 +372,7 @@
               {/if}
               <div class="min-w-0 flex-1">
                 <div class="truncate text-[13px] font-medium text-ink">{item.title}</div>
-                <div class="truncate text-[11.5px] text-ink-subtle">{item.subtitle}</div>
+                {#if item.subtitle}<div class="truncate text-[11.5px] text-ink-subtle">{item.subtitle}</div>{/if}
               </div>
               {#if item.badge}
                 <span class="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium bg-surface text-ink-subtle ring-1 ring-border">

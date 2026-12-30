@@ -37,10 +37,12 @@
       {#if feature || advanced}
         {@const entry = feature ?? advanced!}
         <div class="flex min-w-0 items-center gap-3">
-          <span class="wd-mac-badge flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-white"
-            style="background: {entry.iconBg};" aria-hidden="true">
-            <FeatureIcon name={entry.icon} size={17} />
-          </span>
+          {#if entry.icon}
+            <span class="wd-mac-badge flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-white"
+              style="background: {entry.iconBg};" aria-hidden="true">
+              <FeatureIcon name={entry.icon} size={17} />
+            </span>
+          {/if}
           <h1 class="text-[22px] leading-tight font-semibold tracking-tight text-ink">{favLabel}</h1>
         </div>
       {/if}
@@ -89,13 +91,15 @@
                         ? 'bg-accent-soft font-semibold text-ink'
                         : 'text-ink-muted hover:bg-panel-alt hover:text-ink'}"
                     >
-                      <span
-                        class="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-white"
-                        style="background: {item.iconBg};"
-                        aria-hidden="true"
-                      >
-                        <FeatureIcon name={item.icon} size={11} />
-                      </span>
+                      {#if item.icon}
+                        <span
+                          class="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-white"
+                          style="background: {item.iconBg};"
+                          aria-hidden="true"
+                        >
+                          <FeatureIcon name={item.icon} size={11} />
+                        </span>
+                      {/if}
                       <span class="truncate">{item.title}</span>
                     </button>
                   {/each}

@@ -121,7 +121,7 @@ export function checks(s: Snapshot, t: Translate) {
   if (!h.installed) return rows;
   add('Sunshine', h.executable && h.serviceOk && h.config, h.executable && h.serviceOk && h.config ? h.version :
     t('安装、服务或配置不完整，请用官方安装器修复。','Incomplete installation. Use the official installer to repair.'));
-  add(t('串流服务','Streaming service'), session === 'free' || session === 'busy', session === 'busy' ? t('有游戏或桌面会话，暂不操作。','A game or desktop session is open.') :
+  add(t('串流服务','Streaming service'), session === 'free' || session === 'busy', session === 'busy' ? t('串流尚未结束，已暂停维护。','Maintenance is on hold until streaming ends.') :
     session === 'free' ? t('可以接受连接','Accepting connections') : session === 'stopped' ? t('服务已停止','Stopped') : t('服务暂时没有响应，已暂停维护。','No response. Maintenance is on hold.'));
   add(t('自动发现','Auto-discovery'), h.discovery === 'ready', h.discovery === 'ready' ? t('服务已注册','Registered') :
     t('暂未确认自动发现，可在 LinDeck 手动添加电脑。','Discovery not confirmed. Add the PC manually in LinDeck.'));

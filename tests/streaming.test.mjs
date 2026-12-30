@@ -21,14 +21,21 @@ function snapshot() {
   };
 }
 
-test('Streaming Center is a searchable network page, also available in simple mode', () => {
+test('Streaming has a text-only entry in navigation and search, including simple mode', () => {
   const hub = getHubById('net');
   const entry = getHubAllFeatures(hub).filter(f => f.route === 'streaming');
   assert.equal(entry.length, 1);
   assert(!hub.sections.find(section => section.items.includes(entry[0])).collapsibleInSimple);
   assert.equal(resolveFeatureLocation('streaming', null).hub?.id, 'net');
   assert.equal(MODULES.filter(m => m.id === 'streaming').length, 1);
+  const module = MODULES.find(m => m.id === 'streaming');
+  assert.equal(entry[0].title, '串流');
+  assert.equal(module.label, entry[0].title);
+  assert.equal(entry[0].desc, '');
+  assert.equal(module.shortDesc, '');
+  assert.equal(entry[0].icon, undefined);
   assert(entry[0].keywords.includes('LinDeck'));
+  assert.doesNotMatch([...entry[0].keywords, ...module.keywords].join(' '), /游戏|\bgames?\b/i);
 });
 
 test('Fresh host, startup, installation conflicts and private network boundaries', () => {

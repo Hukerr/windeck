@@ -296,11 +296,11 @@ fn maintain(app: &AppHandle, op: Op, h: Host, background: bool) -> Result<(Host,
         }
     }
     let msg = match op {
-        Op::ViGem | Op::VirtualHid => "请在游戏结束后停止并重新启动串流服务，以便加载手柄驱动。",
+        Op::ViGem | Op::VirtualHid => "请在串流结束后重启串流服务，以便加载手柄驱动。",
         Op::Upgrade => "已升级 Sunshine 并保留原来的启动方式。",
         Op::Stop => "串流服务已关闭。",
         Op::Automatic => "已设置随 Windows 启动。",
-        Op::Manual => "已关闭随 Windows 启动，当前游戏不受影响。",
+        Op::Manual => "已关闭随 Windows 启动，当前串流不受影响。",
         _ => "",
     };
     Ok((after, msg.into()))

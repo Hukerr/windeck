@@ -1026,13 +1026,15 @@
                 >
                   {#if w.size === 'sm'}
                     <div class="flex w-full items-center justify-between">
-                      <span
-                        class="wd-mac-badge flex h-9 w-9 items-center justify-center rounded-[11px]"
-                        style="background:{pal.grad};color:{pal.ink};"
-                      >
-                        <ModuleIcon route={meta.route} size={16} />
-                      </span>
-                      <ArrowRight size={13.5} class="text-ink-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-accent" />
+                      {#if meta.route !== 'streaming'}
+                        <span
+                          class="wd-mac-badge flex h-9 w-9 items-center justify-center rounded-[11px]"
+                          style="background:{pal.grad};color:{pal.ink};"
+                        >
+                          <ModuleIcon route={meta.route} size={16} />
+                        </span>
+                      {/if}
+                      <ArrowRight size={13.5} class="ml-auto text-ink-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-accent" />
                     </div>
                     <div class="min-w-0">
                       <div class="truncate text-[13px] font-semibold text-ink group-hover:text-accent transition-colors">
@@ -1044,12 +1046,14 @@
                     </div>
                   {:else}
                     <div class="flex min-w-0 flex-1 items-center gap-3">
-                      <span
-                        class="wd-mac-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"
-                        style="background:{pal.grad};color:{pal.ink};"
-                      >
-                        <ModuleIcon route={meta.route} size={16} />
-                      </span>
+                      {#if meta.route !== 'streaming'}
+                        <span
+                          class="wd-mac-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"
+                          style="background:{pal.grad};color:{pal.ink};"
+                        >
+                          <ModuleIcon route={meta.route} size={16} />
+                        </span>
+                      {/if}
                       <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-2">
                           <span class="truncate text-[13px] font-semibold text-ink group-hover:text-accent transition-colors">

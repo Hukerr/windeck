@@ -505,13 +505,15 @@
               }}
               class="group flex min-w-0 items-center gap-4 px-5 py-4 transition-colors hover:bg-panel-alt/65 cursor-pointer outline-none focus-visible:bg-panel-alt/75"
             >
-              <span
-                class="wd-mac-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-white"
-                style="background: {item.iconBg};"
-                aria-hidden="true"
-              >
-                <FeatureIcon name={item.icon} size={17} />
-              </span>
+              {#if item.icon}
+                <span
+                  class="wd-mac-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-white"
+                  style="background: {item.iconBg};"
+                  aria-hidden="true"
+                >
+                  <FeatureIcon name={item.icon} size={17} />
+                </span>
+              {/if}
 
               <div class="min-w-0 flex-1 space-y-0.5">
                 <div class="flex flex-wrap items-center gap-1.5">
@@ -528,9 +530,11 @@
                     </span>
                   {/if}
                 </div>
-                <p class="text-pretty text-[12px] text-ink-subtle" title={item.desc}>
-                  {item.desc}
-                </p>
+                {#if item.desc}
+                  <p class="text-pretty text-[12px] text-ink-subtle" title={item.desc}>
+                    {item.desc}
+                  </p>
+                {/if}
               </div>
 
               <div class="flex shrink-0 items-center gap-2.5">

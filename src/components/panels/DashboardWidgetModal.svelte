@@ -766,9 +766,11 @@
                         : 'border-border bg-panel-alt/55 hover:border-border-strong hover:bg-panel'}"
                     >
                       <div class="flex min-w-0 items-center gap-2.5">
-                        <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-panel text-ink-muted border border-border">
-                          <ModuleIcon route={m.id} size={13.5} />
-                        </span>
+                        {#if m.id !== 'streaming'}
+                          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-panel text-ink-muted border border-border">
+                            <ModuleIcon route={m.id} size={13.5} />
+                          </span>
+                        {/if}
                         <div class="min-w-0">
                           <div class="truncate text-[12px] font-medium text-ink">{m.label}</div>
                           <div class="truncate text-[10.5px] text-ink-subtle">{m.shortDesc}</div>

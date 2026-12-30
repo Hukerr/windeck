@@ -17,7 +17,6 @@ export type FeatureIconId =
   | 'file-code'
   | 'plug'
   | 'radio'
-  | 'gamepad'
   | 'monitor'
   | 'bluetooth'
   | 'smartphone'
@@ -67,8 +66,8 @@ export interface HubFeatureItem {
   tabAliases?: string[];
   title: string;
   desc: string;
-  icon: FeatureIconId;
-  iconBg: string;
+  icon?: FeatureIconId;
+  iconBg?: string;
   badge?: string;
   inlineToggle?: InlineToggleKind;
   expertOnly?: boolean;
@@ -264,11 +263,9 @@ export const PRIMARY_HUBS: HubDefinition[] = [
             id: 'feat:streaming',
             route: 'streaming',
             tab: null,
-            title: '串流中心',
-            desc: '在 Steam Deck 上玩电脑游戏，或使用 Windows 桌面',
-            icon: 'gamepad',
-            iconBg: 'linear-gradient(160deg, #32bcb1, #2376e4)',
-            keywords: ['串流', '掌机', '电脑游戏', '配对', 'Steam Deck', 'steamdeck', 'LinDeck', 'sunshine', 'moonlight', 'streaming'],
+            title: '串流',
+            desc: '',
+            keywords: ['串流', '掌机', '桌面', '配对', 'Steam Deck', 'steamdeck', 'LinDeck', 'sunshine', 'moonlight', 'streaming'],
           },
         ],
       },
