@@ -76,6 +76,8 @@ async (action, scanRoot) => {
     await report({action, version:document.body.innerText.match(/v\d+\.\d+\.\d+/)?.[0],
       isSettings:!!$('button[aria-label="自动更新"]'), scan:!!window.scanFinished,
       interval:interval()?.value, choices:interval() && [...interval().options].map(o => Number(o.value)),
+      sdkVisible:/\bSDK\b|sdkInterval|sdk-plan/i.test($('main')?.innerText ?? ''),
+      sdkFields:Object.keys(await call('quietshift_status')).filter(k => /sdk/i.test(k)),
       dns:!!$('main')?.innerText.includes('DNS 延迟'),
       draft:!!$('main [data-qs-busy]'),
       loaded:$('main')?.dataset.ready, scroll:$('main')?.scrollTop,

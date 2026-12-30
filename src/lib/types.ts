@@ -185,6 +185,7 @@ export type RouteId =
   | 'schedule'
   | 'services'
   | 'network'
+  | 'streaming'
   | 'display'
   | 'software'
   | 'security'

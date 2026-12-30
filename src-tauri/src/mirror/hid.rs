@@ -1,4 +1,8 @@
 //! HID over GATT. No global keyboard/mouse hook, clipboard or broadcast input.
+mod link;
+mod reconnect;
+use reconnect::{Progress, Reconnect};
+
 use super::{map::MAP, Result};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -13,8 +17,7 @@ use windows::{
     core::{Result as WinResult, HSTRING},
     Devices::{
         Bluetooth::{
-            BluetoothAdapter, BluetoothError, BluetoothLEDevice, BluetoothUuidHelper,
-            GenericAttributeProfile::*,
+            BluetoothAdapter, BluetoothError, BluetoothUuidHelper, GenericAttributeProfile::*,
         },
         Radios::RadioState,
     },
@@ -161,6 +164,7 @@ struct Peripheral {
     reports: Vec<GattLocalCharacteristic>,
     suspended: Arc<AtomicBool>,
     boot: Arc<AtomicBool>,
+    changed: Arc<AtomicBool>,
 }
 impl Drop for Peripheral {
     fn drop(&mut self) {
@@ -189,6 +193,7 @@ impl Peripheral {
         )?;
         control_point(&pm, true, boot.clone())?;
         let mut reports = Vec::new();
+        let changed = Arc::new(AtomicBool::new(false));
         for (i, size) in [4, 13, 2, 8].into_iter().enumerate() {
             // A read by a different central can only return a neutral report.
             let ch = characteristic(
@@ -204,6 +209,16 @@ impl Peripheral {
                 .CreateDescriptorAsync(BluetoothUuidHelper::FromShortId(0x2908)?, &reference)?
                 .get()?;
             ensure(desc.Error()? == BluetoothError::Success)?;
+            // Some hosts subscribe to each report in a separate step. Wake the
+            // worker immediately and invalidate consent even on a fast reconnect.
+            let dirty = changed.clone();
+            ch.SubscribedClientsChanged(&TypedEventHandler::<
+                GattLocalCharacteristic,
+                windows::core::IInspectable,
+            >::new(move |_, _| {
+                dirty.store(true, Ordering::Release);
+                Ok(())
+            }))?;
             reports.push(ch);
         }
         Ok(Self {
@@ -211,6 +226,7 @@ impl Peripheral {
             reports,
             suspended,
             boot,
+            changed,
         })
     }
     fn advertise(&self) -> WinResult<()> {
@@ -260,50 +276,37 @@ impl Peripheral {
         }
         result
     }
-    fn target(&self) -> WinResult<Peer> {
+    fn target(&self, hints: &mut link::Hints) -> WinResult<Peer> {
+        // An advertisement describes discovery, not the state of existing
+        // encrypted input sessions. Inspect the live subscribers first.
         use GattServiceProviderAdvertisementStatus as State;
+        let mut peer = Peer::default();
+        for (i, ch) in self.reports.iter().enumerate() {
+            let clients = ch.SubscribedClients()?;
+            for idx in 0..clients.Size()? {
+                let session = clients.GetAt(idx)?.Session()?;
+                if session.SessionStatus()? != GattSessionStatus::Active {
+                    continue;
+                }
+                if let Err(reason) = peer.add(session.DeviceId()?.Id()?, i) {
+                    return Ok(Peer::new(reason));
+                }
+            }
+        }
+        if peer.mask != 0 {
+            *hints = link::Hints::default();
+            if self.suspended.load(Ordering::Acquire) || self.boot.load(Ordering::Acquire) {
+                return Ok(Peer::new("suspended"));
+            }
+            return Ok(peer.identify(link::subscriber_name));
+        }
         if !matches!(
             self.provider.AdvertisementStatus()?,
             State::Started | State::StartedWithoutAllAdvertisementData
         ) {
             return Ok(Peer::new("starting"));
         }
-        if self.suspended.load(Ordering::Acquire) || self.boot.load(Ordering::Acquire) {
-            return Ok(Peer::new("suspended"));
-        }
-        let mut peer = Peer::new("pairing");
-        for (i, ch) in self.reports.iter().enumerate() {
-            for c in ch.SubscribedClients()? {
-                let s = c.Session()?;
-                if s.SessionStatus()? != GattSessionStatus::Active {
-                    continue;
-                }
-                let id = s.DeviceId()?.Id()?;
-                if !peer.id.is_empty() && id != peer.id {
-                    return Ok(Peer::new("multiple"));
-                }
-                peer.id = id;
-                peer.mask |= 1 << i;
-            }
-        }
-        if !peer.id.is_empty() {
-            let resolve = || -> WinResult<String> {
-                let d = BluetoothLEDevice::FromIdAsync(&peer.id)?.get()?;
-                let info = d.DeviceInformation()?;
-                ensure(info.Pairing()?.IsPaired()?)?;
-                let name = info.Name()?.to_string_lossy();
-                Ok(name.chars().filter(|c| !c.is_control()).take(64).collect())
-            };
-            let Ok(name) = resolve() else {
-                return Ok(Peer::new("pairing"));
-            };
-            if name.trim().is_empty() {
-                return Ok(Peer::new("unknown"));
-            }
-            peer.name = name;
-            peer.phase = "paired";
-        }
-        Ok(peer)
+        Ok(Peer::new(hints.current()))
     }
     fn send(&self, id: &HSTRING, report: &Report) -> WinResult<()> {
         let ch = &self.reports[report.id - 1];
@@ -411,6 +414,30 @@ struct Peer {
     mask: u8,
 }
 impl Peer {
+    fn add(&mut self, id: HSTRING, index: usize) -> Result<()> {
+        if id.is_empty() {
+            return Err("verifyFailed");
+        }
+        if !self.id.is_empty() && id != self.id {
+            return Err("multiple");
+        }
+        self.id = id;
+        self.mask |= 1 << index;
+        Ok(())
+    }
+    fn identify(mut self, resolve: impl FnOnce(&HSTRING) -> Result<String>) -> Self {
+        if self.mask == 0 || self.id.is_empty() {
+            return Self::new("verifyFailed");
+        }
+        match resolve(&self.id) {
+            Ok(name) => {
+                self.phase = "paired";
+                self.name = name;
+                self
+            }
+            Err(phase) => Self::new(phase),
+        }
+    }
     fn new(phase: &'static str) -> Self {
         Self {
             phase,
@@ -425,6 +452,11 @@ pub struct Status {
     pub mask: u8,
     pub epoch: u32,
     pub armed: bool,
+    phones: Vec<link::Phone>,
+    reconnect: Progress,
+    seconds: u8,
+    #[serde(skip)]
+    requested: Option<link::Phone>,
 }
 impl Status {
     pub fn new(phase: &'static str) -> Self {
@@ -434,6 +466,10 @@ impl Status {
             mask: 0,
             epoch: 0,
             armed: false,
+            phones: Vec::new(),
+            reconnect: Progress::Idle,
+            seconds: 0,
+            requested: None,
         }
     }
     fn disarm(&mut self) {
@@ -489,6 +525,53 @@ impl Control {
     pub fn status(&self) -> Status {
         self.status.lock().clone()
     }
+    pub fn connect_paired(&self, key: &str) -> Result<()> {
+        let mut s = self.status.lock();
+        if s.armed
+            || s.mask != 0
+            || s.reconnect.pending()
+            || !matches!(s.phase, "classicConnected" | "bonded" | "leConnected")
+        {
+            return Err("notReady");
+        }
+        let phone = s
+            .phones
+            .iter()
+            .find(|p| p.key == key)
+            .cloned()
+            .ok_or("stalePhone")?;
+        s.disarm();
+        s.requested = Some(phone);
+        s.reconnect = Progress::Connecting;
+        s.seconds = reconnect::LIMIT.as_secs() as u8;
+        Ok(())
+    }
+    pub fn rebroadcast(&self) -> Result<()> {
+        let mut s = self.status.lock();
+        if s.armed
+            || !matches!(
+                s.phase,
+                "pairing"
+                    | "classicConnected"
+                    | "leConnected"
+                    | "bonded"
+                    | "verifyFailed"
+                    | "unverified"
+                    | "unknown"
+                    | "suspended"
+                    | "different"
+            )
+        {
+            return Err("notReady");
+        }
+        s.disarm();
+        s.requested = None;
+        s.reconnect = Progress::Idle;
+        s.phones.clear();
+        s.seconds = 0;
+        s.phase = "rebroadcasting";
+        Ok(())
+    }
     pub fn arm(&self, epoch: u32) -> Result<()> {
         let mut s = self.status.lock();
         if s.phase != "paired" || s.epoch != epoch || s.mask == 0 {
@@ -536,13 +619,34 @@ fn run(
     if check != "supported" {
         return Err(check);
     }
+    while !stop.load(Ordering::Acquire) {
+        if !serve(&rx, status, stop, &allowed)? {
+            break;
+        }
+        // StopAdvertising can leave the provider reporting Started. Drop
+        // the old provider on its worker and publish the identical service
+        // after Windows releases it. Never unpair or reset the adapter.
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+fn serve(
+    rx: &mpsc::Receiver<Pending>,
+    status: &Mutex<Status>,
+    stop: &AtomicBool,
+    allowed: &impl Fn() -> bool,
+) -> Result<bool> {
     let hid = Peripheral::create().map_err(|_| "bleService")?;
     if stop.load(Ordering::Acquire) {
-        return Ok(());
+        return Ok(false);
     }
     hid.start(stop)?;
+    status.lock().phase = "starting";
     let mut interrupted = None;
     let mut peer = Peer::default();
+    let mut hints = link::Hints::default();
+    let mut reconnect = Reconnect::default();
     let mut deadline = Instant::now();
     let mut held: [Option<Report>; 4] = Default::default();
     let mut epoch = 0;
@@ -555,10 +659,28 @@ fn run(
     };
     let result = loop {
         if stop.load(Ordering::Acquire) {
-            break Ok(());
+            break Ok(false);
         }
-        if Instant::now() >= deadline {
-            let next = hid.target().unwrap_or_else(|_| Peer::new("starting"));
+        let request = {
+            let mut s = status.lock();
+            if s.phase == "rebroadcasting" {
+                break Ok(true);
+            }
+            s.requested.take()
+        };
+        if let Some(phone) = request {
+            reconnect.start(phone);
+            deadline = Instant::now();
+        }
+        let changed = hid.changed.swap(false, Ordering::AcqRel);
+        if changed || Instant::now() >= deadline {
+            let mut next = hid
+                .target(&mut hints)
+                .unwrap_or_else(|_| Peer::new("starting"));
+            if stop.load(Ordering::Acquire) || status.lock().phase == "rebroadcasting" {
+                continue;
+            }
+            reconnect.tick(&mut next);
             if next.phase == "starting" {
                 // Stop forwarding immediately. Give the radio a short chance to recover.
                 if interrupted.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3)
@@ -568,8 +690,14 @@ fn run(
             } else {
                 interrupted = None;
             }
-            if next != peer {
-                let mut s = status.lock();
+            let mut s = status.lock();
+            if s.phase == "rebroadcasting" || s.requested.is_some() {
+                continue;
+            }
+            s.phones.clone_from(&hints.phones);
+            s.reconnect = reconnect.progress;
+            s.seconds = reconnect.seconds_left();
+            if changed || next != peer {
                 s.disarm();
                 s.phase = next.phase;
                 s.name = next.name.clone();
@@ -579,7 +707,11 @@ fn run(
                 peer = next;
             }
             deadline = Instant::now()
-                + Duration::from_millis(if interrupted.is_some() { 100 } else { 750 });
+                + Duration::from_millis(if interrupted.is_some() || reconnect.progress.pending() {
+                    100
+                } else {
+                    750
+                });
         }
         let mut s = status.lock();
         if s.armed && !allowed() {
@@ -595,13 +727,16 @@ fn run(
         let msg = match rx.recv_timeout(Duration::from_millis(25)) {
             Ok(msg) => msg,
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(_) => break Ok(()),
+            Err(_) => break Ok(false),
         };
         let active = status.lock().clone();
         if !active.armed || msg.epoch != active.epoch || msg.epoch != epoch {
             continue;
         }
-        if !allowed() || msg.created.elapsed() > Duration::from_millis(350) {
+        if hid.changed.load(Ordering::Acquire)
+            || !allowed()
+            || msg.created.elapsed() > Duration::from_millis(350)
+        {
             status.lock().disarm();
             continue;
         }
@@ -676,6 +811,86 @@ mod tests {
         );
     }
     #[test]
+    fn subscribers_require_one_verified_endpoint() {
+        let mut p = Peer::default();
+        assert_eq!(p.add(HSTRING::new(), 0), Err("verifyFailed"));
+        p.add(HSTRING::from("one"), 0).unwrap();
+        p.add(HSTRING::from("one"), 1).unwrap();
+        assert_eq!(p.add(HSTRING::from("two"), 2), Err("multiple"));
+        let active = p.identify(|_| Ok("test phone".to_string()));
+        assert_eq!((active.phase, active.mask), ("paired", 3));
+        for phase in ["verifyFailed", "unverified", "unknown"] {
+            let mut phone = Peer::default();
+            phone.add(HSTRING::from("one"), 1).unwrap();
+            let rejected = phone.identify(|_| Err(phase));
+            assert_eq!(rejected.phase, phase);
+            assert_eq!(rejected.mask, 0);
+            assert!(rejected.id.is_empty());
+        }
+    }
+    #[test]
+    fn hints_cannot_grant_input_and_refresh_invalidates_consent() {
+        let (tx, _rx) = mpsc::sync_channel(2);
+        let c = Control {
+            tx,
+            status: Arc::new(Mutex::new(Status::new("classicConnected"))),
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        for phase in [
+            "pairing",
+            "classicConnected",
+            "leConnected",
+            "bonded",
+            "verifyFailed",
+            "unverified",
+            "unknown",
+            "suspended",
+        ] {
+            c.status.lock().phase = phase;
+            let epoch = c.status().epoch;
+            assert!(c.arm(epoch).is_err());
+            c.rebroadcast().unwrap();
+            assert_eq!(c.status().phase, "rebroadcasting");
+            assert_ne!(c.status().epoch, epoch);
+            assert!(c.rebroadcast().is_err());
+            assert!(c.input(epoch, Input::Home { down: true }).is_err());
+        }
+        c.status.lock().phase = "paired";
+        assert!(c.rebroadcast().is_err());
+    }
+    #[test]
+    fn reconnect_is_explicit_one_shot_and_cannot_arm_input() {
+        let (tx, _rx) = mpsc::sync_channel(2);
+        let mut status = Status::new("classicConnected");
+        status.phones.push(link::Phone {
+            id: "private-id".into(),
+            key: "one".into(),
+            name: "iPhone".into(),
+        });
+        let c = Control {
+            tx,
+            status: Arc::new(Mutex::new(status)),
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        assert!(c.status().requested.is_none());
+        assert_eq!(c.connect_paired("private-id"), Err("stalePhone"));
+        c.connect_paired("one").unwrap();
+        assert_eq!(c.status().reconnect, Progress::Connecting);
+        assert!(c.connect_paired("one").is_err());
+        assert!(!serde_json::to_string(&c.status())
+            .unwrap()
+            .contains("private-id"));
+        let epoch = c.status().epoch;
+        assert!(c.arm(epoch).is_err());
+        c.status.lock().reconnect = Progress::Linked;
+        assert!(c.arm(epoch).is_err());
+        assert!(c.input(epoch, Input::Home { down: true }).is_err());
+        c.rebroadcast().unwrap();
+        assert!(c.status().requested.is_none());
+        assert!(c.connect_paired("one").is_err());
+    }
+
+    #[test]
     fn arm_is_bound_to_the_current_peer_and_capabilities() {
         let (tx, rx) = mpsc::sync_channel(2);
         let c = Control {
@@ -729,18 +944,63 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(25));
         };
-        eprintln!("ready in {:?}: {phase}", start.elapsed());
-        assert!(matches!(
-            phase,
-            "pairing" | "paired" | "multiple" | "unknown"
-        ));
+        let snapshot = control.status();
+        let viewer = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(viewer["reconnect"], "idle");
+        assert!(snapshot.requested.is_none());
+        for phone in &snapshot.phones {
+            assert!(!viewer.to_string().contains(&phone.id.to_string_lossy()));
+        }
+        let choices = viewer["phones"].as_array().unwrap();
+        assert!(choices
+            .iter()
+            .all(|c| c["key"].as_str().is_some_and(|s| s.len() == 32)
+                && c["name"].as_str().is_some_and(|n| !n.trim().is_empty())));
+        eprintln!(
+            "ready in {:?}: {phase}, {} choices, no outgoing request",
+            start.elapsed(),
+            choices.len()
+        );
+        let waiting = |phase| {
+            matches!(
+                phase,
+                "pairing" | "bonded" | "classicConnected" | "leConnected"
+            )
+        };
+        if waiting(phase) {
+            control.rebroadcast().unwrap();
+            let since = Instant::now();
+            loop {
+                let next = control.status();
+                assert!(!next.armed);
+                if !matches!(next.phase, "rebroadcasting" | "starting") {
+                    assert!(
+                        waiting(next.phase) || next.phase == "paired",
+                        "rebroadcast failed: {}",
+                        next.phase
+                    );
+                    eprintln!("rebroadcast in {:?}: {}", since.elapsed(), next.phase);
+                    break;
+                }
+                assert!(since.elapsed() < Duration::from_secs(8));
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        } else {
+            assert!(matches!(
+                phase,
+                "paired" | "multiple" | "unknown" | "unverified" | "verifyFailed"
+            ));
+        }
         std::thread::sleep(Duration::from_millis(900));
         let s = control.status();
         assert!(!s.armed);
-        assert!(matches!(
-            s.phase,
-            "pairing" | "paired" | "multiple" | "unknown"
-        ));
+        assert!(
+            waiting(s.phase)
+                || matches!(
+                    s.phase,
+                    "paired" | "multiple" | "unknown" | "unverified" | "verifyFailed"
+                )
+        );
         drop(control);
     }
 

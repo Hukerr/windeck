@@ -1,4 +1,5 @@
 import type { RouteId } from './types';
+import { hasMirrorReceiver } from './mirror-build.ts';
 
 export type PrimaryHubId = 'desktop' | 'net' | 'devices' | 'perf' | 'apps' | 'tools';
 
@@ -16,6 +17,7 @@ export type FeatureIconId =
   | 'file-code'
   | 'plug'
   | 'radio'
+  | 'gamepad'
   | 'monitor'
   | 'bluetooth'
   | 'smartphone'
@@ -213,7 +215,7 @@ export const PRIMARY_HUBS: HubDefinition[] = [
     gradient: 'linear-gradient(180deg, #4cd964 0%, #249b41 100%)',
     icon: 'wifi',
     keywords: ['网络', '流量', '梯子', '代理', 'ip', '测速', 'ping', 'wifi', '密码', 'dns', '断网', 'hosts', '端口', 'network'],
-    prefetchRoutes: ['network'],
+    prefetchRoutes: ['network', 'streaming'],
     sections: [
       {
         id: 'net-monitor',
@@ -251,6 +253,22 @@ export const PRIMARY_HUBS: HubDefinition[] = [
             icon: 'terminal',
             iconBg: 'linear-gradient(180deg, #64748b 0%, #1e293b 100%)',
             keywords: ['codex', 'openai', 'chatgpt', 'connect failed', 'connect field', 'websocket', '重试', '断联', '梯子', '代理', '掉线', '重连', 'tun'],
+          },
+        ],
+      },
+      {
+        id: 'net-streaming',
+        title: '家庭局域网',
+        items: [
+          {
+            id: 'feat:streaming',
+            route: 'streaming',
+            tab: null,
+            title: '串流中心',
+            desc: '在 Steam Deck 上玩电脑游戏，或使用 Windows 桌面',
+            icon: 'gamepad',
+            iconBg: 'linear-gradient(160deg, #32bcb1, #2376e4)',
+            keywords: ['串流', '掌机', '电脑游戏', '配对', 'Steam Deck', 'steamdeck', 'LinDeck', 'sunshine', 'moonlight', 'streaming'],
           },
         ],
       },
@@ -349,7 +367,7 @@ export const PRIMARY_HUBS: HubDefinition[] = [
     shortDesc: '多屏布局与亮度、单应用音频切换、蓝牙 / 2.4G 外设电量与屏幕键盘自检',
     gradient: 'linear-gradient(180deg, #64d2ff 0%, #2563eb 100%)',
     icon: 'monitor',
-    keywords: ['显示', '屏幕', '多屏', '亮度', '声音', '耳机', '音箱', '蓝牙', '2.4g', '外设', '电量', '键盘', '坏点', 'display', 'iPhone', 'airplay', '投屏', '手机镜像'],
+    keywords: ['显示', '屏幕', '多屏', '亮度', '声音', '耳机', '音箱', '蓝牙', '2.4g', '外设', '电量', '键盘', '坏点', 'display', ...(hasMirrorReceiver ? ['iPhone', 'airplay', '投屏', '手机镜像'] : [])],
     prefetchRoutes: ['display'],
     sections: [
       {
@@ -367,7 +385,7 @@ export const PRIMARY_HUBS: HubDefinition[] = [
             badge: '常用',
             keywords: ['多屏', '分辨率', '刷新率', '亮度', 'ddc', '声音', '切耳机', '切音箱', '单应用音量', '没声音', 'hdr', '夜间模式'],
           },
-          {
+          ...(hasMirrorReceiver ? [{
             id: 'feat:phone-mirror',
             route: 'display',
             tab: 'mirror',
@@ -377,7 +395,7 @@ export const PRIMARY_HUBS: HubDefinition[] = [
             iconBg: 'linear-gradient(160deg, #48c6dd, #2465cc)',
             badge: '体验版',
             keywords: ['iphone', '手机', '镜像', '苹果', '投屏', 'airplay', '反控', '蓝牙', '键鼠', 'mirror'],
-          },
+          } satisfies HubFeatureItem] : []),
         ],
       },
       {

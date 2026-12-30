@@ -1,6 +1,7 @@
 pub mod core;
 pub mod elevation;
 mod mijia;
+mod streaming;
 #[cfg(windows)]
 mod mirror;
 mod quietshift;
@@ -2104,6 +2105,7 @@ fn activate(
     };
 
     app.manage(state);
+    streaming::activate(app);
     quietshift::changed(app);
     let handles = tray::setup_tray(app)?;
     *app.state::<AppState>().tray.lock() = Some(handles);
@@ -2275,6 +2277,7 @@ pub fn run() {
         quietshift::quietshift_status,
         quietshift::quietshift_choose,
         mijia::mijia,
+        streaming::streaming,
         #[cfg(windows)]
         mirror::mirror_action,
         #[cfg(windows)]

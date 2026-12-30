@@ -18,7 +18,9 @@ const write = (file, data) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0
 function init() {
   const root = fs.mkdtempSync(path.join(temp, 'windeck-qs-'));
   const pair = generateKeyPairSync('ed25519');
-  const cfg = { ...require('../quietshift.auto.json'), id, repository: null,
+  // The production config is never edited. Only the compiled-in lab and
+  // its copy of the bridge receive an accelerated developer interval.
+  const cfg = { ...require('../quietshift.auto.json'), id, repository: null, sdkInterval: '5s',
     url: 'https://example.invalid/latest.qsu', publicKey: pair.publicKey.export({format:'pem', type:'spki'}) };
   write(path.join(root,'acceptance.pem'), pair.privateKey.export({format:'pem', type:'pkcs8'}));
   for (const dir of ['lab','next']) {
@@ -39,7 +41,7 @@ async function until(get, timeout = 20000) {
   throw Error('Timed out waiting for ' + get.toString().slice(0,100));
 }
 
-async function exercise(root) {
+async function exercise(root, sdk = false) {
   assert.equal(path.dirname(root), temp);
   assert.match(path.basename(root), /^windeck-qs-[\w-]+$/);
   const lab = path.join(root, 'lab');
@@ -84,6 +86,10 @@ async function exercise(root) {
     return data;
   }
   try {
+    if (sdk) {
+      const { exerciseSDK } = require('./quietshift-sdk-desktop.cjs');
+      return await exerciseSDK({root, lab, next, cache, feed, config, launch, send, logs, until});
+    }
     launch();
     await until(() => logs().includes(' healthy pid='));
     const before = await send('inspect');
@@ -139,7 +145,7 @@ async function exercise(root) {
 assert.equal(process.platform,'win32');
 assert.ok(!process.env.QUIETSHIFT_SIGNING_KEY,'Run outside a signing environment');
 if (process.argv[2] === 'init') init();
-else if (process.argv[2] === 'exercise') exercise(fs.realpathSync.native(process.argv[3])).catch(error => {
+else if (['exercise','sdk'].includes(process.argv[2])) exercise(fs.realpathSync.native(process.argv[3]), process.argv[2] === 'sdk').catch(error => {
   console.error(error); process.exitCode = 1;
 });
-else throw Error('Usage: node tests/quietshift-acceptance.cjs init | exercise <test directory>');
+else throw Error('Usage: node tests/quietshift-acceptance.cjs init | exercise <test directory> | sdk <test directory>');

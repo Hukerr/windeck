@@ -1,7 +1,7 @@
 #Requires -Version 7.3
 <#
 .SYNOPSIS
-Checks the final WinDeck installer, its embedded application and the portable EXE.
+Checks the installer, its embedded application, the QuietShift bridge and the portable EXE.
 .DESCRIPTION
 Run on a protected Windows host. No candidate is executed. Defender may quarantine
 files. Only use release staging copies. A scan is evidence for this engine and
@@ -77,6 +77,21 @@ function Assert-WinDeckVersion($Info, [string]$Expected) {
     }
 }
 
+function Assert-BridgeFiles([string]$Folder, [Collections.IDictionary]$Expected) {
+    $files = @(Get-ChildItem -LiteralPath $Folder -Recurse -Force)
+    $count = 0
+    foreach ($item in $files) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked QuietShift file.' }
+        if ($item.PSIsContainer) { continue }
+        $name = [IO.Path]::GetRelativePath($Folder,$item.FullName).Replace('\','/')
+        if (!$Expected.Contains($name) -or (Get-FileHash -LiteralPath $item.FullName).Hash -ne $Expected[$name]) {
+            throw "Unexpected or changed QuietShift file $name."
+        }
+        $count++
+    }
+    if ($count -ne $Expected.Count) { throw 'Incomplete QuietShift installation.' }
+}
+
 function Test-WinDeckRelease {
     if ($ProjectSigned -and ($RequireSigned -or $Receipt)) {
         throw 'Project signing cannot issue a SignPath or CI receipt.'
@@ -119,7 +134,7 @@ function Test-WinDeckRelease {
             $path = Join-Path $temp $name
             if ($name -eq 'windeck.exe') {
                 # Never start the installer to obtain the payload.
-                & $sevenZip x -y "-o$temp" (Join-Path $temp $setup) windeck.exe | Out-Host
+                & $sevenZip x -y "-o$temp" (Join-Path $temp $setup) windeck.exe 'qs-bridge\*' | Out-Host
                 if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $path -PathType Leaf)) {
                     throw 'Unable to extract windeck.exe. Check the installer and Protection history.'
                 }
@@ -150,6 +165,20 @@ function Test-WinDeckRelease {
             Assert-NoDefenderEvents $start $temp
             Assert-DefenderScan $code $output $path $hashes[$name]
         }
+        $bridge = Join-Path $temp 'qs-bridge'
+        $expected = Get-Content -Raw -LiteralPath "$PSScriptRoot/quietshift-bridge.lock.json" | ConvertFrom-Json -AsHashtable
+        Assert-BridgeFiles $bridge $expected
+        $node = Join-Path $bridge 'runtime/node.exe'
+        $official = Get-AuthenticodeSignature -LiteralPath $node
+        if ($official.Status -ne 'Valid' -or $official.SignerCertificate.Subject -notmatch '^CN=OpenJS Foundation,') {
+            throw 'Incorrect OpenJS signature on the installed runtime.'
+        }
+        $output = & $mp -Scan -ScanType 3 -File $bridge 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        Assert-NoDefenderEvents $start $temp
+        Assert-DefenderScan $code $output $node $expected['runtime/node.exe']
+        Assert-BridgeFiles $bridge $expected
+        Write-Host "Verified and scanned $($expected.Count) QuietShift files including the signed Node.js runtime."
         $null = Get-ActiveDefender
         foreach ($name in $hashes.Keys) {
             if ((Get-FileHash -LiteralPath (Join-Path $temp $name)).Hash -ne $hashes[$name]) {

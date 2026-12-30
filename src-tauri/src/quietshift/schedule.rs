@@ -89,6 +89,70 @@ impl Request {
     }
 }
 
+// The installed RC6 bridge supplies the SDK plan. This state machine shares
+// the supervisor's serial worker with Clock but has no app preferences or jitter.
+#[derive(Default)]
+pub(super) enum SdkClock {
+    #[default]
+    Unplanned,
+    Disabled,
+    Waiting {
+        interval: Duration,
+        due: Instant,
+    },
+    Checking {
+        interval: Duration,
+        reconnected: bool,
+    },
+}
+
+impl SdkClock {
+    pub fn configure(&mut self, plan: Option<Duration>, now: Instant) {
+        *self = match plan {
+            Some(interval) => Self::Waiting { interval, due: now },
+            None => Self::Disabled,
+        };
+    }
+
+    // Only a false -> true transition calls this. Coalesce events while
+    // waiting behind an application operation or an in-flight SDK check.
+    pub fn reconnected(&mut self, now: Instant) {
+        match self {
+            Self::Waiting { due, .. } => *due = now,
+            Self::Checking { reconnected, .. } => *reconnected = true,
+            _ => {}
+        }
+    }
+
+    pub fn take_due(&mut self, online: bool, now: Instant) -> bool {
+        if let Self::Waiting { interval, due } = *self {
+            if online && now >= due {
+                *self = Self::Checking {
+                    interval,
+                    reconnected: false,
+                };
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn finish(&mut self, success: bool, now: Instant) {
+        if let Self::Checking {
+            interval,
+            reconnected,
+        } = *self
+        {
+            let due = if reconnected && !success {
+                now
+            } else {
+                now + interval
+            };
+            *self = Self::Waiting { interval, due };
+        }
+    }
+}
+
 pub(super) struct Clock {
     selection: Option<u32>,
     online: bool,

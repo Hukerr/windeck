@@ -42,6 +42,59 @@ fn intervals_start_at_the_last_success_and_include_the_due_second() {
 }
 
 #[test]
+fn sdk_startup_and_interval_follow_only_the_verified_plan() {
+    use schedule::SdkClock;
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let at = |millis| start + Duration::from_millis(millis);
+    let mut sdk = SdkClock::default();
+    assert!(!sdk.take_due(true, start));
+    sdk.configure(None, start);
+    sdk.reconnected(at(50));
+    assert!(!sdk.take_due(true, at(5_000_000)));
+    for ms in [1_000, 34_567, 3_600_000, 604_800_000] {
+        sdk.configure(Some(Duration::from_millis(ms)), start);
+        assert!(!sdk.take_due(false, start));
+        assert!(sdk.take_due(true, at(100)));
+        assert!(!sdk.take_due(true, at(ms + 100)));
+        let done = ms + 600;
+        sdk.finish(true, at(done));
+        assert!(!sdk.take_due(true, at(done + ms - 1)));
+        assert!(sdk.take_due(true, at(done + ms)));
+        assert!(!sdk.take_due(true, at(done + ms)));
+    }
+}
+
+#[test]
+fn sdk_reconnect_coalesces_and_only_retries_a_failed_inflight_check() {
+    use schedule::SdkClock;
+    use std::time::{Duration, Instant};
+    let mut sdk = SdkClock::default();
+    let now = Instant::now();
+    let interval = Duration::from_secs(3600);
+    sdk.configure(Some(interval), now);
+    assert!(sdk.take_due(true, now));
+    sdk.finish(false, now);
+    assert!(!sdk.take_due(true, now));
+    sdk.reconnected(now);
+    sdk.reconnected(now);
+    assert!(!sdk.take_due(false, now));
+    assert!(sdk.take_due(true, now));
+    sdk.reconnected(now);
+    sdk.finish(true, now);
+    assert!(!sdk.take_due(true, now));
+    assert!(sdk.take_due(true, now + interval));
+    let later = now + interval;
+    sdk.reconnected(later);
+    sdk.reconnected(later);
+    sdk.finish(false, later);
+    assert!(sdk.take_due(true, later));
+    sdk.finish(false, later);
+    assert!(!sdk.take_due(true, later));
+    assert!(sdk.take_due(true, later + interval));
+}
+
+#[test]
 fn clock_uses_completion_time_and_cancels_stale_deadlines() {
     use schedule::{Clock, Event};
     let start = std::time::Instant::now();

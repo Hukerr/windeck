@@ -33,7 +33,7 @@ function deliver(root, event) {
 // scan-verified payload. The dispatch path never manufactures a release event.
 function deliverVerified(root, tag, payload) {
   serial(tag);
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'qs-publish-'));
+  const tmp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()),'qs-publish-'));
   try {
     const {QUIETSHIFT_SIGNING_KEY:unused,...clean} = process.env;
     const env = {...clean,GIT_INDEX_FILE:path.join(tmp,'index'),GIT_TERMINAL_PROMPT:'0',

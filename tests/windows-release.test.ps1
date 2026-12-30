@@ -37,6 +37,11 @@ try {
     [IO.File]::WriteAllText($file, 'inert data')
     $hash = (Get-FileHash -LiteralPath $file).Hash
     $ok = "Scan finished.`r`nScanning $file found no threats.`r`n"
+    $expected = @{ 'sample.txt' = $hash }
+    Assert-BridgeFiles $work $expected
+    Assert-Rejected 'Incomplete QuietShift' { Assert-BridgeFiles $work @{ 'sample.txt' = $hash; 'extra' = $hash } }
+    Assert-Rejected 'changed QuietShift' { Assert-BridgeFiles $work @{ 'sample.txt' = 'invalid' } }
+    Assert-Rejected 'changed QuietShift' { Assert-BridgeFiles $work @{ 'other.txt' = $hash } }
     $remediated = "Scanning $file found 1 threats.`r`nCleaning started...`r`nCleaning finished."
     Assert-DefenderScan 0 $ok $file $hash
     Assert-Rejected 'did not confirm' { Assert-DefenderScan 0 $remediated $file $hash }

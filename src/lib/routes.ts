@@ -11,6 +11,7 @@ const LOADERS: Record<RouteId, ViewLoader> = {
   schedule: () => import('../views/ScheduleView.svelte'),
   services: () => import('../views/ServicesView.svelte'),
   network: () => import('../views/NetworkView.svelte'),
+  streaming: () => import('../views/StreamingView.svelte'),
   display: () => import('../views/DisplayView.svelte'),
   software: () => import('../views/SoftwareView.svelte'),
   hardware: () => import('../views/HardwareView.svelte'),

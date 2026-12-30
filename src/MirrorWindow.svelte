@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { Airplay, Bluetooth, Check, ChevronDown, CircleStop, Copy, Hand, House, Keyboard, MousePointer2, Pin, PinOff, Proportions, ShieldCheck, X } from 'lucide-svelte';
-  import { bluetoothFailed, bluetoothMessage, pictureBounds, receiverMessage, supports, type Viewer, type PointerMode } from './lib/mirror';
+  import { Airplay, Bluetooth, Check, ChevronDown, CircleStop, Copy, Hand, House, Keyboard, MousePointer2, Pin, PinOff, Proportions, RefreshCw, ShieldCheck, X } from 'lucide-svelte';
+  import { bluetoothDiscovery, bluetoothFailed, canRebroadcast, connectionHint, pictureBounds, receiverMessage, supports, type Viewer, type PointerMode } from './lib/mirror';
   import { controlSurface } from './lib/mirror-controls';
   import { videoPlayer, type Picture } from './lib/mirror-video';
 
@@ -12,6 +12,8 @@
   let settings = $state(false);
   let busy = $state(false);
   let alert = $state('');
+  let restarted = $state(false);
+  let restartTimer: ReturnType<typeof setTimeout> | undefined;
   let pictured = $state(false);
   let wide = $state(false);
   let mode = $state<PointerMode>('touch');
@@ -29,8 +31,12 @@
   const ble = $derived(status?.ble);
   const mask = $derived(ble?.mask ?? 0);
   const enabled = $derived(!!ble && ble.phase !== 'off');
-  const paired = $derived(ble?.phase === 'paired');
-  const retry = $derived(bluetoothFailed(ble?.phase ?? ''));
+  const link = $derived(ble?.phase ?? 'off');
+  const paired = $derived(link === 'paired' && !!ble?.name && mask !== 0);
+  const retry = $derived(bluetoothFailed(link));
+  const discovering = $derived(bluetoothDiscovery(link));
+  const restartable = $derived(canRebroadcast(link));
+  const help = $derived(connectionHint(ble, en));
   const armed = $derived(epoch !== null);
   const phase = $derived(status?.phase ?? 'starting');
   const done = $derived(!['starting', 'waiting', 'live'].includes(phase));
@@ -94,6 +100,11 @@
           if (disposed) return;
         }
         await action(op, args);
+        if (op === 'rebroadcast' && !disposed) {
+          restarted = true;
+          clearTimeout(restartTimer);
+          restartTimer = setTimeout(() => { restarted = false; }, 4000);
+        } else if (op === 'bluetooth' || op === 'connectPaired') restarted = false;
         if (op === 'pin') pinned = !pinned;
       }
     } catch (e) { release(); alert = op === 'arm' ? 'arm' : String(e); }
@@ -162,7 +173,7 @@
     };
     void poll();
     void draw();
-    return () => { disposed = true; clearTimeout(ticker); clear(); };
+    return () => { disposed = true; clearTimeout(ticker); clearTimeout(restartTimer); clear(); };
   });
 </script>
 
@@ -203,23 +214,55 @@
   </div>
   {#if alert}<div role="alert">{alert === 'arm' ? (en ? 'Bring the viewer to the front and check the phone and video.' : '请让镜像窗口保持在前台，并检查手机配对和画面。') : receiverMessage(alert, en)}</div>{/if}
   {#if settings && !done}
-    <section class="drawer">
+    <section class="drawer" class:discovery={discovering} class:confirming={paired}>
       <div class="heading"><Bluetooth size={17} /><h2>{en ? 'Bluetooth control' : '蓝牙控制'}</h2>
         <button type="button" title={en ? 'Close controls' : '收起控制设置'} onclick={controls}><X size={17} /></button>
       </div>
       {#if !enabled || !paired}
-        {#if !retry}
-          <p>{!enabled ? (en ? 'Start Bluetooth pairing here first. The video and input use separate connections.' : '请先在下方开启蓝牙配对。投屏和控制需要分别连接。')
-            : (en ? 'On iPhone open Settings → Bluetooth, select this PC and check the pairing prompts on both devices.' : '到 iPhone「设置 → 蓝牙」选择下方电脑，在两台设备上核对配对提示。')}</p>
-          <div class="device">{status?.computer || (en ? 'This PC' : '当前电脑')}</div>
+        {#if !enabled}
+          <p>{en ? 'AirPlay carries the picture. Start the Bluetooth input service to use your mouse or keyboard.' : 'AirPlay 负责投屏。需要鼠标或键盘时，在这里开启蓝牙配对。'}</p>
+        {:else}
+          <p class="accent" role="status">{help.text}</p>
         {/if}
-        {#if enabled}<p class="accent" role="status">{bluetoothMessage(ble?.phase ?? '', en)}</p>{/if}
+        {#if discovering}
+          <div class="guide">
+            {#if help.phones.length}
+              <div class="phones">
+                {#each help.phones as phone (phone.key)}
+                  <button type="button" class="primary connect" disabled={busy}
+                    onclick={() => perform('connectPaired', { key: phone.key })}>
+                    <Bluetooth size={15} /> <span>{en ? 'Connect paired ' : '连接已配对的 '}{phone.name}</span>
+                  </button>
+                {/each}
+              </div>
+              {#if !help.failed}
+                <p>{en ? 'Check the phone name first. This only requests a Bluetooth LE link for 20 seconds.' : '先核对手机名称。点击后尝试连接 20 秒，不会自动控制手机。'}</p>
+              {/if}
+            {/if}
+            {#if help.pending}
+              <p>{en ? 'Keep iPhone unlocked on Settings → Bluetooth. If a second entry appears for this PC, choose it.' : '保持 iPhone 解锁，停在「设置 → 蓝牙」。如果出现第二项同名电脑，轻点它。'}</p>
+            {:else if link !== 'leConnected'}
+              <p>{en ? 'On iPhone go to Settings → Bluetooth → Other Devices. Select this PC if listed and check both pairing prompts.' : '也可在 iPhone「设置 → 蓝牙 → 其他设备」选择这台电脑，核对两端配对提示。'}</p>
+            {/if}
+            <div class="device">{status?.computer || (en ? 'This PC' : '当前电脑')}</div>
+            {#if !help.pending || ble?.reconnect === 'linked'}
+              <p><strong>{en ? 'Connect as a mouse' : '连接鼠标'}</strong> · {en ? 'Settings → Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices. Select the PC and turn on AssistiveTouch.' : '设置 → 辅助功能 → 触控 → 辅助触控 → 设备 → 蓝牙设备。选择上面的电脑，打开辅助触控。'}</p>
+            {/if}
+          </div>
+        {:else if restartable}
+          <p>{en ? 'Keep iPhone unlocked. If this persists, restart discovery and choose this PC under AssistiveTouch → Devices → Bluetooth Devices.' : '保持 iPhone 解锁。如果一直没变化，点「重新广播」，再到「辅助触控 → 设备 → 蓝牙设备」选择这台电脑。'}</p>
+        {/if}
         {#if retry}
           <button class="primary" type="button" disabled={busy} onclick={() => perform('bluetooth', { enabled: true })}>{en ? 'Retry Bluetooth' : '重试蓝牙'}</button>
         {/if}
-        <button class:primary={!enabled} type="button" disabled={busy} onclick={() => perform('bluetooth', { enabled: !enabled })}>
-          {enabled ? (en ? 'Stop Bluetooth' : '关闭蓝牙控制') : (en ? 'Start Bluetooth pairing' : '开启蓝牙配对')}
-        </button>
+        <div class="actions">
+          {#if restartable && !help.pending}
+            <button class:primary={!help.phones.length} type="button" disabled={busy} onclick={() => perform('rebroadcast')}><RefreshCw size={14} />{restarted && discovering ? (en ? 'Discoverable again' : '已重新广播') : (en ? 'Restart discovery' : '重新广播')}</button>
+          {/if}
+          <button class:primary={!enabled} type="button" disabled={busy} onclick={() => perform('bluetooth', { enabled: !enabled })}>
+            {help.pending ? (en ? 'Cancel and stop Bluetooth control' : '取消尝试并关闭蓝牙控制') : enabled ? (en ? 'Stop Bluetooth' : '关闭蓝牙控制') : (en ? 'Start Bluetooth pairing' : '开启蓝牙配对')}
+          </button>
+        </div>
       {:else}
         <div class="peer"><Check size={16} /><strong>{ble?.name}</strong><button type="button" disabled={busy} onclick={() => perform('bluetooth', { enabled: false })}>{en ? 'Turn off' : '关闭蓝牙控制'}</button></div>
         <p>{en ? 'Check that this name belongs to the iPhone on screen. Bluetooth pairing and AirPlay are separate.' : '请核对上方蓝牙设备名称，确认它就是正在投屏的 iPhone。蓝牙与投屏分别连接。'}</p>
@@ -231,9 +274,10 @@
           {#if mode === 'touch'}<p>{en ? 'On iPhone enable Settings → Accessibility → Zoom. Use 1×. Click or drag the picture. Try Mouse if touch misses.' : '手机打开「设置 → 辅助功能 → 缩放」，保持 1 倍。可直接点击或拖动画面。位置不准时试试兼容鼠标。'}</p>
           {:else}<p>{en ? 'Enable Accessibility → Touch → AssistiveTouch. Move the phone pointer over the target, click or use the wheel.' : '手机打开「辅助功能 → 触控 → 辅助触控」。移动手机上的指针后点击，滚轮可滚动。'}</p>{/if}
         {/if}
+        {#if !(mask & 3)}<p class="accent">{en ? 'No pointer connected. For mouse input, choose this PC under AssistiveTouch → Devices → Bluetooth Devices.' : '尚未接通指针。需要鼠标时，在「辅助触控 → 设备 → 蓝牙设备」中选这台电脑。'}</p>{/if}
         {#if mask & 8}<p class="keyboard"><Keyboard size={16} />{en ? 'Physical keyboard · Esc releases control' : '支持实体键盘 · Esc 退出控制'}</p>{/if}
         {#if !viewing || !status?.live}<p class="accent">{en ? 'Start mirroring to enable input.' : '手机画面出现后即可开启控制。'}</p>{/if}
-        <button type="button" class="primary" disabled={!viewing || !status?.live || busy} onclick={() => perform('arm')}><ShieldCheck size={15} />{en ? 'Confirm iPhone and control' : '确认是这台 iPhone，开始控制'}</button>
+        <button type="button" class="primary arm" disabled={!viewing || !status?.live || busy} onclick={() => perform('arm')}><ShieldCheck size={15} />{en ? 'Confirm iPhone and control' : '确认是这台 iPhone，开始控制'}</button>
       {/if}
     </section>
   {/if}
@@ -243,7 +287,11 @@
         <button type="button" class="active" onclick={release}><Check size={15} />{en ? 'Release · Esc' : '退出控制 · Esc'}</button>
         {#if mask & 4}<button type="button" title={en ? 'Home' : '主屏幕'} onclick={() => controller?.home()}><House size={16} /></button>{/if}
       {:else}
-        <span>{paired ? ble?.name : retry ? (en ? 'Bluetooth paused' : '蓝牙控制已停止') : enabled ? bluetoothMessage(ble?.phase ?? '', en) : (en ? 'Video only' : '仅投屏')}</span>
+        {#if !settings && help.phones.length}
+          <button type="button" class="show-paired" disabled={busy} onclick={controls}>{help.failed ? (en ? 'Input failed · See details' : '键鼠未接通 · 查看详情') : (en ? 'Connect a paired phone' : '连接已配对的手机')} ›</button>
+        {:else}
+          <span>{paired ? ble?.name : settings && discovering ? (en ? 'Input pending' : '键鼠未接通') : retry ? (en ? 'Bluetooth paused' : '蓝牙控制已停止') : enabled ? help.text : (en ? 'Video only' : '仅投屏')}</span>
+        {/if}
       {/if}
       <button type="button" class="configure" class:active={settings} disabled={busy || phase === 'starting'} aria-expanded={settings} onclick={controls}>
         <Bluetooth size={15} />{en ? 'Controls' : '控制'}<ChevronDown size={13} />
@@ -291,6 +339,28 @@
   .code b { background: #304966; font-size: 31px; font-variant-numeric: tabular-nums; border-radius: 9px; padding: 1px 13px; }
   .drawer { display: grid; gap: 10px; padding: 12px 17px; max-height: 54dvh; overflow: auto; flex: none; background: #1b2432; border-top: 1px solid #ffffff14; }
   .heading, .peer, .accent { color: #8dccff; }
+  .arm { position: sticky; bottom: 0; box-shadow: 0 10px 0 10px #1b2432; }
+  @media (max-height: 600px) {
+    .confirming { max-height: 69dvh; padding: 5px 12px 8px; gap: 5px; font-size: 12px; }
+    .confirming .heading { display: none; }
+    .confirming .peer { min-width: 0; }
+    .confirming .peer strong { min-width: 0; }
+  }
+  .guide { display: grid; gap: 8px; padding: 10px 12px; background: #101822; border-radius: 10px; font-size: 12px; }
+  .discovery { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  .discovery .guide { overflow-y: auto; scrollbar-width: thin; }
+  .guide strong { color: #d8eaff; }
+  .phones { display: grid; gap: 6px; min-width: 0; }
+  .connect span { overflow-wrap: anywhere; }
+  .connect :global(svg) { flex-shrink: 0; }
+  .show-paired { min-width: 0; flex: 0 1 auto; color: #8dccff; text-align: left; }
+  .actions button:not(.primary) { background: #ffffff0b; }
+  @media (max-height: 600px) {
+    .discovery { max-height: 65dvh; padding: 7px 12px; gap: 5px; }
+    .discovery .guide { padding: 6px 10px; gap: 5px; }
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .actions button { flex: 1 1 auto; }
   h2 { color: #edf4fc; font-size: 15px; font-weight: 620; }
   .device { text-align: center; overflow-wrap: anywhere; font-size: 16px; font-weight: 600; }
   button.primary { background: #1473da; color: white; font-size: 13px; padding: 9px; }

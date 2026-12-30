@@ -658,6 +658,7 @@ pub enum InstantPowerAction {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ElevatedCommand {
     Ping,
+    Streaming { job: crate::streaming::maintenance::Job },
     /// Write or restore a `StartupApproved` binary entry under HKLM.
     SetHklmStartupApproved {
         subkey: String,

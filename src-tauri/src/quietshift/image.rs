@@ -1,4 +1,4 @@
-//! QuietShift Auto RC2 wire reader. The only permissible native image is a
+//! QuietShift Auto wire reader. The only permissible native image is a
 //! single WinDeck Windows x64 host. No paths or arguments come from the feed.
 use super::{err, require, Result};
 use crate::core::updater;
@@ -16,9 +16,9 @@ use std::{
 pub const LIMIT: usize = 256 * 1024;
 const HOST_MAX: usize = 128 * 1024 * 1024;
 #[cfg(not(feature = "quietshift-local"))]
-const CONFIG: &str = include_str!("../../../quietshift.auto.json");
+pub(super) const CONFIG: &str = include_str!("../../../quietshift.auto.json");
 #[cfg(feature = "quietshift-local")]
-const CONFIG: &str = include_str!(env!("WINDECK_LOCAL_CONFIG"));
+pub(super) const CONFIG: &str = include_str!(env!("WINDECK_LOCAL_CONFIG"));
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -208,6 +208,11 @@ pub fn commit(path: &Path, data: &[u8]) -> Result<()> {
 }
 
 impl Image {
+    pub(super) fn entry_info(&self) -> (&str, usize, &str) {
+        let spec = &self.entries[0].1;
+        (&self.entry, spec.size, &spec.sha256)
+    }
+
     pub fn path(&self, cache: &Path) -> PathBuf {
         cache.join(&self.entries[0].1.sha256).join("windeck.exe")
     }

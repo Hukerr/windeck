@@ -103,6 +103,8 @@
     <div class="note"><ShieldCheck size={17} /><span>{en ? 'Video only. Keep iPhone unlocked. WinDeck saves no frames. Closing the viewer stops reception and input.' : '当前仅传画面，请保持 iPhone 解锁。WinDeck 不保存画面，关闭镜像窗口即停止接收和控制。'}</span></div>
     <details><summary>{en ? 'Can’t see this PC or control the phone?' : '找不到电脑，或者无法操作手机？'}</summary>
       <p><Check size={14} />{en ? 'Keep both devices on the same local network. Guest Wi-Fi, client isolation and VPNs may block discovery. If Windows asks, allow the receiver only on a trusted private network.' : '访客网络、路由器的客户端隔离和 VPN 都可能影响发现。如 Windows 弹出防火墙提示，仅允许接收器在可信的专用网络上通信。'}</p>
+      <p><Check size={14} />{en ? 'If this iPhone is paired, open Controls and choose its name to request Bluetooth LE for 20 seconds. Input still requires iPhone to connect as a keyboard or pointer.' : '手机已配对时，在镜像窗口点「控制」，核对名称，点「连接已配对的 iPhone」。电脑会尝试连接 20 秒。手机接入键鼠后，再确认控制。'}</p>
+      <p><Check size={14} />{en ? 'If Bluetooth already shows Connected, look for a second entry for this PC under Other Devices. Or use Accessibility → Touch → AssistiveTouch → Devices → Bluetooth Devices on iPhone. Restart discovery in the viewer without interrupting the video.' : '蓝牙显示已连接时，看看「其他设备」下是否还有一项同名电脑。也可在 iPhone「辅助功能 → 触控 → 辅助触控 → 设备 → 蓝牙设备」里连接鼠标。镜像窗口里的「重新广播」不会中断投屏。'}</p>
       <p><Check size={14} />{en ? 'Bluetooth control needs peripheral mode and iOS accessibility settings. Some iOS versions, protected video and apps limit mirroring or input.' : '反控需要电脑支持蓝牙外设模式，并在手机上开启对应辅助功能。部分 iOS 版本、受保护视频或应用可能限制投屏和操作。'}</p>
     </details>
   </section>

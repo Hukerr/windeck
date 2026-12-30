@@ -9,15 +9,18 @@ use std::{
 };
 use tauri::RunEvent;
 type Wake = Option<String>;
+
+// One writer for the SDK cache. The two clocks share a worker slot, never
+// their deadlines, retry state or user-facing application progress.
+enum Completion {
+    Plan(schedule::Request, Result<Option<Duration>>),
+    SdkPlan(Option<Duration>),
+    Sdk(bool),
+    Application(Result<Option<Vec<u8>>>),
+}
 const TRIAL: &str = "trial.qsu";
 const CURRENT: &str = "current.qsu";
 const PREVIOUS: &str = "previous.qsu";
-const INTERVAL: u64 = if cfg!(feature = "quietshift-local") {
-    2
-} else {
-    DEFAULT_UPDATE_HOURS as u64 * 3600
-};
-
 pub fn run(args: &[String]) {
     let initial = json!({"initial":true,"open":crate::extract_open_arg(args),"state":null,
         "bounds": if args.iter().any(|a|a=="--minimized"){Value::Null}else{json!({"visible":true,"focus":true})}});
@@ -51,10 +54,24 @@ fn cached(root: &Path, slot: &str) -> Option<(u64, Vec<u8>)> {
     let doc = image::decode(&raw).ok()?;
     (doc.version > serial()).then_some((doc.version, raw))
 }
-fn fetch(name: &str, max: usize) -> Result<Vec<u8>> {
+pub(super) fn response(name: &str, status: u16, data: Vec<u8>) -> Result<Option<Vec<u8>>> {
+    match status {
+        200 => Ok(Some(data)),
+        304 if name == "latest.qsu" && data.is_empty() => Ok(None),
+        _ => Err("unexpected QuietShift response".into()),
+    }
+}
+fn fetch(name: &str, max: usize) -> Result<Option<Vec<u8>>> {
     #[cfg(feature = "quietshift-local")]
     {
-        image::read(&local_root().join("feed").join(name), max)
+        if name == "latest.qsu" && local_root().join("not-modified").exists() {
+            return response(name, 304, vec![]);
+        }
+        response(
+            name,
+            200,
+            image::read(&local_root().join("feed").join(name), max)?,
+        )
     }
     #[cfg(not(feature = "quietshift-local"))]
     {
@@ -68,22 +85,37 @@ fn fetch(name: &str, max: usize) -> Result<Vec<u8>> {
             15000,
         )
         .map_err(err)?;
-        require(status == 200)?;
-        Ok(data)
+        response(name, status, data)
     }
 }
 pub(super) fn eligible(version: u64, floor: u64) -> bool {
     version > floor && version > serial()
 }
-fn download(root: &Path, floor: u64, allowed: Arc<AtomicBool>) -> Result<Option<Vec<u8>>> {
+fn download(
+    root: &Path,
+    floor: u64,
+    current: u64,
+    allowed: Arc<AtomicBool>,
+) -> Result<Option<Vec<u8>>> {
     let enabled = || allowed.load(Ordering::Acquire) && platform::standard();
     require(enabled())?;
-    let raw = fetch("latest.qsu", image::LIMIT)?;
+    let Some(raw) = fetch("latest.qsu", image::LIMIT)? else {
+        return Ok(None);
+    };
     let doc = image::decode(&raw)?;
+    require(enabled())?;
+    // Always cross-check the original signed bytes, including an unchanged
+    // offer. The running version may be lower than a failed trial's floor.
+    qs_bridge::inspect(root, current, &raw, &doc, &allowed)?;
+    require(enabled())?;
     if !eligible(doc.version, floor) {
         return Ok(None);
     }
-    doc.stage(root, fetch, enabled)?;
+    doc.stage(
+        root,
+        |name, max| fetch(name, max)?.ok_or_else(|| "missing block".into()),
+        enabled,
+    )?;
     require(enabled())?;
     Ok(Some(raw))
 }
@@ -229,10 +261,9 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
     // Only a genuine early process death qualifies, never an explicit Quit.
     let mut cold_deadline = Instant::now() + Duration::from_secs(30);
     let mut check_cold = active_raw.is_some();
-    let mut due = Instant::now();
-    let mut failures = 0u32;
-    let mut enabled = false;
-    let mut interval = INTERVAL;
+    let mut clock = schedule::Clock::new(schedule::connected().unwrap_or(true));
+    let mut network_due = Instant::now();
+    let mut sdk = schedule::SdkClock::default();
     let mut policy_due = Instant::now();
     let mut in_flight = None;
     let (tx, completed) = mpsc::channel();
@@ -269,69 +300,135 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
             continue;
         }
         forward(&mut active, &rx);
-        if Instant::now() >= policy_due {
-            let Ok(p) = active.call("policy", json!({"minHours":1})) else {
-                // Failure to read policy never authorizes a check or kills a
-                // live user task. Recheck process state on the next pass.
-                enabled = false;
+        if active.policy_dirty.swap(false, Ordering::AcqRel) || Instant::now() >= policy_due {
+            // Wake immediately on a save/import. Also recover lost notifications.
+            let Ok(p) = active.call("policy", json!({"minSeconds":1,"minHours":1})) else {
+                clock.select(None);
+                policy_due = Instant::now();
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             };
-            let on = p["enabled"] == true;
-            let period = schedule::period(&p);
-            if on && (!enabled || (!cfg!(feature = "quietshift-local") && interval != period)) {
-                if !cfg!(feature = "quietshift-local") {
-                    interval = period;
-                }
-                let remaining = schedule::remaining(
-                    interval,
-                    schedule::last_check(&root),
-                    chrono::Utc::now().timestamp(),
-                );
-                due = Instant::now() + Duration::from_secs(remaining);
-            }
-            enabled = on;
-            policy_due = Instant::now()
-                + Duration::from_secs(if cfg!(feature = "quietshift-local") {
-                    1
-                } else {
-                    5
-                });
+            clock.select(schedule::selection(&p));
+            policy_due = Instant::now() + Duration::from_secs(5);
         }
-        if enabled
+        if Instant::now() >= network_due {
+            if let Some(online) = schedule::connected() {
+                #[cfg(feature = "quietshift-local")]
+                if online != clock.online() {
+                    trace(if online { "network up" } else { "network down" });
+                }
+                if online && !clock.online() {
+                    sdk.reconnected(Instant::now());
+                }
+                clock.network(online);
+            }
+            // The local Windows connectivity hint also drives an SDK-only
+            // session, including while the application interval is off.
+            network_due = Instant::now() + Duration::from_secs(1);
+        }
+        let allowed = clock.authorized()
             && active.consent.load(Ordering::Acquire)
-            && in_flight.is_none()
-            && Instant::now() >= due
-        {
+            && !active.policy_dirty.load(Ordering::Acquire);
+        if allowed && in_flight.is_none() {
+            if let Some(req) = clock.request() {
+                let sender = tx.clone();
+                let token = active.consent.clone();
+                in_flight = Some(());
+                std::thread::spawn(move || {
+                    let delay = qs_bridge::plan_checks(req, &token);
+                    let _ = sender.send(Completion::Plan(req, delay));
+                });
+            }
+        }
+        if allowed && in_flight.is_none() {
+            let plan = matches!(sdk, schedule::SdkClock::Unplanned);
+            if plan || sdk.take_due(clock.online(), Instant::now()) {
+                #[cfg(feature = "quietshift-local")]
+                if !plan {
+                    trace("sdk start");
+                }
+                let sender = tx.clone();
+                let dir = root.clone();
+                let token = active.consent.clone();
+                in_flight = Some(());
+                std::thread::spawn(move || {
+                    let done = if plan {
+                        Completion::SdkPlan(qs_bridge::sdk_plan(&dir, &token))
+                    } else {
+                        let ok =
+                            image::folder(&dir).is_ok() && qs_bridge::refresh_sdk(&dir, &token);
+                        Completion::Sdk(ok)
+                    };
+                    let _ = sender.send(done);
+                });
+            }
+        }
+        if allowed && in_flight.is_none() && clock.take_due(Instant::now()) {
             active.phase("checking");
             let sender = tx.clone();
             let dir = root.clone();
             let token = active.consent.clone();
             in_flight = Some(());
+            let current = active.version;
             std::thread::spawn(move || {
-                let r = image::folder(&dir).and_then(|_| download(&dir, floor, token));
-                let _ = sender.send(r);
+                let r = image::folder(&dir).and_then(|_| download(&dir, floor, current, token));
+                let _ = sender.send(Completion::Application(r));
             });
         }
         let result = match completed.recv_timeout(Duration::from_millis(150)) {
-            Ok(v) => v,
+            Ok(Completion::Plan(req, delay)) => {
+                in_flight = None;
+                #[cfg(feature = "quietshift-local")]
+                trace(&format!(
+                    "clock {} {}s failures={} {delay:?}",
+                    req.event.name(),
+                    req.seconds,
+                    req.failures
+                ));
+                clock.apply(req, delay, Instant::now());
+                if clock.invalid {
+                    active.phase("scheduleError");
+                } else if req.sync == schedule::Sync::Edit {
+                    active.phase(if floor > active.version {
+                        "rolledBack"
+                    } else {
+                        "idle"
+                    });
+                }
+                continue;
+            }
+            Ok(Completion::SdkPlan(plan)) => {
+                in_flight = None;
+                // A cancelled probe is not a decision to disable the SDK.
+                if active.consent.load(Ordering::Acquire) {
+                    sdk.configure(plan, Instant::now());
+                    #[cfg(feature = "quietshift-local")]
+                    trace(&format!("sdk plan {plan:?}"));
+                }
+                continue;
+            }
+            Ok(Completion::Sdk(success)) => {
+                in_flight = None;
+                sdk.finish(success, Instant::now());
+                #[cfg(feature = "quietshift-local")]
+                trace("sdk finish");
+                continue;
+            }
+            Ok(Completion::Application(v)) => v,
             Err(_) => continue,
         };
         in_flight = None;
         if !active.consent.load(Ordering::Acquire) {
             continue;
         }
+        clock.finish(result.is_ok(), Instant::now());
         let raw = match result {
             Err(e) => {
                 trace(&format!("check error {e}"));
                 active.phase("offline");
-                due = Instant::now() + Duration::from_secs(interval.min(5 << failures.min(12)));
-                failures += 1;
                 continue;
             }
             Ok(result) => {
-                failures = 0;
-                due = Instant::now() + Duration::from_secs(interval);
                 let Some(raw) = result else {
                     record_check(&root);
                     active.phase(if floor > active.version {
@@ -376,7 +473,7 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
                     } else {
                         // A transient snapshot/backup failure leaves the active
                         // instance alone. A later check can retry this release.
-                        due = Instant::now() + Duration::from_secs(interval.min(300));
+                        clock.finish(false, Instant::now());
                         active.phase("offline");
                     }
                     continue;
@@ -404,7 +501,7 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
                 let _ = fs::remove_file(root.join(TRIAL));
                 record_check(&root);
                 // Waiting for the user may have outlasted the interval.
-                due = Instant::now() + Duration::from_secs(interval);
+                clock.finish(true, Instant::now());
                 trace("confirmed");
                 if let (Some((_, stale)), Some(prior)) = (retired, &active_raw) {
                     if let (Ok(stale), Ok(prior)) = (image::decode(&stale), image::decode(prior)) {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import inputLicense from '../../src-tauri/src/mirror/IceScreenTouch.LICENSE?raw';
   import {
     AlertTriangle,
     ArrowUpCircle,
@@ -67,7 +68,7 @@
   let lastNotifiedPhase = '';
 
   let currentVersion = $derived(
-    appStore.lastUpdateCheck?.currentVersion ?? appStore.overview?.appVersion ?? '0.2.11',
+    appStore.lastUpdateCheck?.currentVersion ?? appStore.overview?.appVersion ?? '0.2.12',
   );
   let installMode = $derived(
     appStore.lastUpdateCheck?.installMode ?? appStore.overview?.appInstallMode ?? 'portable',
@@ -1487,18 +1488,22 @@
           <span class="rounded bg-surface px-2 py-0.5 text-[10.5px] text-ink-subtle ring-1 ring-border">默认关闭</span>
         </div>
         <p class="border-t border-border pt-3 text-[12px] text-ink-subtle leading-relaxed">
-          核心 <code class="font-mono text-ink-muted">ActionEngine</code> 已与 Tauri UI 解耦，当前版本不监听任何本地或局域网端口，确保零额外攻击面。
+          {en ? 'WinDeck’s LAN management interface is disabled. If you enable PC streaming, Sunshine runs its own service for your home network.' : 'WinDeck 的局域网管理接口默认关闭。开启电脑串流后，Sunshine 会单独运行服务，供家庭网络内的设备连接。'}
         </p>
       </section>
     </div>
   {:else}
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-surface/50 px-4 py-3 text-[12px] text-ink-subtle">
-      <span>所有配置与撤销备份都仅保存在你本机电脑上，不会联网上传，也不会开放任何网络端口。</span>
+      <span>配置与撤销备份保存在本机。启用电脑串流时，Sunshine 会单独提供网络服务。</span>
       <button type="button" onclick={() => void appStore.setUiMode('expert')} class="shrink-0 font-medium text-accent hover:underline cursor-pointer">
         查看数据库路径与安全详情 →
       </button>
     </div>
   {/if}
 
+  <details class="text-[12px] text-ink-subtle">
+    <summary class="cursor-pointer">{en ? 'Input component license' : '输入组件许可'} · IceScreenTouch</summary>
+    <pre class="whitespace-pre-wrap pt-2">{inputLicense}</pre>
+  </details>
   <HmclPanel />
 </div>

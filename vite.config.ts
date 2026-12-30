@@ -43,6 +43,8 @@ function cleanOutDirPlugin() {
 
 export default defineConfig({
   plugins: [cleanOutDirPlugin(), tailwindcss(), svelte()],
+  // Only the dedicated preview bundles a matching AirPlay receiver.
+  define: { __WINDECK_MIRROR__: /^[0-9a-f]{64}$/.test(process.env.WINDECK_RECEIVER_SHA256 ?? '') },
   clearScreen: false,
   server: {
     port: 1420,

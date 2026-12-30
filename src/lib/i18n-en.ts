@@ -17,6 +17,9 @@ const EXACT: Record<string, string> = {
   '桌面与操控': 'Desktop & Control',
   '网络与流量': 'Network & Traffic',
   '显示与外设': 'Display & Devices',
+  '串流中心': 'Streaming Center',
+  '家庭局域网': 'Home Network',
+  '在 Steam Deck 上玩电脑游戏，或使用 Windows 桌面': 'Play PC games or use your Windows desktop on Steam Deck',
   'iPhone 镜像': 'iPhone Mirroring',
   '通过 AirPlay 在独立窗口查看 iPhone，配对蓝牙后可用鼠标和键盘操作': 'Mirror your iPhone with AirPlay in a separate window. Pair over Bluetooth for mouse and keyboard input.',
   '性能与清理': 'Performance & Cleanup',
@@ -674,8 +677,8 @@ const EXACT: Record<string, string> = {
   '手动解锁授权窗': 'Unlock Admin Window',
   '立即锁定': 'Lock Now',
   '配置备份与迁移（JSON 导入 / 导出）': 'Configuration Backup & Migration (JSON)',
-  '所有配置与撤销备份都仅保存在你本机电脑上，不会联网上传，也不会开放任何网络端口。':
-    'All settings and rollback snapshots stay strictly local on your PC with zero cloud uploads or listening ports.',
+  '配置与撤销备份保存在本机。启用电脑串流时，Sunshine 会单独提供网络服务。':
+    'Settings and rollback snapshots stay on this PC. When you enable streaming, Sunshine runs a separate network service.',
   '数据库路径': 'Database Path',
   '文件大小': 'File Size',
   '审计日志 / 快照': 'Audit Logs / Snapshots',

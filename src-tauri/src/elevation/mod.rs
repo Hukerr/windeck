@@ -20,6 +20,7 @@ use crate::core::win_util::hex_to_bytes;
 /// Called either inside `--elevated-worker` or directly if the host process is already elevated.
 pub fn dispatch_elevated_command(cmd: ElevatedCommand) -> AppResult<Value> {
     match cmd {
+        ElevatedCommand::Streaming { job } => crate::streaming::maintenance::dispatch(job),
         ElevatedCommand::Ping => Ok(json!({
             "pid": std::process::id(),
             "isElevated": system_info::is_current_process_elevated(),

@@ -213,6 +213,10 @@ pub(crate) enum Action {
     Bluetooth {
         enabled: bool,
     },
+    Rebroadcast,
+    ConnectPaired {
+        key: String,
+    },
     Arm {
         epoch: u32,
     },
@@ -302,6 +306,30 @@ pub(crate) async fn mirror_action(
             } else {
                 slot.take();
             }
+        }
+        Action::ConnectPaired { key } => {
+            let session = current()?;
+            if !session.focused() || !matches!(session.screen.lock().phase, "waiting" | "live") {
+                return Err("notReady");
+            }
+            session
+                .control
+                .lock()
+                .as_ref()
+                .ok_or("notReady")?
+                .connect_paired(&key)?;
+        }
+        Action::Rebroadcast => {
+            let session = current()?;
+            if !session.focused() || !matches!(session.screen.lock().phase, "waiting" | "live") {
+                return Err("notReady");
+            }
+            session
+                .control
+                .lock()
+                .as_ref()
+                .ok_or("notReady")?
+                .rebroadcast()?;
         }
         Action::Arm { epoch } => {
             let s = current()?;

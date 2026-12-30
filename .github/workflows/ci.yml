@@ -26,7 +26,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '24.24.0'
           cache: pnpm
 
       - name: Setup Rust stable (MSVC)
@@ -41,11 +41,13 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Test scan verdicts, update actions, search, storage and weather
-        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs tests/quietshift-state.test.mjs
+        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs tests/quietshift-state.test.mjs tests/quietshift-sdk.test.mjs tests/streaming.test.mjs tests/mirror.test.mjs
 
       - name: Test release safeguards
         shell: pwsh
-        run: ./tests/windows-release.test.ps1
+        run: |
+          ./tests/windows-release.test.ps1
+          ./tests/streaming-firewall.test.ps1
 
       - name: Svelte & TypeScript check
         run: pnpm check

@@ -3025,6 +3025,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "schannel"
+version = "0.1.31"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
+
+[[package]]
 name = "schemars"
 version = "0.8.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4466,7 +4472,7 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "windeck"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "base64ct",
  "chrono",
@@ -4475,6 +4481,7 @@ dependencies = [
  "hmac",
  "parking_lot",
  "rusqlite",
+ "schannel",
  "serde",
  "serde_json",
  "sha2 0.10.9",

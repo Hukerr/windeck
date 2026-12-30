@@ -5,10 +5,12 @@ export interface QuietPolicy {
   available: boolean;
   choice: boolean | null;
   lastCheck?: number | null;
+  authorized: boolean;
   enabled: boolean;
   managed: boolean;
-  hours: number;
-  phase: 'checking' | 'waiting' | 'observing' | 'rolledBack' | 'offline' | 'idle';
+  seconds: number;
+  supportsSeconds: boolean;
+  phase: 'checking' | 'waiting' | 'observing' | 'rolledBack' | 'offline' | 'scheduleError' | 'idle';
 }
 
 export interface PaletteState {

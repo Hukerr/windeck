@@ -21,6 +21,7 @@
   } from 'lucide-svelte';
   import ModeToggle from '../components/ModeToggle.svelte';
   import MirrorPanel from '../components/panels/MirrorPanel.svelte';
+  import { hasMirrorReceiver } from '../lib/mirror-build';
   import BluetoothPanel from '../components/panels/BluetoothPanel.svelte';
   import DisplayLayoutMap from '../components/panels/DisplayLayoutMap.svelte';
   import DisplayPresetsPanel from '../components/panels/DisplayPresetsPanel.svelte';
@@ -122,7 +123,7 @@
   $effect(() => {
     void appStore.tabRequestNonce;
     const req = appStore.consumeTabFor('display');
-    if (req === 'mirror' || req === 'screentest' || req === 'keyboard' || req === 'bluetooth' || req === 'main') {
+    if ((hasMirrorReceiver && req === 'mirror') || req === 'screentest' || req === 'keyboard' || req === 'bluetooth' || req === 'main') {
       activeTab = req;
     }
   });
@@ -538,7 +539,7 @@
   <section class="flex flex-wrap gap-2">
     {#each [
       { id: 'main', label: isSimple ? '屏幕与声音控制' : '显示 / DDC / WASAPI' },
-      { id: 'mirror', label: 'iPhone 镜像' },
+      ...(hasMirrorReceiver ? [{ id: 'mirror', label: 'iPhone 镜像' }] : []),
       { id: 'bluetooth', label: isSimple ? '外设电量（蓝牙/2.4G）' : '外设电量 · 蓝牙/2.4G' },
       { id: 'screentest', label: isSimple ? '屏幕坏点 / 漏光检测' : '显示器纯色自检' },
       { id: 'keyboard', label: isSimple ? '键盘按键测试' : '键盘触发与无冲测试' },

@@ -1,4 +1,5 @@
 import type { NativeToolId, RouteId } from './types';
+import { hasMirrorReceiver } from './mirror-build.ts';
 
 export interface NativeShortcut {
   id: NativeToolId;
@@ -170,6 +171,19 @@ export const MODULES: ModuleMeta[] = [
       { id: 'firewall', label: '高级安全防火墙', hint: 'wf.msc' },
       { id: 'system_properties', label: '系统属性（远程）', hint: 'sysdm.cpl' },
     ],
+  },
+  {
+    id: 'streaming',
+    group: 'manage',
+    code: 'N',
+    label: '串流中心',
+    shortDesc: '在 Steam Deck 上玩电脑游戏，或使用 Windows 桌面',
+    phase: 'Phase 2',
+    ready: true,
+    keywords: ['串流', 'Steam Deck', '掌机', '桌面', '游戏', '配对', 'LinDeck', 'Sunshine', 'Moonlight', 'streaming'],
+    scatteredEntries: ['Sunshine'],
+    plannedFeatures: [],
+    nativeTools: [],
   },
   {
     id: 'display',
@@ -350,7 +364,7 @@ export const SUB_TOOL_SHORTCUTS: SubToolShortcut[] = [
   { id: 'sub:traffic', route: 'network', tab: 'traffic', label: '梯子流量统计与软件排行', desc: '实时记录走梯子/TUN/代理的消耗速率、各软件流量排行与日/周/月 SQLite 历史统计', keywords: ['梯子', '代理流量', '流量统计', '流量排行', '消耗', '哪个软件', 'tun', 'v2rayn', 'sing-box', 'clash', 'mihomo', 'etw', '流量', '网速', '监控', '连接', 'tcp'] },
   { id: 'sub:codex', route: 'network', tab: 'codex', label: 'Codex 断联诊断', desc: '统计响应流重试，对照网页断联时间、代理链路和 OpenAI 服务状态', keywords: ['codex', 'chatgpt', 'openai', '断联', '掉线', '重试', '代理', '梯子', 'websocket'] },
   { id: 'sub:ping', route: 'network', tab: 'ping', label: '连续 Ping 与路由抖动图', desc: '原生 ICMP 实时延迟/抖动/丢包曲线与逐跳 Traceroute（仅开页手动触发）', keywords: ['ping', 'icmp', '抖动', 'jitter', '丢包', '路由追踪', 'traceroute', 'tracert', '延迟', '跳ping'] },
-  { id: 'sub:mirror', route: 'display', tab: 'mirror', label: 'iPhone 镜像', desc: '通过 AirPlay 在独立窗口查看 iPhone，配对蓝牙后可用鼠标和键盘操作', keywords: ['手机', '苹果', 'airplay', 'iphone', '投屏', '镜像', '反控', 'mirror'] },
+  ...(hasMirrorReceiver ? [{ id: 'sub:mirror', route: 'display', tab: 'mirror', label: 'iPhone 镜像', desc: '通过 AirPlay 在独立窗口查看 iPhone，配对蓝牙后可用鼠标和键盘操作', keywords: ['手机', '苹果', 'airplay', 'iphone', '投屏', '镜像', '反控', 'mirror'] } satisfies SubToolShortcut] : []),
   { id: 'sub:bluetooth', route: 'display', tab: 'bluetooth', label: '无线外设电量（蓝牙 / 2.4G）', desc: '热插拔自动识别：免驱动读取蓝牙与罗技/雷蛇/ROG/赛睿/HyperX/海盗船/ATK/VXE/迈从/手柄 2.4G 电量与低电提醒', keywords: ['蓝牙', 'bluetooth', '2.4g', '2.4ghz', '无线', '热插拔', '接收器', 'dongle', '电量', '电池', '低电量', '提醒', '耳机', '手柄', '鼠标', '键盘', '罗技', 'logitech', 'lightspeed', 'unifying', 'bolt', '雷蛇', 'razer', 'hyperspeed', '华硕', 'rog', 'omni', '赛睿', 'steelseries', 'arctis', 'nova', 'aerox', 'hyperx', '海盗船', 'corsair', 'atk', 'vxe', 'vgn', 'pulsar', 'lamzu', '迈从', 'mchose', '黑爵', 'ajazz', 'xbox', 'xinput', 'dualsense', 'switch', 'joycon', 'hid++'] },
   { id: 'sub:audioroute', route: 'display', tab: 'main', label: '单应用音频输出路由', desc: '将浏览器/游戏/音乐等单个程序独立切到耳机或音箱（支持一键恢复默认）', keywords: ['音频路由', '耳机', '音箱', '分流', 'eartrumpet', '单应用', '声音', '输出设备'] },
   { id: 'sub:screen_test', route: 'display', tab: 'screentest', label: '屏幕坏点 / 漏光检测', desc: '全屏纯色、灰阶与网格图案快速检查显示器', keywords: ['坏点', '漏光', '屏幕', '检测', '色阶', '纯色'] },

@@ -2279,7 +2279,7 @@ pub fn read_exe_version_info(path: &str) -> ExeVersionInfo {
 }
 
 /// Only call with a constant or a URL already checked against a product allowlist.
-pub(super) fn open_trusted_https(url: &str) -> AppResult<()> {
+pub(crate) fn open_trusted_https(url: &str) -> AppResult<()> {
     if !url.starts_with("https://") {
         return Err(AppError::InvalidInput("仅支持 HTTPS 网页".into()));
     }

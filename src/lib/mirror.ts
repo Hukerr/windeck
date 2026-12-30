@@ -11,7 +11,12 @@ export interface Viewer {
   english: boolean;
   live: boolean;
   pin: string | null;
-  ble: { phase: string; name: string; mask: number; epoch: number; armed: boolean };
+  ble: {
+    phase: string; name: string; mask: number; epoch: number; armed: boolean;
+    phones: { key: string; name: string }[];
+    reconnect: 'idle' | 'connecting' | 'linked' | 'timedOut' | 'noInput' | 'unavailable' | 'stale';
+    seconds: number;
+  };
 }
 
 export type Report =
@@ -84,12 +89,42 @@ export function receiverMessage(code: string, en: boolean) {
     decode: ['正在等待完整画面。持续无画面时，请结束并选择「兼容」重连。', 'Waiting for a key frame. If the screen stays blank, stop and reconnect in Compatible mode.'],
     notReady: ['请先点一下镜像窗口，让它保持在前台，再试一次。', 'Bring the viewer to the front and try again.'],
     probe: ['检测失败，请重新检测。', 'Could not check this PC. Try again.'],
+    stalePhone: ['配对记录有变化，请重新选择手机。', 'The paired device changed. Choose your phone again.'],
   };
   return messages[code]?.[en ? 1 : 0] ?? (en ? 'Operation unavailable. Check the session and try again.' : '当前操作不可用，请检查连接后重试。');
 }
 
 export function bluetoothFailed(phase: string) {
   return ['unavailable', 'unsupported', 'radioOff', 'bleError', 'bleService', 'bleBusy', 'bleDenied', 'bleBroadcast', 'bleInterrupted'].includes(phase);
+}
+
+// A Windows connection or an old bond is only a setup hint. Control
+// requires the native worker's paired subscriber, name and report mask.
+export function bluetoothDiscovery(phase: string) {
+  return ['pairing', 'bonded', 'classicConnected', 'leConnected'].includes(phase);
+}
+
+export function canRebroadcast(phase: string) {
+  return bluetoothDiscovery(phase) || ['verifyFailed', 'unverified', 'unknown', 'suspended', 'different'].includes(phase);
+}
+
+export function connectionHint(ble: Viewer['ble'] | undefined, en: boolean) {
+  const phase = ble?.phase ?? 'off';
+  const eligible = ['bonded', 'classicConnected', 'leConnected'].includes(phase);
+  const attempt = bluetoothDiscovery(phase) ? ble?.reconnect : undefined;
+  const pending = attempt === 'connecting' || attempt === 'linked';
+  const phones = eligible && !pending && !ble?.armed && !ble?.mask ? (ble?.phones ?? []) : [];
+  const messages: Record<string, [string, string]> = {
+    connecting: ['正在连接低功耗蓝牙', 'Connecting Bluetooth LE'],
+    linked: ['低功耗蓝牙已连接，等待键鼠接入', 'Bluetooth LE connected · Waiting for input'],
+    timedOut: ['低功耗蓝牙连接超时', 'Bluetooth LE connection timed out'],
+    noInput: ['蓝牙已响应，iPhone 未接入键鼠', 'Bluetooth LE responded but input did not connect'],
+    unavailable: ['Windows 未能主动连接，请从手机连接', 'Windows could not reconnect. Connect from iPhone.'],
+    stale: ['配对记录已变化，请重新选择', 'Pairing changed. Choose your phone again.'],
+  };
+  const seconds = pending && ble?.seconds ? (en ? ` · ${ble.seconds}s` : ` · ${ble.seconds} 秒`) : '';
+  const text = attempt && messages[attempt] ? messages[attempt][en ? 1 : 0] : bluetoothMessage(phase, en);
+  return { pending, phones, text: text + seconds, failed: !!attempt && attempt !== 'idle' && !pending };
 }
 
 export function bluetoothMessage(phase: string, en: boolean) {
@@ -100,11 +135,18 @@ export function bluetoothMessage(phase: string, en: boolean) {
     radioOff: ['请先打开电脑蓝牙', 'Turn on Bluetooth on this PC'],
     off: ['未开启蓝牙控制', 'Bluetooth control is off'],
     starting: ['正在启动蓝牙服务…', 'Starting Bluetooth…'],
-    pairing: ['等待 iPhone 配对并连接', 'Waiting for iPhone to pair and connect'],
+    rebroadcasting: ['正在重新广播键鼠服务…', 'Restarting input discovery…'],
+    pairing: ['键鼠服务已开启，等待手机接入', 'Input service ready · Waiting for a phone'],
+    bonded: ['已有配对记录，键鼠未连接', 'Previously paired · Input disconnected'],
+    classicConnected: ['普通蓝牙已连接，键鼠未接通', 'Classic Bluetooth connected · Input not connected'],
+    leConnected: ['低功耗蓝牙已连接，键鼠未接通', 'Bluetooth LE connected · Input not connected'],
+    unverified: ['已收到键鼠连接，请在两端确认配对。', 'Input detected. Confirm pairing on both devices.'],
+    verifyFailed: ['已收到键鼠连接，Windows 暂时无法核实配对。', 'Input detected. Windows cannot verify pairing yet.'],
     multiple: ['有多台设备连接，请只保留这台 iPhone。', 'Multiple devices connected. Leave only this iPhone connected.'],
+    different: ['接入键鼠的设备与所选手机不符，控制已阻止。', 'Another device connected to input. Control is blocked.'],
     suspended: ['手机已暂停输入，请唤醒手机并重新连接。', 'Input suspended. Wake the phone and reconnect.'],
-    unknown: ['读不到设备名称，请重新配对。', 'Cannot identify the device. Pair again.'],
-    paired: ['已配对', 'Paired'],
+    unknown: ['已收到键鼠连接，暂时读不到设备名。', 'Input detected. Device name unavailable.'],
+    paired: ['输入服务已接通', 'Input connected'],
     bleError: ['无法启动蓝牙控制，请重试。', 'Could not start Bluetooth control. Try again.'],
     bleService: ['无法创建蓝牙键鼠服务。请关闭其他蓝牙反控工具后重试。', 'Could not create the Bluetooth input service. Close other Bluetooth control tools and try again.'],
     bleBusy: ['蓝牙广播正被占用。请关闭其他蓝牙反控工具后重试。', 'Bluetooth advertising is busy. Close other Bluetooth control tools and try again.'],

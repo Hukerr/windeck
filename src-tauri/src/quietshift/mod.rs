@@ -1,4 +1,4 @@
-//! WinDeck's composable native adapter to QuietShift Auto 1.0.0-rc.2.
+//! WinDeck's composable native adapter to QuietShift Auto 1.0.0-rc.6.
 //! The signed entry owns the single-instance listener. Only the engaged child
 //! may open SQLite, register a tray or accept business commands.
 #[cfg(feature = "quietshift-local")]
@@ -9,12 +9,13 @@ mod image;
 mod peer;
 mod platform;
 mod publisher;
+mod qs_bridge;
 mod schedule;
 mod supervisor;
 #[cfg(test)]
 mod tests;
 
-use crate::{core::types::DEFAULT_UPDATE_HOURS, AppState};
+use crate::{core::types::DEFAULT_UPDATE_SECONDS, AppState};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, Read},
@@ -48,6 +49,8 @@ pub fn legacy_access() -> Option<parking_lot::MutexGuard<'static, ()>> {
     let guard = CHANNEL.try_lock()?;
     (!managed()).then_some(guard)
 }
+// Only the installed supervisor advertises its clock capabilities.
+static SECOND_CLOCK: AtomicBool = AtomicBool::new(false);
 static WORK: AtomicUsize = AtomicUsize::new(0);
 static PARENT: OnceLock<(u32, PathBuf)> = OnceLock::new();
 static ENROLLED: AtomicBool = AtomicBool::new(false);
@@ -219,11 +222,13 @@ fn policy(state: &AppState) -> Value {
     let pref = Preference::read(state.engine.store());
     let choice = (pref != Preference::Undecided).then_some(pref == Preference::Active);
     let settings = state.engine.get_settings().ok();
-    let allowed = settings.as_ref().is_some_and(|s| s.auto_check_updates);
-    let enabled = controlled() && choice == Some(true) && allowed;
+    let authorized = controlled() && choice == Some(true) && settings.is_some();
+    let enabled = authorized && settings.as_ref().is_some_and(|s| s.auto_check_updates);
+    let seconds = settings.map_or(DEFAULT_UPDATE_SECONDS, |s| s.update_check_interval_seconds);
     ENROLLED.store(pref.enrolled(), Ordering::Release);
     json!({"available":controlled(),"choice":choice,"enabled":enabled,"managed":managed(),
-        "hours":settings.map(|s|s.update_check_interval_hours).unwrap_or(DEFAULT_UPDATE_HOURS),
+        "authorized":authorized, "seconds":seconds, "hours":seconds.div_ceil(3600),
+        "supportsSeconds":SECOND_CLOCK.load(Ordering::Acquire),
         "phase":*PHASE.lock()})
 }
 #[tauri::command]
@@ -233,7 +238,7 @@ pub fn quietshift_status(
 ) -> Result<Value> {
     require(window.label() == "main")?;
     let mut status = policy(&state);
-    if status["enabled"] == true {
+    if status["authorized"] == true {
         let checked =
             schedule::last_check(&cache_path()).filter(|&t| t <= chrono::Utc::now().timestamp());
         status["lastCheck"] = json!(checked);
@@ -250,10 +255,8 @@ pub fn quietshift_choose(
     require(window.label() == "main" && controlled() && platform::standard())?;
     let _channel = CHANNEL.try_lock().ok_or("update check in progress")?;
     if enabled {
-        require(
-            state.engine.get_settings().map_err(err)?.auto_check_updates
-                && !crate::core::updater::legacy_busy(),
-        )?;
+        state.engine.get_settings().map_err(err)?;
+        require(!crate::core::updater::legacy_busy())?;
     }
     let store = state.engine.store();
     store

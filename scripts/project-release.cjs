@@ -92,7 +92,7 @@ function extract(installer, dir) {
 
 function preflight(config) {
   must(!process.env.QUIETSHIFT_SIGNING_KEY && config.repository === repo &&
-    config.id === 'local.windeck.desktop' && config.kind === 'tauri' && config.target === 'win32-x64',
+    config.id === 'local.windeck.desktop' && config.sdk === 'compatible' && config.kind === 'tauri' && config.target === 'win32-x64',
     'Expected the WinDeck local signing workstation');
   const key = path.join(os.homedir(),'.quietshift','auto-signing',config.id+'.pem');
   must(fs.lstatSync(key).isFile() && createPublicKey(createPrivateKey(fs.readFileSync(key)))
