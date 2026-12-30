@@ -168,7 +168,7 @@ fn snapshot(app: &AppHandle, final_read: bool) -> Result<Value> {
     };
     if final_read
         && (busy(&state)
-            || !policy(&state)["enabled"].as_bool().unwrap_or(false)
+            || !policy(&state)["authorized"].as_bool().unwrap_or(false)
             || WORK
                 .compare_exchange(0, SEALED, Ordering::AcqRel, Ordering::Acquire)
                 .is_err())
@@ -279,6 +279,7 @@ impl Session {
         match method {
             "hello" if !self.hello => {
                 require(args["protocol"] == PROTOCOL)?;
+                SECOND_CLOCK.store(args["minSeconds"] == 1, Ordering::Release);
                 self.hello = true;
                 return Ok(
                     json!({"protocol":PROTOCOL,"version":serial(),"pid":std::process::id()}),
@@ -330,6 +331,7 @@ impl Session {
                     Some("waiting") => "waiting",
                     Some("checking") => "checking",
                     Some("offline") => "offline",
+                    Some("scheduleError") => "scheduleError",
                     Some("rolledBack") => "rolledBack",
                     Some("observing") => "observing",
                     _ => "idle",

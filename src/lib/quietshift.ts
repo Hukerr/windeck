@@ -46,7 +46,7 @@ function watchChanges() {
     if (timer) return;
     timer = setTimeout(() => {
       timer = undefined;
-      if (!app.quiet?.enabled || composing || !main()) return;
+      if (!app.quiet?.authorized || composing || !main()) return;
       const s = snapshot();
       const key = JSON.stringify(s);
       if (s && key !== latest) {

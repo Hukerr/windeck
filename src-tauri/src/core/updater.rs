@@ -1712,7 +1712,7 @@ pub fn skip_update_version(
 }
 
 /// Cooldown-gated quiet update check and optional verified background pre-download.
-/// Respects `auto_check_updates`, `update_check_interval_hours`, `background_download_opt_in`,
+/// Respects `auto_check_updates`, `update_check_interval_seconds`, `background_download_opt_in`,
 /// and single-flight + failure backoff so it never spams GitHub or interrupts the user.
 pub fn maybe_auto_check_and_predownload(
     store: &Arc<Store>,
@@ -1727,7 +1727,9 @@ pub fn maybe_auto_check_and_predownload(
     }
     let guard = InFlightGuard(&CHECK_IN_FLIGHT);
 
-    let settings = store.get_settings().unwrap_or_default();
+    let Ok(settings) = store.get_settings() else {
+        return get_update_overview(store, Some(data_dir));
+    };
     let initial = hydrate_and_build_overview(
         store,
         Some(data_dir),
@@ -1744,7 +1746,7 @@ pub fn maybe_auto_check_and_predownload(
         return out;
     }
 
-    let interval_secs = i64::from(settings.update_check_interval_hours) * 3600;
+    let interval_secs = i64::from(settings.update_check_interval_seconds);
     let cooldown_elapsed =
         initial.last_check_ts <= 0 || now_ts.saturating_sub(initial.last_check_ts) >= interval_secs;
     let last_fail = LAST_AUTO_FAIL_TS.load(Ordering::Relaxed);

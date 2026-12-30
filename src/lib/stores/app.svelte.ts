@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { defaultCheckSeconds } from '../update-interval';
 import type { QuietPolicy, PaletteState } from '../quietshift-state';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { api, formatApiError, isTauriRuntime } from '../api';
@@ -74,7 +75,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   lanApiPort: 17390,
   autoCheckUpdates: true,
   backgroundDownloadOptIn: false,
-  updateCheckIntervalHours: 24,
+  updateCheckIntervalSeconds: defaultCheckSeconds,
 };
 
 const DEFAULT_ELEVATION: ElevationStatus = {
@@ -1118,6 +1119,29 @@ class AppStore {
       if (seq === this.auditFetchSeq) {
         this.pushToast('error', `加载审计日志失败：${formatApiError(err)}`);
       }
+    }
+  }
+
+  // Interval changes are persisted first. Failed writes must not show a
+  // different setting or start an unapproved fallback check.
+  async saveCheckInterval(seconds: number) {
+    const next = {
+      ...this.settings,
+      autoCheckUpdates: seconds !== 0,
+      updateCheckIntervalSeconds: seconds || this.settings.updateCheckIntervalSeconds,
+    };
+    const saved = this.inTauri ? await api.saveSettings(next) : next;
+    this.settings.autoCheckUpdates = saved.autoCheckUpdates;
+    this.settings.updateCheckIntervalSeconds = saved.updateCheckIntervalSeconds;
+    if (!this.inTauri) return;
+    await this.readQuiet();
+    if (this.autoUpdateTimer) {
+      clearTimeout(this.autoUpdateTimer);
+      this.autoUpdateTimer = null;
+    }
+    // The regular updater checks only on window open and explicit changes.
+    if (seconds && !this.quiet?.managed && !(this.quiet?.available && this.quiet.choice === null)) {
+      void this.runSilentUpdateCheck();
     }
   }
 

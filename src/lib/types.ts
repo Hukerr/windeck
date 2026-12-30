@@ -43,7 +43,7 @@ export interface AppSettings {
   lanApiPort: number;
   autoCheckUpdates: boolean;
   backgroundDownloadOptIn: boolean;
-  updateCheckIntervalHours: number;
+  updateCheckIntervalSeconds: number;
 }
 
 export interface ActionSpec {

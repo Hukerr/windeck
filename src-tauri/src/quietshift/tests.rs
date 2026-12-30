@@ -13,7 +13,7 @@ fn signed(key: &SigningKey, id: &str, version: u64, content: &Value) -> Vec<u8> 
 fn intervals_start_at_the_last_success_and_include_the_due_second() {
     let last = 1_800_000_000;
     for h in [1, 3, 4, 5, 8, 12, 24, 72, 168] {
-        let period = schedule::period(&json!({"hours":h}));
+        let period = u64::from(schedule::selection(&json!({"enabled":true,"hours":h})).unwrap());
         assert_eq!(period, h * 3600);
         let due = last + period as i64;
         assert_eq!(schedule::remaining(period, Some(last), due - 1), 1);
@@ -22,9 +22,110 @@ fn intervals_start_at_the_last_success_and_include_the_due_second() {
         assert_eq!(schedule::remaining(period, None, last), 0);
         assert_eq!(schedule::remaining(period, Some(last), last - 1), 0);
     }
-    assert_eq!(schedule::period(&json!({})), 24 * 3600);
-    assert_eq!(schedule::period(&json!({"hours":0})), 3600);
-    assert_eq!(schedule::period(&json!({"hours":999})), 168 * 3600);
+    let selected = |p| schedule::selection(&p);
+    assert_eq!(selected(json!({"enabled":true})), Some(24 * 3600));
+    assert_eq!(selected(json!({"enabled":true,"hours":0})), Some(3600));
+    assert_eq!(
+        selected(json!({"enabled":true,"hours":999})),
+        Some(168 * 3600)
+    );
+    assert_eq!(
+        selected(json!({"enabled":true,"hours":24,"seconds":60})),
+        Some(60)
+    );
+    assert_eq!(selected(json!({"enabled":true,"seconds":0})), None);
+    assert_eq!(
+        selected(json!({"authorized":true,"enabled":false})),
+        Some(0)
+    );
+    assert_eq!(selected(json!({"authorized":false,"enabled":true})), None);
+}
+
+#[test]
+fn clock_uses_completion_time_and_cancels_stale_deadlines() {
+    use schedule::{Clock, Event};
+    let start = std::time::Instant::now();
+    let t = |s| start + std::time::Duration::from_secs(s);
+    let mut clock = Clock::new(true);
+    assert!(clock.request().is_none());
+    clock.select(Some(900));
+    let req = clock.request().unwrap();
+    assert_eq!(req.event, Event::Startup);
+    clock.apply(req, Ok(Some(std::time::Duration::ZERO)), t(0));
+    assert!(clock.take_due(t(0)));
+    assert!(!clock.take_due(t(0)));
+    clock.select(Some(60)); // Changed while downloading
+    clock.finish(true, t(20));
+    let next = clock.request().unwrap();
+    assert_eq!(next.bounds(), (60000, 66000));
+    clock.apply(next, Ok(Some(std::time::Duration::from_secs(60))), t(24));
+    assert!(!clock.take_due(t(79)));
+    clock.select(Some(3600));
+    let stale = clock.request().unwrap();
+    clock.select(Some(300));
+    clock.apply(stale, Ok(stale.portable()), t(79));
+    let req = clock.request().unwrap();
+    clock.apply(req, Ok(req.portable()), t(80));
+    assert!(!clock.take_due(t(100)));
+    clock.select(Some(60));
+    let short = clock.request().unwrap();
+    clock.apply(short, Ok(short.portable()), t(100));
+    clock.select(Some(60));
+    assert!(clock.request().is_none());
+    assert!(clock.take_due(t(100)));
+    clock.finish(true, t(105));
+    clock.select(Some(0));
+    let off = clock.request().unwrap();
+    assert!(off.portable().is_none());
+    clock.apply(off, Ok(None), t(110));
+    assert!(!clock.take_due(t(10000)) && clock.authorized());
+    clock.select(Some(900));
+    let resumed = clock.request().unwrap();
+    assert_eq!(resumed.event, Event::Startup);
+    clock.select(None);
+    clock.apply(resumed, Ok(resumed.portable()), t(120));
+    assert!(!clock.authorized() && !clock.take_due(t(10000)));
+}
+
+#[test]
+fn clock_backoff_connectivity_and_invalid_plan() {
+    use schedule::{Clock, Event};
+    let t = std::time::Instant::now();
+    let mut clock = Clock::new(false);
+    clock.select(Some(60));
+    let req = clock.request().unwrap();
+    clock.apply(req, Ok(req.portable()), t);
+    assert!(!clock.take_due(t + std::time::Duration::from_secs(300)));
+    clock.network(true);
+    let req = clock.request().unwrap();
+    assert_eq!(req.event, Event::Online);
+    clock.apply(req, Ok(req.portable()), t);
+    assert!(clock.take_due(t + std::time::Duration::from_secs(2)));
+    for n in 1..=20 {
+        clock.finish(false, t);
+        let req = clock.request().unwrap();
+        let base = (60000u64 << n).min(86400000);
+        assert_eq!(req.bounds(), (base, base + 60000.min(base / 10)));
+    }
+    let unchanged = supervisor::response("latest.qsu", 304, vec![]);
+    assert_eq!(unchanged, Ok(None));
+    for (name, code, body) in [
+        ("latest.qsu", 304, vec![1]),
+        ("blocks/x.qsb", 304, vec![]),
+        ("latest.qsu", 503, vec![]),
+    ] {
+        assert!(supervisor::response(name, code, body).is_err());
+    }
+    clock.finish(unchanged.is_ok(), t);
+    let req = clock.request().unwrap();
+    assert_eq!(req.failures, 0);
+    clock.apply(req, Err("bad plan".into()), t);
+    clock.network(false);
+    clock.network(true);
+    assert!(clock.invalid && clock.request().is_none() && !clock.take_due(t));
+    clock.select(Some(604800));
+    clock.finish(false, t);
+    assert_eq!(clock.request().unwrap().bounds(), (604800000, 604860000));
 }
 
 #[test]

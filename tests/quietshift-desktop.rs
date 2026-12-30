@@ -70,7 +70,8 @@ pub fn listen(app: &AppHandle) {
                 }
                 "inspect" | "type" | "edit" | "enable" | "disable" | "find" | "enter"
                 | "dialog" | "cancel" | "weather" | "compose" | "done" | "typing" | "scan"
-                | "draft" | "discard" => {
+                | "draft" | "discard" | "off" | "minute" | "five" | "fifteen" | "thirty"
+                | "sixHours" => {
                     let call = format!(
                         "({})({},{})",
                         include_str!("quietshift-webview.js"),

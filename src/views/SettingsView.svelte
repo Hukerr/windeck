@@ -32,6 +32,7 @@
   import { appStore } from '../lib/stores/app.svelte';
   import QuietUpdates from '../components/QuietUpdates.svelte';
   import { readyAction } from '../lib/update-action';
+  import { checkIntervals, intervalLabel } from '../lib/update-interval';
   import type {
     AppSettings,
     ElevationMode,
@@ -110,21 +111,27 @@
     installMode !== 'nsis' && activeDownload?.applyMode === 'nsis',
   );
   let applyLabel = $derived(manualSetup ? '打开安装程序' : '立即更新并重启');
-  const presets = [1, 3, 4, 5, 8, 12, 24, 72, 168];
-  const checkHours = $derived(appStore.settings.updateCheckIntervalHours);
-  // A backup may contain a valid interval outside the current presets.
-  const intervals = $derived(presets.includes(checkHours)
-    ? presets : [...presets, checkHours].sort((a, b) => a - b));
+  const checkSeconds = $derived(appStore.settings.updateCheckIntervalSeconds);
+  const intervals = $derived(checkIntervals(checkSeconds));
+  const oldClock = $derived(appStore.quiet?.managed && !appStore.quiet.supportsSeconds);
+  let savingInterval = $state(false);
 
-  function intervalLabel(hours: number) {
-    if (hours === 72 || hours === 168) return en ? `${hours / 24} days` : `${hours / 24} 天`;
-    return en ? `${hours} ${hours === 1 ? 'hour' : 'hours'}` : `${hours} 小时`;
+  async function setIntervalChoice(seconds: number) {
+    if (savingInterval || (seconds !== 0 && !intervals.includes(seconds))) return;
+    savingInterval = true;
+    try {
+      await appStore.saveCheckInterval(seconds);
+    } catch (err) {
+      appStore.pushToast('error', formatApiError(err));
+    } finally {
+      savingInterval = false;
+    }
   }
 
   let updatePolicyBadge = $derived.by(() => {
     if (!appStore.settings.autoCheckUpdates) return en ? 'Manual only' : '仅手动检查';
     const download = appStore.settings.backgroundDownloadOptIn;
-    const period = intervalLabel(checkHours);
+    const period = intervalLabel(checkSeconds, en);
     if (en) return `Every ${period} · ${download ? 'Pre-download' : 'Notify only'}`;
     return `每 ${period} · ${download ? '后台预下载' : '仅提醒'}`;
   });
@@ -502,17 +509,23 @@
     data-qs-persisted
     class="shrink-0 cursor-pointer rounded-lg bg-surface px-2 py-1 text-[12px] text-ink"
     aria-label={en ? 'Check interval' : '检查间隔'}
-    value={appStore.settings.autoCheckUpdates ? checkHours : 0}
+    disabled={savingInterval}
+    data-qs-busy={savingInterval || undefined}
+    value={appStore.settings.autoCheckUpdates ? checkSeconds : 0}
     onchange={(event) => {
-      const hours = Number(event.currentTarget.value);
-      patch(hours ? { autoCheckUpdates: true, updateCheckIntervalHours: hours } : { autoCheckUpdates: false });
+      const select = event.currentTarget;
+      const seconds = Number(select.value);
+      select.value = String(appStore.settings.autoCheckUpdates ? checkSeconds : 0);
+      void setIntervalChoice(seconds);
     }}
   >
     {#if allowOff}
-      <option value={0}>{en ? 'Off' : '关闭'}</option>
+      <option value={0}>{intervalLabel(0, en)}</option>
     {/if}
-    {#each intervals as hours (hours)}
-      <option value={hours}>{intervalLabel(hours)}</option>
+    {#each intervals as seconds (seconds)}
+      <option value={seconds} disabled={allowOff && oldClock && seconds % 3600 !== 0}>
+        {intervalLabel(seconds, en)}
+      </option>
     {/each}
   </select>
 {/snippet}
@@ -580,6 +593,12 @@
           <span>{en ? 'Stable release check interval' : '正式版检查间隔'}</span>
           {@render intervalSelect(true)}
         </div>
+        {#if oldClock}
+          <p class="text-[12px] text-ink-muted" role="status">
+            {en ? 'This launcher only supports whole hours. Install a current signed build once to use minute intervals.'
+              : '当前启动器仅支持整小时。请用新版签名安装包覆盖安装一次，即可选择分钟。'}
+          </p>
+        {/if}
       {/if}
     </section>
   {/if}
@@ -646,7 +665,8 @@
         <div>
           <div class="text-[12.5px] font-medium text-ink">低频自动检查更新</div>
           <div class="text-[11.5px] text-ink-subtle">
-            默认开启；仅在打开主窗口后延迟检查，严格按周期限流（同一周期内反复开关窗口零联网），不弹大窗打扰。
+            {en ? 'The regular updater checks when the window opens or you change the interval, subject to the cooldown.'
+              : '普通更新器在打开主窗口或修改间隔时检查。冷却时间内不重复请求。'}
           </div>
         </div>
         <button
@@ -654,7 +674,8 @@
           role="switch"
           aria-checked={appStore.settings.autoCheckUpdates}
           aria-label="低频自动检查更新"
-          onclick={() => patch({ autoCheckUpdates: !appStore.settings.autoCheckUpdates })}
+          disabled={savingInterval}
+          onclick={() => void setIntervalChoice(appStore.settings.autoCheckUpdates ? 0 : checkSeconds)}
           class="relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full transition-colors cursor-pointer {appStore.settings.autoCheckUpdates
             ? 'bg-accent'
             : 'bg-border-strong'}"
@@ -676,7 +697,7 @@
                 每个周期内最多静默检查一次；每个新版本仅首次展示轻横幅，关闭后保留顶栏与托盘安静徽章。
               </div>
             </div>
-            {@render intervalSelect(false)}
+            {@render intervalSelect(true)}
           </div>
 
           <div class="flex items-center justify-between gap-4 border-t border-border/70 pt-2.5">

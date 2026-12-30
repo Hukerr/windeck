@@ -15,6 +15,7 @@ pub struct Peer {
     ticket: u64,
     pub checkpoint: Arc<parking_lot::Mutex<Value>>,
     pub consent: Arc<AtomicBool>,
+    pub policy_dirty: Arc<AtomicBool>,
     pub quit: Arc<AtomicBool>,
     pub version: u64,
     _image: File,
@@ -58,10 +59,12 @@ impl Peer {
         let input = child.stdin.take();
         let (tx, replies) = mpsc::sync_channel(8);
         let consent = Arc::new(AtomicBool::new(false));
+        let policy_dirty = Arc::new(AtomicBool::new(true));
         let quit = Arc::new(AtomicBool::new(false));
         let checkpoint = Arc::new(parking_lot::Mutex::new(Value::Null));
         {
             let consent = consent.clone();
+            let policy_dirty = policy_dirty.clone();
             let quit = quit.clone();
             let cp = checkpoint.clone();
             std::thread::spawn(move || {
@@ -76,7 +79,13 @@ impl Peer {
                         Some("detached") => {
                             *cp.lock() = json!({"state":null,"bounds":null});
                         }
-                        Some("policy") => consent.store(data["enabled"] == true, Ordering::Release),
+                        Some("policy") => {
+                            // The interval's "off" leaves the authorized SDK clock and
+                            // in-progress handoffs intact. Revoking consent stops both.
+                            let authorized = data.get("authorized").unwrap_or(&data["enabled"]);
+                            consent.store(authorized == true, Ordering::Release);
+                            policy_dirty.store(true, Ordering::Release);
+                        }
                         Some("quit") => {
                             quit.store(true, Ordering::Release);
                             consent.store(false, Ordering::Release);
@@ -100,10 +109,11 @@ impl Peer {
             checkpoint,
             quit,
             consent,
+            policy_dirty,
             version,
             _image: guard,
         };
-        let hi = p.call("hello", json!({"protocol":PROTOCOL}))?;
+        let hi = p.call("hello", json!({"protocol":PROTOCOL,"minSeconds":1}))?;
         require(hi["pid"] == p.pid() && hi["version"] == version && hi["protocol"] == PROTOCOL)?;
         Ok(p)
     }

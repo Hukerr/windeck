@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::core::error::{AppError, AppResult};
 use crate::core::types::{
-    update_hours, AppSettings, AuditEntry, DbStats, ProxyTrafficAppStat, ProxyTrafficBucket,
+    AppSettings, AuditEntry, DbStats, ProxyTrafficAppStat, ProxyTrafficBucket,
     ProxyTrafficReport, ProxyTrafficSummary, RiskLevel, SceneProfile, SnapshotRecord,
 };
 
@@ -86,6 +86,11 @@ impl Store {
     }
 
     fn initialize(conn: Connection, path: PathBuf) -> rusqlite::Result<Self> {
+        let existing_profile: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='kv_store')",
+            [],
+            |row| row.get(0),
+        )?;
         conn.execute_batch(
             r#"
             PRAGMA busy_timeout = 5000;
@@ -191,6 +196,13 @@ impl Store {
             INSERT OR IGNORE INTO schema_meta(key, value) VALUES ('schema_version', '1');
             "#,
         )?;
+        // Even a user who never opened Settings has an existing preference.
+        // Seed only missing rows, so a restart cannot turn 15 minutes into 24 h.
+        let seconds = if existing_profile { 24 * 3600 } else { crate::core::types::DEFAULT_UPDATE_SECONDS };
+        conn.execute(
+            "INSERT OR IGNORE INTO kv_store(key, value_json, updated_at) VALUES (?1, ?2, ?3)",
+            params![SETTINGS_KEY, serde_json::json!({"updateCheckIntervalSeconds":seconds}).to_string(), Utc::now().to_rfc3339()],
+        )?;
         Ok(Self {
             conn: Mutex::new(conn),
             path,
@@ -255,7 +267,10 @@ impl Store {
 
     pub fn get_settings(&self) -> AppResult<AppSettings> {
         let mut settings = match self.get_kv(SETTINGS_KEY)? {
-            Some(raw) => serde_json::from_str::<AppSettings>(&raw).unwrap_or_default(),
+            Some(raw) => serde_json::from_str::<AppSettings>(&raw).unwrap_or_else(|_| AppSettings {
+                auto_check_updates: false,
+                ..AppSettings::default()
+            }),
             None => AppSettings::default(),
         };
         if !matches!(settings.theme.as_str(), "system" | "light" | "dark") {
@@ -268,7 +283,6 @@ impl Store {
         if !matches!(settings.language.as_str(), "zh-CN" | "en-US") {
             settings.language = "zh-CN".to_string();
         }
-        settings.update_check_interval_hours = update_hours(settings.update_check_interval_hours);
         Ok(settings)
     }
 
@@ -294,7 +308,8 @@ impl Store {
         if settings.lan_api_port < 1024 {
             settings.lan_api_port = 17390;
         }
-        settings.update_check_interval_hours = update_hours(settings.update_check_interval_hours);
+        settings.update_check_interval_seconds = settings.update_check_interval_seconds
+            .clamp(1, crate::core::types::MAX_UPDATE_SECONDS);
         let raw = serde_json::to_string(&settings)?;
         self.set_kv(SETTINGS_KEY, &raw)?;
         Ok(settings)
@@ -1238,6 +1253,39 @@ mod tests {
     }
 
     #[test]
+    fn keep_interval_on_upgrade_even_without_a_settings_row() {
+        let path = std::env::temp_dir().join(format!("windeck-{}.db", Uuid::new_v4()));
+        assert_eq!(Store::open(&path).unwrap().get_settings().unwrap().update_check_interval_seconds, 900);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.get_settings().unwrap().update_check_interval_seconds, 900);
+        store.conn.lock().execute("DELETE FROM kv_store WHERE key=?1", [SETTINGS_KEY]).unwrap();
+        drop(store);
+        let old = Store::open(&path).unwrap();
+        assert_eq!(old.get_settings().unwrap().update_check_interval_seconds, 86400);
+        for h in [1, 4, 24, 37, 168] {
+            let raw = serde_json::json!({"autoCheckUpdates":false,"updateCheckIntervalHours":h,
+                "theme":"dark"}).to_string();
+            old.set_kv(SETTINGS_KEY,&raw).unwrap();
+            let s = old.get_settings().unwrap();
+            assert!(!s.auto_check_updates);
+            assert_eq!(s.update_check_interval_seconds, h * 3600);
+            assert_eq!(old.get_kv(SETTINGS_KEY).unwrap().as_deref(),Some(raw.as_str()));
+        }
+        old.set_kv(SETTINGS_KEY, r#"{"updateCheckIntervalSeconds":60,"updateCheckIntervalHours":24}"#).unwrap();
+        let s = old.get_settings().unwrap();
+        assert_eq!(s.update_check_interval_seconds, 60);
+        assert_eq!(serde_json::to_value(&s).unwrap()["updateCheckIntervalHours"], 1);
+        for bad in ["0", "-1", "1.5", "604801", r#""1m""#] {
+            let raw = format!(r#"{{"updateCheckIntervalSeconds":{bad}}}"#);
+            assert!(serde_json::from_str::<AppSettings>(&raw).is_err());
+            old.set_kv(SETTINGS_KEY,&raw).unwrap();
+            assert!(!old.get_settings().unwrap().auto_check_updates);
+        }
+        drop(old);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn settings_clamp_and_roundtrip() {
         let store = Store::open_in_memory().unwrap();
         let mut s = store.get_settings().unwrap();
@@ -1248,7 +1296,7 @@ mod tests {
         let old: AppSettings = serde_json::from_str(r#"{"autoPredownloadUpdates":true}"#).unwrap();
         assert!(!old.background_download_opt_in);
         s.background_download_opt_in = true;
-        assert_eq!(s.update_check_interval_hours, 24);
+        assert_eq!(s.update_check_interval_seconds, 900);
 
         s.elevation_ttl_secs = 99999;
         s.elevation_mode = ElevationMode::Single;
@@ -1257,7 +1305,7 @@ mod tests {
         s.glass_tint = "invalid".to_string();
         s.decoration_mode = crate::core::types::DecorationMode::Seasons;
         s.window_backdrop = "bogus".to_string();
-        s.update_check_interval_hours = 999;
+        s.update_check_interval_seconds = 999 * 3600;
         let saved = store.save_settings(s).unwrap();
         assert_eq!(saved.elevation_ttl_secs, 1800);
         assert_eq!(saved.elevation_mode, ElevationMode::Single);
@@ -1269,7 +1317,7 @@ mod tests {
             crate::core::types::DecorationMode::Seasons
         );
         assert_eq!(saved.window_backdrop, "acrylic");
-        assert_eq!(saved.update_check_interval_hours, 168);
+        assert_eq!(saved.update_check_interval_seconds, 168 * 3600);
         assert!(store.get_settings().unwrap().background_download_opt_in);
 
         // Legacy v0.1.7 JSON without glassTint / windowBackdrop / predownload fields must deserialize cleanly.
@@ -1282,7 +1330,7 @@ mod tests {
         assert_eq!(parsed.language, "zh-CN");
         assert!(!parsed.auto_check_updates);
         assert!(!parsed.background_download_opt_in);
-        assert_eq!(parsed.update_check_interval_hours, 24);
+        assert_eq!(parsed.update_check_interval_seconds, 24 * 3600);
 
         // Language roundtrip and invalid fallback.
         let mut s_lang = store.get_settings().unwrap();

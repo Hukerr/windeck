@@ -123,10 +123,35 @@ fn default_window_backdrop() -> String {
     "acrylic".to_string()
 }
 
-pub(crate) const DEFAULT_UPDATE_HOURS: u32 = 24;
+pub(crate) const DEFAULT_UPDATE_SECONDS: u32 = 15 * 60;
+pub(crate) const MAX_UPDATE_SECONDS: u32 = 168 * 3600;
 
-pub(crate) fn update_hours(hours: u32) -> u32 {
-    hours.clamp(1, 168)
+// New settings are always expressed in seconds. An existing profile or backup
+// without an interval previously used 24 h. Keep an hours projection for a
+// rollback to an older WinDeck that cannot represent a sub-hour interval.
+fn read_interval<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Interval {
+        #[serde(alias = "update_check_interval_seconds")]
+        update_check_interval_seconds: Option<u32>,
+        #[serde(alias = "update_check_interval_hours")]
+        update_check_interval_hours: Option<u32>,
+    }
+    let old = Interval::deserialize(d)?;
+    match old.update_check_interval_seconds {
+        Some(seconds @ 1..=MAX_UPDATE_SECONDS) => Ok(seconds),
+        Some(_) => Err(serde::de::Error::custom("invalid update interval")),
+        None => Ok(old.update_check_interval_hours.unwrap_or(24).clamp(1, 168) * 3600),
+    }
+}
+
+fn write_interval<S: serde::Serializer>(seconds: &u32, s: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut fields = s.serialize_map(Some(2))?;
+    fields.serialize_entry("updateCheckIntervalSeconds", seconds)?;
+    fields.serialize_entry("updateCheckIntervalHours", &seconds.div_ceil(3600))?;
+    fields.end()
 }
 
 fn default_language() -> String {
@@ -172,14 +197,14 @@ pub struct AppSettings {
     /// Reserved for future optional axum LAN Web API (always disabled in Phase 0).
     pub lan_api_enabled: bool,
     pub lan_api_port: u16,
-    /// Quiet low-frequency check for GitHub Releases on window open (cooldown-gated, default true).
-    #[serde(default = "default_true")]
+    /// Permit automatic application checks. QuietShift enrollment is independent.
+    #[serde(default = "default_true", alias = "auto_check_updates")]
     pub auto_check_updates: bool,
     /// New opt-in key: older builds saved an implicit true for autoPredownloadUpdates.
     #[serde(default)]
     pub background_download_opt_in: bool,
-    /// Minimum hours between successful automatic checks (1..=168, default 24).
-    pub update_check_interval_hours: u32,
+    #[serde(flatten, deserialize_with = "read_interval", serialize_with = "write_interval")]
+    pub update_check_interval_seconds: u32,
 }
 
 impl Default for AppSettings {
@@ -199,7 +224,7 @@ impl Default for AppSettings {
             lan_api_port: 17390,
             auto_check_updates: true,
             background_download_opt_in: false,
-            update_check_interval_hours: DEFAULT_UPDATE_HOURS,
+            update_check_interval_seconds: DEFAULT_UPDATE_SECONDS,
         }
     }
 }

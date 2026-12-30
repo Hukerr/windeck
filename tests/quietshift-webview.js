@@ -6,7 +6,20 @@ async (action, scanRoot) => {
   const report = value => call('quietshift_reply', { id: 2147483647, value });
   const key = (el, key, ctrlKey = false) => el.dispatchEvent(new KeyboardEvent('keydown', {key, ctrlKey, bubbles:true}));
   try {
-    if (action === 'enable' || action === 'disable') {
+    const choices = {off:0, minute:60, five:300, fifteen:900, thirty:1800, sixHours:21600};
+    const interval = () => $('select[aria-label="检查间隔"]');
+    if (Object.hasOwn(choices, action)) {
+      const select = interval();
+      if (!select || select.disabled) throw Error('missing interval');
+      const option = [...select.options].find(o => Number(o.value) === choices[action]);
+      if (!option || option.disabled) throw Error('choice not available');
+      select.value = option.value;
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+      for (let i=0; i<80; i++) {
+        await wait(25);
+        if (interval() && !interval().disabled && Number(interval().value) === choices[action]) break;
+      }
+    } else if (action === 'enable' || action === 'disable') {
       const toggle = $('button[aria-label="自动更新"]') ??
         [...document.querySelectorAll('button')].find(b => b.innerText.trim() === '启用自动更新');
       if (!toggle) throw Error('missing opt-in');
@@ -62,6 +75,7 @@ async (action, scanRoot) => {
     const f = $('[data-qs-search]');
     await report({action, version:document.body.innerText.match(/v\d+\.\d+\.\d+/)?.[0],
       isSettings:!!$('button[aria-label="自动更新"]'), scan:!!window.scanFinished,
+      interval:interval()?.value, choices:interval() && [...interval().options].map(o => Number(o.value)),
       dns:!!$('main')?.innerText.includes('DNS 延迟'),
       draft:!!$('main [data-qs-busy]'),
       loaded:$('main')?.dataset.ready, scroll:$('main')?.scrollTop,

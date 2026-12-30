@@ -12,7 +12,7 @@ use crate::core::ecoqos::ECOQOS_WHITELIST_KEY;
 use crate::core::error::{AppError, AppResult};
 use crate::core::store::Store;
 use crate::core::types::{
-    default_dashboard_section_order, update_hours, ActionPreview, ActionSpec, AppSettings,
+    default_dashboard_section_order, ActionPreview, ActionSpec, AppSettings,
     ConfigImportSummary, DashboardLayoutConfig, DashboardWidgetItem, ElevatedCommand,
     ExeMetaPreview, ExternalToolEntry, FavoriteItem, FileLockHolder, FileLockReport, HistoryItem,
     ManagedWindowInfo, RiskLevel, SceneProfile, WindowManagerSnapshot,
@@ -1690,7 +1690,6 @@ fn normalize_imported_settings(mut settings: AppSettings) -> AppSettings {
     if settings.lan_api_port < 1024 {
         settings.lan_api_port = 17390;
     }
-    settings.update_check_interval_hours = update_hours(settings.update_check_interval_hours);
     settings
 }
 
@@ -1947,18 +1946,33 @@ mod tests {
     fn update_intervals_survive_save_and_backup_without_enabling_checks() {
         let source = Store::open_in_memory().unwrap();
         let restored = Store::open_in_memory().unwrap();
-        for hours in [1, 3, 4, 5, 8, 12, 24, 36, 72, 168] {
+        for seconds in [60, 300, 900, 1800, 3600, 6 * 3600, 37 * 3600, 168 * 3600, 125] {
             let settings = AppSettings {
-                update_check_interval_hours: hours,
+                update_check_interval_seconds: seconds,
                 auto_check_updates: false,
                 ..AppSettings::default()
             };
             let saved = source.save_settings(settings).unwrap();
-            assert_eq!(saved.update_check_interval_hours, hours);
+            assert_eq!(saved.update_check_interval_seconds, seconds);
             import_config_bundle(&restored, &export_config_bundle(&source).unwrap()).unwrap();
             let saved = restored.get_settings().unwrap();
-            assert_eq!(saved.update_check_interval_hours, hours);
+            assert_eq!(saved.update_check_interval_seconds, seconds);
             assert!(!saved.auto_check_updates);
+        }
+
+        // Backups made before the introduction of seconds, including old
+        // non-preset values and profiles with automatic checks disabled.
+        let mut bundle: Value = serde_json::from_str(&export_config_bundle(&source).unwrap()).unwrap();
+        for (settings, seconds, enabled) in [
+            (json!({"updateCheckIntervalHours":24, "autoCheckUpdates":true}), 86400, true),
+            (json!({"update_check_interval_hours":37, "auto_check_updates":false}), 37 * 3600, false),
+            (json!({"updateCheckIntervalHours":3, "updateCheckIntervalSeconds":60, "autoCheckUpdates":false}), 60, false),
+        ] {
+            bundle["settings"] = settings;
+            import_config_bundle(&restored, &bundle.to_string()).unwrap();
+            let saved = restored.get_settings().unwrap();
+            assert_eq!(saved.update_check_interval_seconds, seconds);
+            assert_eq!(saved.auto_check_updates, enabled);
         }
     }
 
