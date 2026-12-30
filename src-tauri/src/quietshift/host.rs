@@ -144,7 +144,7 @@ fn snapshot(app: &AppHandle, final_read: bool) -> Result<Value> {
     {
         return Ok(json!({"busy":true}));
     }
-    let snap = if let Some(w) = app.get_webview_window("main") {
+    let mut snap = if let Some(w) = app.get_webview_window("main") {
         let b = bounds(&w)?;
         // Windows reports (-32000, -32000) and the icon size when minimized.
         // Wait for restore instead of replacing the saved normal placement.
@@ -166,6 +166,25 @@ fn snapshot(app: &AppHandle, final_read: bool) -> Result<Value> {
     } else {
         json!({"state":null,"bounds":null})
     };
+    // Keep the native rendezvous outside the renderer's whitelisted state.
+    // A busy controller or failed allocation must leave the old host running.
+    match app
+        .state::<std::sync::Arc<crate::mijia::Controller>>()
+        .offer()
+    {
+        Ok(Some(id)) => snap["mijiaLive"] = json!(id),
+        Ok(None) => (),
+        Err(e) => {
+            if final_read && PIPE.lock().is_some() {
+                let _ = ui("resume", Value::Null);
+            }
+            return if e == "busy" {
+                Ok(json!({"busy":true}))
+            } else {
+                Err(err(e))
+            };
+        }
+    }
     if final_read
         && (busy(&state)
             || !policy(&state)["authorized"].as_bool().unwrap_or(false)
@@ -214,9 +233,22 @@ fn prepare(app: &AppHandle, snapshot: &Value) -> Result<()> {
     }
     require(ui("restore", snapshot["state"].clone())? == true)
 }
-fn engage(app: &AppHandle, saved: &Value) -> Result<()> {
+fn engage(
+    app: &AppHandle,
+    saved: &Value,
+    incoming: Option<crate::mijia::continuity::Bridge>,
+) -> Result<()> {
     let route = saved["open"].as_str().map(String::from);
     on_main(app, move |a| crate::activate(a, route).map_err(err))?;
+    if let Some(bridge) = incoming {
+        let layout = app.state::<AppState>().engine.get_dashboard_layout();
+        let enabled = layout.widgets.iter().any(|w| w.kind == "mijia");
+        // A revoked session during rollback stays revoked. Normal remembered
+        // logins can always reload from DPAPI on the first dashboard read.
+        let _ = app
+            .state::<std::sync::Arc<crate::mijia::Controller>>()
+            .accept(bridge, enabled);
+    }
     #[cfg(feature = "quietshift-local")]
     super::acceptance::listen(app);
     let b = &saved["bounds"];
@@ -270,6 +302,7 @@ struct Session {
     hello: bool,
     shown: bool,
     saved: Option<Value>,
+    incoming: Option<crate::mijia::continuity::Bridge>,
     legacy_timer: schedule::LegacyTimer,
 }
 impl Session {
@@ -286,13 +319,25 @@ impl Session {
                 );
             }
             "restore" if !live => {
+                // Acquire a handle before the old host releases its own.
+                // The stable launcher forwards this field even on 0.2.10.
+                // On older launchers a crashed candidate may have held the
+                // last handle. Never let a missing lease prevent rollback.
+                self.incoming = args["mijiaLive"]
+                    .as_str()
+                    .and_then(|id| crate::mijia::continuity::Bridge::open(id).ok());
+                if args["requireMijia"] == true {
+                    require(self.incoming.is_some())?;
+                }
                 prepare(app, &args)?;
                 self.saved = Some(args);
             }
             "snapshot" if live => return snapshot(app, args["afterFocus"] == true),
             // show arms the window. Actual visibility waits for exclusive ownership.
             "show" if !live && self.saved.is_some() => self.shown = true,
-            "engage" if !live && self.shown => engage(app, self.saved.as_ref().unwrap())?,
+            "engage" if !live && self.shown => {
+                engage(app, self.saved.as_ref().unwrap(), self.incoming.take())?
+            }
             "resume" if live => {
                 let _ = WORK.compare_exchange(SEALED, 0, Ordering::AcqRel, Ordering::Acquire);
                 if app.get_webview_window("main").is_some() {

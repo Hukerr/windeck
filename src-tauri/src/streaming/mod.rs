@@ -15,7 +15,7 @@ use crate::{
         actions::ElevatedExecutor,
         store::Store,
         types::{ElevatedCommand, RiskLevel},
-        win_util,
+        updater, win_util,
     },
     AppState,
 };
@@ -38,6 +38,30 @@ const WAIT: &str = "正在处理另一项串流操作，请稍后重试。";
 const AGAIN: &str = "请先重新检测本机串流环境。";
 const CONFIRM: &str = "请先确认这次操作对电脑的影响。";
 const PROGRESS: &str = "windeck://streaming-progress";
+const UPDATE_HELPER: &str = "请先更新 WinDeck 的本机管理组件，再使用串流维护功能。";
+
+// Streaming was added to the stable entry's command allowlist in 0.2.12.
+// This is only a compatibility check. The signed entry, UAC approval and
+// worker-side checks remain mandatory for every privileged action.
+fn worker_supported(version: Option<&str>) -> bool {
+    version.is_some_and(|v| v == "0.2.12" || updater::compare_versions("0.2.12", v) > 0)
+}
+
+fn worker_update() -> Option<Value> {
+    let version = crate::quietshift::entry_version();
+    (!worker_supported(version.as_deref())).then(|| json!({
+        "version": version, "mode": updater::detect_install_mode(),
+        "release": format!("{}/tag/v{}",updater::GITHUB_RELEASES_URL,updater::current_app_version())
+    }))
+}
+
+fn maintenance_error(message: String) -> String {
+    if message.contains("unknown variant `streaming`") {
+        UPDATE_HELPER.into()
+    } else {
+        message
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -130,8 +154,11 @@ fn snapshot(app: &AppHandle, h: Host, message: &str) -> Value {
     let store = state.engine.store();
     let session = h.session();
     let access = status(store, &h);
-    let prefs = Preferences::load(store);
-    let can_upgrade = h.managed
+    let mut prefs = Preferences::load(store);
+    prefs.notice = maintenance_error(prefs.notice);
+    let helper = worker_update();
+    let can_upgrade = helper.is_none()
+        && h.managed
         && h.service_ok
         && !h.custom_cert
         && !h.upnp
@@ -144,7 +171,7 @@ fn snapshot(app: &AppHandle, h: Host, message: &str) -> Value {
         && h.lan().is_ok()
         && !h.root.join(r"scripts\add-firewall-rule.bat").exists();
     let value = json!({"host":h,"access":access,"session":session,"message":message,"prefs":prefs,
-        "hasUpdate":prefs.newer(&h.version),"canUpgrade":can_upgrade});
+        "hasUpdate":prefs.newer(&h.version),"canUpgrade":can_upgrade,"workerUpdate":helper});
     *app.state::<ManagerState>().last.lock() = Some(h);
     value
 }
@@ -176,6 +203,10 @@ fn progress(app: &AppHandle, phase: &str, received: u64, total: u64) {
     );
 }
 fn maintain(app: &AppHandle, op: Op, h: Host, background: bool) -> Result<(Host, String)> {
+    // Fail before downloading anything, even for direct IPC or background jobs.
+    if worker_update().is_some() {
+        return err(UPDATE_HELPER);
+    }
     let state = app.state::<AppState>();
     let store = state.engine.store();
     let mut prefs = Preferences::load(store);
@@ -242,7 +273,7 @@ fn maintain(app: &AppHandle, op: Op, h: Host, background: bool) -> Result<(Host,
         None,
         None,
     );
-    let receipt = outcome.map_err(|e| e.to_string())?;
+    let receipt = outcome.map_err(|e| maintenance_error(e.to_string()))?;
     progress(app, "verifyingService", 0, 0);
     let mut after = machine::inspect()?;
     if receipt["reboot"] == true {
@@ -326,6 +357,9 @@ fn run(app: &AppHandle, req: Request) -> Result<Value> {
             confirmed,
         } => {
             if automatic {
+                if worker_update().is_some() {
+                    return err(UPDATE_HELPER);
+                }
                 confirm(confirmed)?
             }
             let h = cached()?;
@@ -457,7 +491,8 @@ fn tick(app: &AppHandle) -> Result<()> {
     if prefs.due(t) {
         prefs.check(store)?;
     }
-    if !prefs.pending(t) {
+    // Do not spend the one automatic attempt on an incompatible helper.
+    if !prefs.pending(t) || worker_update().is_some() {
         return Ok(());
     }
     let h = machine::inspect()?;

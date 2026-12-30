@@ -21,6 +21,7 @@ export interface Snapshot {
   host: Host; access: Access; session: Session; message: string;
   prefs: { daily: boolean; automatic: boolean; checked: number; notice: string; latest: { version: string; notes: string; date: string; bytes: number } | null };
   hasUpdate: boolean; canUpgrade: boolean;
+  workerUpdate: { version: string | null; mode: 'nsis' | 'portable'; release: string } | null;
 }
 export interface Progress { phase: string; received: number; total: number }
 export interface Pending { id: string; name: string }
@@ -76,9 +77,24 @@ export function primary(s: Snapshot): Choice {
   if (['blocked', 'policy', 'unknown', 'disabled'].includes(h.firewall) || h.discovery === 'failed') return 'diagnose';
   return 'pair';
 }
+export function requiresWorker(choice: Choice): boolean {
+  return ['enable', 'start', 'stop', 'manual', 'automatic', 'upgrade', 'repair', 'viGem', 'virtualHid', 'trust', 'autoInstall'].includes(choice);
+}
+
+export function helperInstructions(s: Snapshot, t: Translate) {
+  const entry = s.workerUpdate;
+  if (!entry) return '';
+  const version = entry.version ? ' v' + entry.version : '';
+  return t('本机管理组件' + version + ' 暂不支持串流维护。请从托盘完全退出 WinDeck，',
+    'The installed helper' + version + ' cannot manage streaming. Quit WinDeck from the tray, then ') +
+    (entry.mode === 'nsis'
+      ? t('下载并运行 setup 安装包，覆盖安装一次即可，无需卸载。', 'run the setup installer once. No uninstall is needed.')
+      : t('用新版 portable 便携程序替换原来的启动文件。', 'replace the original launcher with the new portable executable.'));
+}
+
 export function canRepair(s: Snapshot) {
   const h = s.host;
-  return canManage(h) && (s.session === 'free' || h.service === 'Stopped') && h.privateLan && h.portsKnown &&
+  return !s.workerUpdate && canManage(h) && (s.session === 'free' || h.service === 'Stopped') && h.privateLan && h.portsKnown &&
     !h.ports.length && h.port === 47989 && !h.customCert && !h.upnp && ['missing','custom'].includes(h.firewall);
 }
 export function retainRequest(previous: string, requests: Pending[]) {

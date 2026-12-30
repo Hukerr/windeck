@@ -1,6 +1,7 @@
 //! Optional, user-initiated Xiaomi Home widget. This is the only IPC boundary.
 mod alerts;
 mod cloud;
+pub(crate) mod continuity;
 mod device;
 mod http;
 #[cfg(test)]
@@ -33,6 +34,10 @@ pub(crate) enum Command {
         id: String,
     },
     Disconnect,
+    Connection,
+    Remember {
+        enabled: bool,
+    },
     Snapshot,
     Inspect {
         key: String,
@@ -64,6 +69,24 @@ struct StateData {
     salt: [u8; 16],
     last_view: Vec<Value>,
     inventory: device::Inventory,
+    bridge: Option<continuity::Bridge>,
+}
+
+impl StateData {
+    fn restore(&mut self, path: &Path) -> Result<bool> {
+        if self.session.is_none() {
+            self.session = load(path)?;
+            self.remembered = self.session.is_some();
+            self.salt = *Uuid::new_v4().as_bytes();
+        }
+        Ok(self.session.is_some())
+    }
+
+    fn invalidate_bridge(&mut self) {
+        if let Some(bridge) = self.bridge.take() {
+            bridge.revoke();
+        }
+    }
 }
 
 pub(crate) struct Controller {
@@ -113,7 +136,7 @@ fn load(path: &Path) -> Result<Option<Session>> {
     let raw = std::fs::read_to_string(path).map_err(|_| "storage")?;
     let text = crate::core::dpapi::unprotect(&raw, PURPOSE).ok_or("storage")?;
     let session: Session = serde_json::from_str(&text).map_err(|_| "storage")?;
-    session.validate()?;
+    session.validate().map_err(|_| "storage")?;
     Ok(Some(session))
 }
 
@@ -180,6 +203,7 @@ impl Controller {
                 } else {
                     remove(&self.file)?;
                 }
+                state.invalidate_bridge();
                 self.stop_alerts();
                 *state = StateData {
                     session: Some(session),
@@ -199,9 +223,32 @@ impl Controller {
                 Ok(Value::Null)
             }
             Command::Disconnect => {
+                remove(&self.file)?;
+                state.invalidate_bridge();
                 self.stop_alerts();
                 *state = StateData::default();
-                remove(&self.file)?;
+                Ok(Value::Null)
+            }
+            // This read is local. A failed cloud request must not be
+            // interpreted as evidence that the user has signed out.
+            Command::Connection => {
+                if !state.restore(&self.file)? {
+                    return Ok(Value::Null);
+                }
+                Ok(json!({"remembered":state.remembered,"alerts":self.alerts.lock().is_some()}))
+            }
+            Command::Remember { enabled } => {
+                if state.polling.is_some() || state.challenge.is_some() {
+                    return Err("busy");
+                }
+                let session = state.session.as_ref().ok_or("session")?;
+                if enabled {
+                    save(&self.file, session)?;
+                } else {
+                    remove(&self.file)?;
+                }
+                state.invalidate_bridge();
+                state.remembered = enabled;
                 Ok(Value::Null)
             }
             Command::Alerts { .. } => Err("unsupported"),
@@ -214,11 +261,7 @@ impl Controller {
                         return Ok(Value::Null);
                     }
                 }
-                if state.session.is_none() {
-                    state.session = load(&self.file)?;
-                    state.remembered = state.session.is_some();
-                    state.salt = *Uuid::new_v4().as_bytes();
-                }
+                state.restore(&self.file)?;
                 let state = &mut *state;
                 let Some(session) = &state.session else {
                     return Ok(Value::Null);
@@ -229,6 +272,7 @@ impl Controller {
                     Some(session),
                 ) {
                     Err("session") => {
+                        state.invalidate_bridge();
                         self.stop_alerts();
                         state.last_view.clear();
                         return Err("session");
@@ -286,6 +330,7 @@ impl Controller {
                     return Err("storage");
                 }
                 item["favorite"] = json!(enabled);
+                state.invalidate_bridge();
                 Ok(Value::Null)
             }
             Command::Adjust { change } => {

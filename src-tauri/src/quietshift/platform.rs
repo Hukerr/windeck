@@ -25,7 +25,7 @@ fn wide(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
-pub fn verify_host(path: &Path, serial: u64) -> Result<()> {
+pub(super) fn file_version(path: &Path) -> Result<String> {
     let path16 = wide(path);
     unsafe {
         let n = GetFileVersionInfoSizeW(PCWSTR(path16.as_ptr()), None);
@@ -46,8 +46,13 @@ pub fn verify_host(path: &Path, serial: u64) -> Result<()> {
             x.dwFileVersionMS & 65535,
             x.dwFileVersionLS >> 16
         );
-        require(x.dwSignature == 0xFEEF04BD && image::serial(&version)? == serial)?;
+        require(x.dwSignature == 0xFEEF04BD)?;
+        Ok(version)
     }
+}
+
+pub fn verify_host(path: &Path, serial: u64) -> Result<()> {
+    require(image::serial(&file_version(path)?)? == serial)?;
     require(standard() && (cfg!(feature = "quietshift-local") || super::publisher::verify(path)))
 }
 

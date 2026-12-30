@@ -6,18 +6,18 @@
 
 ## Download and update
 
-[**WinDeck v0.2.13**](https://github.com/Hukerr/windeck/releases/tag/v0.2.13) runs on **Windows 11 x64** with the WebView2 Runtime. Choose the **installer** for a first installation. For an update, match your current installation type.
+[**WinDeck v0.2.14**](https://github.com/Hukerr/windeck/releases/tag/v0.2.14) runs on **Windows 11 x64** with the WebView2 Runtime. Choose the **installer** for a first installation. For an update, match your current installation type.
 
 | Download | When to use it | Size |
 | --- | --- | ---: |
-| [`WinDeck-0.2.13-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/WinDeck-0.2.13-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `26.95 MiB` |
-| [`WinDeck-0.2.13-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/WinDeck-0.2.13-x64-portable.exe) | Portable program, no installation required | `11.79 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/SHA256SUMS.txt) | SHA-256 checksums for both packages | `193 B` |
+| [`WinDeck-0.2.14-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.14/WinDeck-0.2.14-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `~27 MiB` |
+| [`WinDeck-0.2.14-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.14/WinDeck-0.2.14-x64-portable.exe) | Portable program, no installation required | `~12 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.14/SHA256SUMS.txt) | SHA-256 checksums for both packages | `193 B` |
 
 > [!IMPORTANT]
 > WinDeck uses a self-signed project certificate. Windows may show an unknown publisher. You do not need to install a certificate. If Windows reports a threat, stop the installation and keep the file quarantined. Leave protection enabled and avoid exclusions. **Avoid v0.1.34, which triggered a Defender detection.** [Detection history and guidance](../SECURITY.md#defender-report)
 
-**Turn on [QuietShift automatic updates](https://github.com/Hukerr/windeck/blob/v0.2.13/docs/quietshift.md)**
+**Turn on [QuietShift automatic updates](https://github.com/Hukerr/windeck/blob/v0.2.14/docs/quietshift.md)**
 
 1. If you use v0.2.7 or earlier, upgrade once with the regular updater or the matching download above.
 2. Open WinDeck as a standard user and choose **Enable automatic updates** once. You can also press `Ctrl+K`, search for `QuietShift` and turn on **Automatic updates** in Settings. If you previously turned off update checks, turn them back on in Settings first.
@@ -31,7 +31,7 @@ In **Settings → Stable release check interval**, choose 1, 5, 15 or 30 minutes
 
 **Upgrading early from v0.2.8 or v0.2.9**
 
-These versions have a minimum interval of 24 hours. Toggling automatic updates does not trigger a check. For an immediate upgrade, save your work and quit WinDeck from the tray. If you installed WinDeck, run the installer above and choose the second option, **直接安装 0.2.13（不卸载）**, to install over the current version. If you use the portable version, replace the portable file. The upgrade preserves your interval. To shorten it, go to **Settings → Stable release check interval**.
+These versions have a minimum interval of 24 hours. Toggling automatic updates does not trigger a check. For an immediate upgrade, save your work and quit WinDeck from the tray. If you installed WinDeck, run the installer above and choose the second option, **直接安装 0.2.14（不卸载）**, to install over the current version. If you use the portable version, replace the portable file. The upgrade preserves your interval. To shorten it, go to **Settings → Stable release check interval**.
 
 <details>
 <summary><strong>WinDeck keeps asking you to reopen as a standard user</strong></summary>
@@ -50,7 +50,7 @@ With the regular updater, checks notify you by default. Background downloads req
 Save the executable and `SHA256SUMS.txt` in the same folder. Open PowerShell there and compare the hash with the line for that filename. This example checks the installer.
 
 ```powershell
-Get-FileHash .\WinDeck-0.2.13-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\WinDeck-0.2.14-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -62,9 +62,11 @@ If the values differ, discard the file and download a fresh copy from the offici
 
 Go to **Network & Traffic → Streaming**. Connect the PC and Steam Deck to the same trusted home network. Ethernet on the PC works too. Choose **Enable streaming**, review the installation and approve Windows access. An existing Sunshine installation can use its original credentials. WinDeck leaves Apollo setups in place.
 
+If WinDeck asks you to update its local helper, quit WinDeck from the tray. Run the latest `setup.exe` over your existing installation or replace your original portable executable with the latest `portable.exe`. Open WinDeck again to enable streaming.
+
 Start pairing in LinDeck, select **Pair a device** on the PC, and enter the four digits shown on the handheld. Only authorize trusted devices. Choose **Desktop** or **Steam Big Picture** in LinDeck. The service can start with Windows and continues when WinDeck closes.
 
-Use **Diagnose and repair** for connectivity issues. Gamepad drivers are optional and require separate approval under **Advanced settings**. See [host integration and limitations](https://github.com/Hukerr/windeck/blob/v0.2.13/docs/streaming.md) (Chinese).
+Use **Diagnose and repair** for connectivity issues. Gamepad drivers are optional and require separate approval under **Advanced settings**. See [host integration and limitations](https://github.com/Hukerr/windeck/blob/v0.2.14/docs/streaming.md) (Chinese).
 
 ## Storage and cache cleanup
 
@@ -126,7 +128,8 @@ Xiaomi Home is hidden by default. Go to **Home → Customize → Live Widgets**,
 - **Washer settings.** In **Wash**, select **All 26** to choose a program, then choose temperature, rinses and spin speed. Picks made while the washer is off stay in this panel until it closes. Power on, confirm any program change and review the new presets before applying the remaining edits. **Options** covers soaking, wash time and steam. **Dosing** covers automatic dispensing and dose levels. Availability depends on the current program, firmware, shared access and safety controls.
 - **Review each command.** WinDeck checks the appliance again after confirmation. Applying settings never starts the washer. If the readings still differ, refresh before trying again. Before starting heat or a wash cycle, verify that it is safe to do so in person. If a result is uncertain, check the appliance or mobile app before trying again. Remote dispensing and unlocking are unavailable.
 - **Desktop alerts** can be enabled under **Manage Xiaomi Home** for the current session. While in the tray, WinDeck continues to check for finished cycles, low supplies and readable faults. Alerts depend on changes between samples and may be delayed or missed.
-- **Sign-in and favorites** last until WinDeck exits unless you choose **Remember me on this PC**. Windows encrypts saved sessions and favorites for the current user. Choose **Manage Xiaomi Home → Scan again** to switch accounts. A new sign-in resets favorites. **Disconnect** clears both. Removing the widget stops alerts. Add it again to use any valid saved session and favorites.
+- **Sign-in and favorites** follow your live session when both versions support handoff. Quitting WinDeck clears a temporary login. For access after a restart, select **Remember me on this PC** when scanning or under **Manage Xiaomi Home**. Windows encrypts the saved session for the current user. Clearing the checkbox removes the saved copy and keeps this session active until you quit.
+- **Connection interrupted**. Wait for connectivity to return or select **Reconnect**. WinDeck retries device reads only. If Xiaomi confirms that a session has expired, or an older version exited without saving your session, scan again. Choose **Manage Xiaomi Home → Scan again** to switch accounts. A new sign-in resets favorites. **Disconnect** clears both. Removing the widget stops alerts. Add it again to use any valid saved session and favorites.
 
 </details>
 
@@ -191,12 +194,12 @@ WinDeck uses the executable's embedded icon for the main window and keeps the we
 
 ## Build from source
 
-WinDeck uses Tauri 2, Rust, Svelte 5 and SQLite. These commands check out the [v0.2.13 source](https://github.com/Hukerr/windeck/tree/v0.2.13) for the binaries above. The default branch may contain older application code.
+WinDeck uses Tauri 2, Rust, Svelte 5 and SQLite. These commands check out the [v0.2.14 source](https://github.com/Hukerr/windeck/tree/v0.2.14) for the binaries above. The default branch may contain older application code.
 
 Use Windows 11 x64, Git, Node.js 24.x (24.5 or newer), pnpm 10, stable Rust with MSVC and PowerShell 7.3 or later. Follow the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows) for the C++ build tools, Windows SDK and WebView2.
 
 ```powershell
-git clone --depth 1 --branch v0.2.13 https://github.com/Hukerr/windeck.git
+git clone --depth 1 --branch v0.2.14 https://github.com/Hukerr/windeck.git
 cd windeck
 pnpm install --frozen-lockfile
 pnpm tauri dev

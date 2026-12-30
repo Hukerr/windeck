@@ -3,8 +3,8 @@
   import { invoke } from '@tauri-apps/api/core';
   import { HousePlug, LoaderCircle, QrCode, RefreshCw, Settings2, X } from 'lucide-svelte';
   import { appStore } from '../../lib/stores/app.svelte';
-  import { applianceName, issueText, washerSettingsMatch,
-    type Adjustment, type Appliance, type Change, type HomeRequest, type HomeSnapshot, type LoginCode } from '../../lib/mijia';
+  import { applianceName, issueText, recoveryDelay, washerSettingsMatch,
+    type HomeConnection, type Adjustment, type Appliance, type Change, type HomeRequest, type HomeSnapshot, type LoginCode } from '../../lib/mijia';
   import mijiaLicense from '../../../src-tauri/src/mijia/THIRD_PARTY_LICENSE?raw';
   import MijiaDevice from './MijiaDevice.svelte';
   import MijiaWasher from './MijiaWasher.svelte';
@@ -36,6 +36,8 @@
   let generation = 0;
   let expiry = 0;
   let alive = false;
+  let failures = 0;
+  let retryId: number | undefined;
   const locked = $derived(busy === 'control' || busy === 'finish' || busy === 'settings');
   const appliance = $derived(home?.devices.find(d => d.key === selected));
   const lastTime = $derived(lastRead ? new Date(lastRead).toLocaleTimeString(english ? 'en-GB' : 'zh-CN', {hour:'2-digit', minute:'2-digit', hour12:false}) : '');
@@ -48,7 +50,7 @@
   const titleText = $derived(page === 'appliance' && appliance ? applianceName(appliance, t)
     : page === 'login' ? codeLabel : page === 'disconnect' ? t('断开米家连接', 'Disconnect Xiaomi Home') : manageLabel);
 
-  function failCode(e: unknown) { return typeof e === 'string' ? e : 'network'; }
+  function failCode(e: unknown) { return typeof e === 'string' && !e.includes(' ') ? e : 'network'; }
   async function inspect(key: string) {
     const item = await call<Appliance>({ kind: 'inspect', key });
     if (!alive || item.key !== key || !home) return;
@@ -82,10 +84,10 @@
   }
 
   // Navigation can unmount the dashboard during its initial cloud read.
-  // Only retry the local busy response, never a failed request or a write.
-  async function snapshot() {
+  // Only retry local contention here. Never repeat an appliance command.
+  async function read<T>(kind: 'connection' | 'snapshot') {
     for (let attempt = 0; ; attempt++) {
-      try { return await call<HomeSnapshot | null>({ kind: 'snapshot' }); }
+      try { return await call<T | null>({ kind }); }
       catch (e) {
         if (e !== 'busy' || attempt >= 12) throw e;
         await wait(Math.min(800, 150 * (attempt + 1)));
@@ -96,9 +98,28 @@
 
   async function readDevices() {
     try {
-      const result = await snapshot();
+      // Recover the local login before asking the cloud for devices. A slow
+      // network after handoff is not a reason to start a new QR login.
+      const firstRead = !home;
+      if (firstRead) {
+        const local = await read<HomeConnection>('connection');
+        if (!alive) return;
+        home = local ? { ...local, devices: [] } : null;
+      }
+      let result: HomeSnapshot | null = null;
+      if (home) {
+        try { result = await read<HomeSnapshot>('snapshot'); }
+        catch (e) {
+          // Confirm a rejected first read once, independently of any write.
+          if (e !== 'session' || !firstRead) throw e;
+          await wait(1500);
+          if (!alive) return;
+          result = await read<HomeSnapshot>('snapshot');
+        }
+      }
       if (!alive) return;
       home = result;
+      failures = 0;
       favoriteError = null;
       const opened = page === 'appliance' && result?.devices.find(d => d.key === selected);
       if (opened && opened.generic && !opened.generic.loaded && opened.online !== false) {
@@ -112,12 +133,29 @@
     }
   }
 
+  function clearRetry() {
+    if (retryId !== undefined) window.clearTimeout(retryId);
+    retryId = undefined;
+  }
+
+  function recover() {
+    if (!alive || editing || page || browsing || busy ||
+        document.visibilityState !== 'visible' || recoveryDelay(problem, 0) === null) return;
+    void refresh();
+  }
+
   async function refresh() {
     if (!appStore.inTauri || busy || editing || !alive || page === 'login') return;
+    clearRetry();
     busy = 'refresh';
     commandIssue = null;
     submitted = false;
     try { await readDevices(); } finally { busy = null; }
+    const delay = recoveryDelay(problem, failures);
+    if (alive && delay !== null && !page && !browsing) {
+      failures++;
+      retryId = window.setTimeout(recover, delay);
+    }
   }
 
   function open(next: 'account' | 'appliance' | 'login', key = '') {
@@ -129,7 +167,10 @@
     page = next;
     dialog.showModal();
     dialog.scrollTop = 0;
-    if (next === 'login') void signIn();
+    if (next === 'login') {
+      remember = home?.remembered ?? false;
+      void signIn();
+    }
     const d = home?.devices.find(item => item.key === key);
     if (next === 'appliance' && d?.generic && d.online !== false && !problem) void loadPanel(key);
   }
@@ -175,6 +216,7 @@
 
   async function signIn() {
     if (busy || !alive || !appStore.inTauri) return;
+    clearRetry();
     page = 'login';
     loginError = null;
     busy = 'login';
@@ -220,7 +262,9 @@
     if (busy) return;
     busy = 'settings';
     try {
+      clearRetry();
       await call({ kind: 'disconnect' });
+      failures = 0;
       home = null;
       favoriteError = null;
       remember = false;
@@ -231,6 +275,17 @@
       problem = failCode(e);
       page = 'account';
     } finally { busy = null; }
+  }
+
+  async function setRemembered(enabled: boolean) {
+    if (!home || busy) return;
+    busy = 'settings';
+    commandIssue = null;
+    try {
+      await call({ kind: 'remember', enabled });
+      home.remembered = enabled;
+    } catch (e) { commandIssue = failCode(e); }
+    finally { busy = null; }
   }
 
   async function setAlerts(enabled: boolean) {
@@ -288,7 +343,9 @@
     if (appStore.inTauri && !editing) void refresh();
     const reread = () => {
       // Keep an open confirmation or an unresolved command error until user action.
-      if (document.visibilityState !== 'visible' || !home || Date.now() - lastRead < 45_000) return;
+      if (document.visibilityState !== 'visible') return;
+      if (problem && recoveryDelay(problem, 0) !== null) { recover(); return; }
+      if (!home || Date.now() - lastRead < 45_000 || problem === 'session') return;
       if (!page || (page === 'appliance' && !commandIssue && !dialog.querySelector('[data-mi-review]'))) {
         void refresh();
       }
@@ -300,8 +357,11 @@
       if (seconds === 0) { loginError = 'expired'; forgetCode(); }
     }, 1000);
     document.addEventListener('visibilitychange', reread);
+    window.addEventListener('online', recover);
     return () => {
       alive = false;
+      clearRetry();
+      window.removeEventListener('online', recover);
       forgetCode();
       window.clearInterval(timer);
       window.clearInterval(clock);
@@ -338,10 +398,16 @@
   {#if home?.devices.length}
     <MijiaDirectory devices={home.devices} stale={!!problem} disabled={editing || !!busy} {t}
       onOpen={key => open('appliance', key)} onMore={browse} />
-  {:else if !home && busy === 'refresh'}
-    <p class="empty"><LoaderCircle size={17} class="animate-spin" />{t('正在读取连接状态…', 'Checking connection…')}</p>
+  {:else if busy === 'refresh'}
+    <p class="empty" role="status"><LoaderCircle size={17} class="animate-spin" />{t('正在读取连接状态…', 'Checking connection…')}</p>
+  {:else if problem && problem !== 'session'}
+    <div class="intro">
+      <button type="button" class="secondary" disabled={editing || !!busy} onclick={refresh}>
+        <RefreshCw size={14} />{t('重新连接', 'Reconnect')}
+      </button>
+    </div>
   {:else if home}
-    {#if !problem}<p class="empty">{noDevices}</p>{/if}
+    <p class="empty">{noDevices}</p>
   {:else}
     <div class="intro">
       <div class="copy">
@@ -428,7 +494,11 @@
         </footer>
       {:else if page === 'account'}
         {#if home}
-          <p>{t('已连接米家 · 中国大陆', 'Connected · Mainland China')} · {home.remembered ? t('已记住登录', 'Remembered') : t('仅本次运行', 'This session')}</p>
+          <p>{problem ? t('米家 · 中国大陆', 'Xiaomi Home · Mainland China') : t('已连接米家 · 中国大陆', 'Connected · Mainland China')} · {home.remembered ? t('已记住登录', 'Remembered') : t('仅本次运行', 'This session')}</p>
+          <label class="alerts"><input type="checkbox" checked={home.remembered} disabled={!!busy} onchange={e => { const next = e.currentTarget.checked; e.currentTarget.checked = !next; void setRemembered(next); }} />
+            {t('在此电脑上记住登录', 'Remember me on this PC')}
+          </label>
+          <p class="note">{t('勾选后，Windows 会加密保存登录和收藏，重启后也能使用。取消勾选会立即删除本机保存的登录和收藏，本次运行中仍可使用。', 'Windows encrypts your sign-in and favorites for the next launch. Unchecking removes the saved copy immediately and keeps you signed in until you quit.')}</p>
           {#if !home.devices.length && !problem}<p class="note" role="status">{noDevices}</p>{/if}
           <p class="note">{t('设备功能取决于型号、网络和共享权限。打开通用面板时，WinDeck 会向 miot-spec.org 查询产品规格。收藏随本次登录保存，重新扫码后重置。', 'Controls depend on model, connection and shared access. Opening a generic panel requests its public model specification from miot-spec.org. Favorites reset on a new sign-in.')}</p>
           <label class="alerts"><input type="checkbox" checked={home.alerts} disabled={!!busy} onchange={e => { const next = e.currentTarget.checked; e.currentTarget.checked = !next; void setAlerts(next); }} />
@@ -439,7 +509,7 @@
         <p class="note">{t('断开连接将清除此电脑上的米家登录信息和收藏。', 'Disconnect to clear the local sign-in and your device favorites.')}</p>
         <footer>
           <button type="button" class="secondary danger" disabled={!!busy} onclick={() => page = 'disconnect'}>{t('断开连接', 'Disconnect')}</button>
-          <button type="button" class="primary" disabled={!!busy} onclick={signIn}><QrCode size={15} />{t('重新扫码', 'Scan again')}</button>
+          <button type="button" class="primary" disabled={!!busy} onclick={() => { remember = home?.remembered ?? false; void signIn(); }}><QrCode size={15} />{t('重新扫码', 'Scan again')}</button>
         </footer>
       {:else if page === 'disconnect'}
         <p>{t('将清除此电脑上的米家登录信息和收藏，并停止提醒。手机上的账号、共享关系和电器运行状态都不会改变。', 'Clear the sign-in and favorites on this PC and stop alerts. Your phone, device sharing and running appliances are unaffected.')}</p>

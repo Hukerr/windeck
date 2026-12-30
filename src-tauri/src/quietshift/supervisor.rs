@@ -159,6 +159,7 @@ fn handover(
     rx: &mpsc::Receiver<Wake>,
     root: &Path,
     raw: &[u8],
+    recovery: &mut Option<(String, crate::mijia::continuity::Bridge)>,
 ) -> Result<Value> {
     old.phase("waiting");
     loop {
@@ -171,7 +172,13 @@ fn handover(
             std::thread::sleep(Duration::from_millis(250));
             continue;
         }
-        next.ok("restore", saved.clone())?;
+        // During a live switch we can still retain the old host if the
+        // candidate cannot acquire the mapping. Recovery must work without it.
+        let mut transfer = saved.clone();
+        if transfer["mijiaLive"].is_string() {
+            transfer["requireMijia"] = json!(true);
+        }
+        next.ok("restore", transfer)?;
         if old.call("snapshot", Value::Null)? != saved {
             continue;
         }
@@ -184,6 +191,15 @@ fn handover(
         require(old.consent.load(Ordering::Acquire) && !user_quit(old) && next.alive())?;
         // Closing the app while waiting is not a failed trial. Only persist
         // the probation record at the actual ownership boundary.
+        // A crash may close both host handles. Keep the encrypted mapping
+        // alive during probation even when UI checkpoints are replaced.
+        *recovery = saved["mijiaLive"]
+            .as_str()
+            .map(|id| {
+                crate::mijia::continuity::Bridge::open(id).map(|bridge| (id.to_owned(), bridge))
+            })
+            .transpose()
+            .map_err(err)?;
         image::commit(&root.join(TRIAL), raw)?;
         trace("switching");
         *old.checkpoint.lock() = saved.clone();
@@ -192,6 +208,17 @@ fn handover(
         require(old.wait(7000))?;
         return Ok(saved);
     }
+}
+
+fn recovery_snapshot(
+    p: &Peer,
+    recovery: &Option<(String, crate::mijia::continuity::Bridge)>,
+) -> Value {
+    let mut saved = p.checkpoint.lock().clone();
+    if let Some((id, _)) = recovery {
+        saved["mijiaLive"] = json!(id);
+    }
+    saved
 }
 
 fn record_check(root: &Path) {
@@ -261,6 +288,7 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
     // Only a genuine early process death qualifies, never an explicit Quit.
     let mut cold_deadline = Instant::now() + Duration::from_secs(30);
     let mut check_cold = active_raw.is_some();
+    let mut recovery = None;
     let mut clock = schedule::Clock::new(schedule::connected().unwrap_or(true));
     let mut network_due = Instant::now();
     let mut sdk = schedule::SdkClock::default();
@@ -272,12 +300,15 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
             active.wait(5000);
             return Ok(());
         }
+        if !check_cold || Instant::now() >= cold_deadline {
+            recovery = None;
+        }
         if !active.alive() {
             if !check_cold || Instant::now() >= cold_deadline || user_quit(&active) {
                 return Ok(());
             }
             check_cold = false;
-            let saved = active.checkpoint.lock().clone();
+            let saved = recovery_snapshot(&active, &recovery);
             if let Some(raw) = active_raw.take() {
                 let _ = image::commit(&root.join(TRIAL), &raw);
             }
@@ -455,7 +486,7 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
                 continue;
             }
         };
-        let saved = match handover(&mut active, &mut candidate, &rx, &root, &raw) {
+        let saved = match handover(&mut active, &mut candidate, &rx, &root, &raw, &mut recovery) {
             Ok(v) => v,
             Err(e) => {
                 trace(&format!("handover {e}"));
@@ -520,7 +551,7 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
                 if user_quit(&candidate) {
                     return Ok(());
                 }
-                let checkpoint = candidate.checkpoint.lock().clone();
+                let checkpoint = recovery_snapshot(&candidate, &recovery);
                 drop(candidate);
                 active = launch(&root, active_raw.as_deref(), checkpoint)?;
                 active.phase("rolledBack");

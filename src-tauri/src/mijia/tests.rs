@@ -136,6 +136,153 @@ fn remember_is_optional_and_disconnect_deletes_local_session() {
     }
 }
 
+fn signed_in(remember: bool) -> Arc<Controller> {
+    let ctrl = Arc::new(temporary());
+    let start = ctrl.run(Command::Begin, &Login).unwrap();
+    let id = start["id"].as_str().unwrap().to_owned();
+    ctrl.run(Command::Poll { id: id.clone() }, &Login).unwrap();
+    ctrl.run(Command::Finish { id, remember }, &Login).unwrap();
+    let mut state = ctrl.data.lock();
+    state
+        .session
+        .as_mut()
+        .unwrap()
+        .favorites
+        .push("one".to_owned());
+    state
+        .last_view
+        .push(json!({"key":"obsolete","revision":"old"}));
+    drop(state);
+    ctrl
+}
+
+#[test]
+fn temporary_login_moves_with_the_live_run_but_never_becomes_a_saved_login() {
+    let old = signed_in(false);
+    let old_salt = old.data.lock().salt;
+    old.set_alerts(true, false).unwrap();
+    let id = old.offer().unwrap().unwrap();
+    assert!(Uuid::parse_str(&id).is_ok());
+    assert_eq!(old.offer().unwrap().unwrap(), id);
+    let pending = continuity::Bridge::open(&id).unwrap();
+    let mut next = temporary();
+    next.file = old.file.clone();
+    let next = Arc::new(next);
+    assert!(!next.file.exists());
+    assert!(next.run(Command::Connection, &Login).unwrap().is_null());
+    drop(old);
+    next.accept(pending, true).unwrap();
+    assert_eq!(
+        next.run(Command::Connection, &Login),
+        Ok(json!({"remembered":false,"alerts":true}))
+    );
+    {
+        let state = next.data.lock();
+        assert_ne!(old_salt, state.salt);
+        assert!(state.last_view.is_empty());
+        assert!(state.challenge.is_none() && state.polling.is_none());
+        assert_eq!(state.session.as_ref().unwrap().favorites, ["one"]);
+    }
+    assert_eq!(
+        next.run(Command::Snapshot, &Login).unwrap()["remembered"],
+        false
+    );
+    assert!(!next.file.exists());
+    drop(next);
+    assert!(continuity::Bridge::open(&id).is_err());
+}
+
+#[test]
+fn early_recovery_can_resume_but_sign_out_revokes_all_outstanding_handles() {
+    let old = signed_in(false);
+    old.set_alerts(true, true).unwrap();
+    let id = old.offer().unwrap().unwrap();
+    let keeper = continuity::Bridge::open(&id).unwrap();
+    let revoked = continuity::Bridge::open(&id).unwrap();
+    drop(old);
+    let recovery = Arc::new(temporary());
+    recovery
+        .accept(continuity::Bridge::open(&id).unwrap(), false)
+        .unwrap();
+    assert_eq!(recovery.alert_language(), None);
+    assert!(recovery.run(Command::Snapshot, &Login).unwrap().is_object());
+    recovery.run(Command::Disconnect, &Login).unwrap();
+    assert!(recovery.offer().unwrap().is_none());
+    let late = Arc::new(temporary());
+    assert!(late.accept(revoked, true).is_err());
+    assert!(late.accept(keeper, true).is_err());
+    assert!(late.run(Command::Connection, &Login).unwrap().is_null());
+    assert!(!late.file.exists());
+}
+
+#[test]
+fn remember_can_change_without_qr_and_a_network_failure_does_not_sign_out() {
+    struct Offline;
+    impl Transport for Offline {
+        fn send(&self, _: &Url, _: Request<'_>) -> Result<Response> {
+            Err("timeout")
+        }
+    }
+    let origin = signed_in(false);
+    let id = origin.offer().unwrap().unwrap();
+    let stale = continuity::Bridge::open(&id).unwrap();
+    origin
+        .run(Command::Remember { enabled: true }, &Offline)
+        .unwrap();
+    assert!(origin.offer().unwrap().is_none());
+    assert!(Arc::new(temporary()).accept(stale, true).is_err());
+    let mut next = temporary();
+    next.file = origin.file.clone();
+    let raw = std::fs::read(&next.file).unwrap();
+    drop(origin);
+    assert_eq!(
+        next.run(Command::Connection, &Offline),
+        Ok(json!({"remembered":true,"alerts":false}))
+    );
+    assert_eq!(next.run(Command::Snapshot, &Offline), Err("timeout"));
+    assert_eq!(std::fs::read(&next.file).unwrap(), raw);
+    assert_eq!(
+        next.run(Command::Snapshot, &Login).unwrap()["remembered"],
+        true
+    );
+    assert_eq!(
+        next.data.lock().session.as_ref().unwrap().favorites,
+        ["one"]
+    );
+    next.run(Command::Remember { enabled: false }, &Offline)
+        .unwrap();
+    assert!(!next.file.exists());
+    assert_eq!(
+        next.run(Command::Snapshot, &Login).unwrap()["remembered"],
+        false
+    );
+    assert!(next.offer().unwrap().is_some());
+    next.run(Command::Disconnect, &Offline).unwrap();
+    assert!(next.run(Command::Connection, &Offline).unwrap().is_null());
+}
+
+#[test]
+fn remembered_alerts_resume_only_with_a_valid_saved_session() {
+    let old = signed_in(true);
+    old.set_alerts(true, true).unwrap();
+    let id = old.offer().unwrap().unwrap();
+    let pending = continuity::Bridge::open(&id).unwrap();
+    let alternate = continuity::Bridge::open(&id).unwrap();
+    assert!(Arc::new(temporary()).accept(alternate, true).is_err());
+    let mut next = temporary();
+    next.file = old.file.clone();
+    drop(old);
+    let next = Arc::new(next);
+    next.accept(pending, true).unwrap();
+    assert_eq!(next.alert_language(), Some(true));
+    assert_eq!(
+        next.run(Command::Connection, &Login),
+        Ok(json!({"remembered":true,"alerts":true}))
+    );
+    next.run(Command::Disconnect, &Login).unwrap();
+    assert!(!next.file.exists());
+}
+
 struct Fixture {
     model: &'static str,
     online: Cell<bool>,

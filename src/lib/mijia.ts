@@ -76,10 +76,12 @@ export interface HomeField {
   range: [number, number, number] | null;
 }
 export type Adjustment = { key: string; revision: string; field: number; value: number | boolean };
-export interface HomeSnapshot { devices: Appliance[]; remembered: boolean; alerts: boolean; partial?: boolean }
+export interface HomeConnection { remembered: boolean; alerts: boolean }
+export interface HomeSnapshot extends HomeConnection { devices: Appliance[]; partial?: boolean }
 export interface LoginCode { id: string; png: string; seconds: number }
 export interface Change { key: string; revision: string; op: MijiaAction; value?: number; changes?: WasherValues }
-export type HomeRequest = { kind: 'begin' | 'snapshot' | 'disconnect' }
+export type HomeRequest = { kind: 'begin' | 'connection' | 'snapshot' | 'disconnect' }
+  | { kind: 'remember'; enabled: boolean }
   | { kind: 'poll' | 'cancel'; id: string }
   | { kind: 'finish'; id: string; remember: boolean }
   | { kind: 'alerts'; enabled: boolean; english: boolean }
@@ -237,7 +239,7 @@ const errors: Record<string, Copy> = {
   login: ['小米未确认登录。请检查手机上的提示后重新扫码。', 'Sign-in was not confirmed. Check your phone and scan again.'],
   session: ['登录已失效，请重新扫码。', 'Session expired. Please sign in again.'],
   limited: ['请求过于频繁，请稍后刷新。', 'Too many requests. Try again later.'],
-  storage: ['无法读写本机登录信息。请断开后重新连接。', 'Cannot access the saved session. Disconnect and sign in again.'],
+  storage: ['暂时无法读写本机登录信息。请稍后刷新，或确认使用的是原 Windows 账户。', 'Cannot access the saved sign-in. Refresh later or check that you are using the same Windows account.'],
   denied: ['米家未允许此操作。请检查共享权限和设备上的安全限制。', 'Request denied. Check sharing permissions and safety controls on the appliance.'],
   changed: ['设备状态或设置已变化，本次没有发送指令。请核对后再操作。', 'The appliance changed. No command was sent. Check the latest settings.'],
   unconfirmed: ['米家已接收，洗衣机还没返回一致的设置。请稍后刷新核对，避免重复操作。', 'Xiaomi accepted the request, but washer readings still differ. Refresh and check before trying again.'],
@@ -248,6 +250,13 @@ const errors: Record<string, Copy> = {
   protocol: ['米家返回的数据格式已变化，请稍后再试。', 'Unexpected Xiaomi response. Please try again later.'],
   platform: ['请在 Windows 版 WinDeck 中连接米家。', 'Use WinDeck on Windows to connect.'],
 };
+// Only automatic device reads use this schedule. A server rejecting a session,
+// rate limits, permissions or a user command never trigger a retry here.
+export function recoveryDelay(issue: string | null, failures: number) {
+  if (!issue || !['network', 'timeout', 'busy', 'system', 'storage'].includes(issue)) return null;
+  return [2500, 8000, 20000][failures] ?? null;
+}
+
 // IPC failures may include request information. Render only fixed messages.
 export function issueText(code: unknown, t: Translate) {
   if (typeof code === 'string' && Object.hasOwn(errors, code)) return t(...errors[code]);

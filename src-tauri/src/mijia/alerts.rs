@@ -96,12 +96,19 @@ impl Watch {
 impl Controller {
     pub(crate) fn sync_layout(&self, layout: &crate::core::types::DashboardLayoutConfig) {
         if !layout.widgets.iter().any(|w| w.kind == "mijia") {
+            if let Some(mut state) = self.data.try_lock() {
+                state.invalidate_bridge();
+            }
             self.stop_alerts();
         }
     }
 
     pub(super) fn stop_alerts(&self) {
         self.alerts.lock().take();
+    }
+
+    pub(super) fn alert_language(&self) -> Option<bool> {
+        self.alerts.lock().as_ref().map(|w| w.english)
     }
 
     pub(super) fn observe(&self, devices: &[Value]) -> bool {
@@ -122,11 +129,12 @@ impl Controller {
     }
 
     pub(super) fn set_alerts(self: &Arc<Self>, enabled: bool, english: bool) -> Result<Value> {
+        let mut state = self.data.try_lock().ok_or("busy")?;
+        state.invalidate_bridge();
         if !enabled {
             self.stop_alerts();
             return Ok(Value::Null);
         }
-        let state = self.data.try_lock().ok_or("busy")?;
         if state.session.is_none() {
             return Err("session");
         }
@@ -147,7 +155,8 @@ impl Controller {
                     break;
                 };
                 let Ok(_work) = crate::quietshift::Work::begin() else {
-                    break;
+                    // A cancelled transfer can resume this host.
+                    continue;
                 };
                 let result = controller.run(Command::Monitor(id), &super::http::System);
                 if matches!(result, Err("stopped" | "session")) {

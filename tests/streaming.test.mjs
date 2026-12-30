@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { MODULES } from '../src/lib/catalog.ts';
 import { getHubById, getHubAllFeatures, resolveFeatureLocation } from '../src/lib/navigation.ts';
 import {
-  primary, canManage, canRepair, canOpen, targets, checks, missingApps, padStatus, retainRequest, validPin,
+  primary, canManage, canRepair, canOpen, targets, checks, helperInstructions, requiresWorker, missingApps, padStatus, retainRequest, validPin,
 } from '../src/lib/streaming.ts';
 
 function snapshot() {
@@ -87,6 +87,29 @@ test('Repair respects session activity, UPnP, custom certificates and third-part
   s.host.upnp=false; s.host.firewall='broad';
   assert(!canRepair(s));
   assert(checks(s, zh=>zh).some(c=>!c.ok && c.label==='防火墙'));
+});
+
+test('A cached host with an old installed entry can still pair and inspect without starting a worker', () => {
+  const s = snapshot();
+  const zh = a => a;
+  assert.equal(helperInstructions(s, zh), '');
+  s.workerUpdate = {version:'0.2.10', mode:'nsis'};
+  assert.match(helperInstructions(s, zh), /0\.2\.10.*setup/);
+  assert(!requiresWorker(primary(s)));
+  assert(canOpen(s.host));
+  for (const action of ['pair','login','personalize','revoke','revokeAll','addDefaults','initialize','diagnose']) {
+    assert(!requiresWorker(action));
+  }
+  for (const action of ['enable','repair','upgrade','trust','stop','start','manual','automatic','viGem','virtualHid','autoInstall']) {
+    assert(requiresWorker(action));
+  }
+  s.workerUpdate.mode = 'portable';
+  assert.match(helperInstructions(s, zh), /portable/);
+  s.host.firewall = 'missing';
+  assert(!canRepair(s));
+  assert(requiresWorker(primary(s)));
+  s.host.installed = false;
+  assert(requiresWorker(primary(s)));
 });
 
 test('An approval code stays bound to one request and retains leading zeroes', () => {

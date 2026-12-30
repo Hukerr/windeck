@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { actionText, applianceName, choiceText, issueText, metric, modeText, statusText, options, washerPlan, washerSettingsMatch, washerValue } from '../src/lib/mijia.ts';
+import { actionText, applianceName, choiceText, issueText, recoveryDelay, metric, modeText, statusText, options, washerPlan, washerSettingsMatch, washerValue } from '../src/lib/mijia.ts';
+
+test('transient restoration retries are bounded and never assume an expired login', () => {
+  for (const issue of ['timeout', 'network', 'busy', 'storage', 'system']) {
+    assert.deepEqual([0, 1, 2, 3].map(n => recoveryDelay(issue, n)), [2500, 8000, 20000, null]);
+    assert.doesNotMatch(issueText(issue, first => first), /重新扫码|断开后/);
+  }
+  for (const issue of [null, 'denied', 'session', 'expired', 'limited', 'uncertain', 'changed', 'partial']) {
+    assert.equal(recoveryDelay(issue, 0), null);
+  }
+});
 
 const zh = first => first;
 const en = (_, second) => second;

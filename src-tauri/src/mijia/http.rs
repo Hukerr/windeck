@@ -124,7 +124,8 @@ mod windows_http {
     }
 
     pub(super) fn send(url: &Url, request: Request<'_>) -> WinResult<Response> {
-        let agent = to_wide(concat!("WinDeck/", env!("CARGO_PKG_VERSION"), " (Windows)"));
+        // A host update must not change the client identity of a live sign-in.
+        let agent = to_wide("WinDeck (Windows; Xiaomi Home)");
         let host = to_wide(url.host_str().unwrap_or_default());
         let path = to_wide(&url[url::Position::BeforePath..]);
         let exchange = matches!(request, Request::Exchange);

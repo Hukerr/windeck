@@ -62,6 +62,14 @@ pub fn entry() -> io::Result<PathBuf> {
         None => std::env::current_exe(),
     }
 }
+/// The stable launcher also hosts the UAC helper. Its capabilities can
+/// lag behind the UI after a hot update. Never launch a cached host for UAC.
+pub(crate) fn entry_version() -> Option<String> {
+    match PARENT.get() {
+        Some((_, path)) => platform::file_version(path).ok(),
+        None => Some(env!("CARGO_PKG_VERSION").into()),
+    }
+}
 pub fn entry_pid() -> u32 {
     PARENT.get().map_or_else(std::process::id, |p| p.0)
 }

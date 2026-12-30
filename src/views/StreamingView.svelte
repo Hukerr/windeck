@@ -7,7 +7,7 @@
   import StreamingDialog from '../components/panels/StreamingDialog.svelte';
   import { api, formatApiError } from '../lib/api';
   import { appStore } from '../lib/stores/app.svelte';
-  import { canManage, canOpen, canRepair, checks, missingApps, padStatus, primary, targets,
+  import { canManage, canOpen, canRepair, checks, helperInstructions, missingApps, padStatus, primary, requiresWorker, targets,
     type Choice, type Input, type Page, type Progress, type Session, type Snapshot } from '../lib/streaming';
 
   const t = (zh: string, en: string) => appStore.settings.language === 'en-US' ? en : zh;
@@ -26,6 +26,8 @@
   let polling = false;
   const action = $derived(info ? primary(info) : 'diagnose');
   const ready = $derived(action === 'pair');
+  const updateFirst = $derived(!!info?.workerUpdate && requiresWorker(action));
+  const downloadLabel = $derived(t('获取新版 WinDeck', 'Get WinDeck'));
   const fallbackOnly = $derived(info && (info.host.apollo || info.host.foreign || info.host.residue || !info.host.standard || !info.host.supported));
   const active = $derived(info?.session === 'busy');
   const waiting = $derived(busy || !!progress);
@@ -50,6 +52,7 @@
   } as Record<string,string>)[progress?.phase ?? ''] ?? t('正在处理…','Working…'));
   const invokeHost = <T,>(request: Input) => invoke<T>('streaming', { request });
   const title = $derived.by(() => {
+    if (updateFirst) return t('需要更新 WinDeck 管理组件', 'Update the WinDeck helper');
     if (!info || action === 'enable') return '';
     if (active) return t('串流会话尚未结束','Streaming session open');
     if (ready) return t('串流已就绪','Ready to stream');
@@ -60,6 +63,7 @@
   });
   function description(s: Snapshot) {
     const h = s.host;
+    if (updateFirst) return helperInstructions(s, t);
     if (active) return t('如需维护，请先在掌机上结束串流。','End the stream on your handheld before maintenance.');
     if (ready) return t('在 LinDeck 里选择下方电脑。首次输入配对码，以后直接连接。','Choose this PC in LinDeck. Pair once and connect directly next time.');
     if (h.residue) return t('发现原有的串流文件。请用官方安装程序检查，避免覆盖已有设置。','Previous host files found. Review them with the official installer before setup.');
@@ -94,6 +98,11 @@
   async function open(page: Page) {
     try { await invokeHost({kind:'open',page}); } catch (e) { problem=formatApiError(e); }
   }
+  async function openWinDeck() {
+    if (!info?.workerUpdate) return;
+    try { await api.openReleaseUrl(info.workerUpdate.release); }
+    catch (e) { problem = formatApiError(e); }
+  }
   async function diagnose() {
     if (waiting) return;
     diagnostics = true;
@@ -103,6 +112,7 @@
   }
   function ask(choice: Choice, id='', name='') {
     if (waiting) return;
+    if (info?.workerUpdate && requiresWorker(choice)) { void openWinDeck(); return; }
     if (choice === 'diagnose') { void diagnose(); return; }
     target=id; targetName=name;
     modal=choice;
@@ -153,6 +163,8 @@
       {#if waiting}
         <div class="waiting" role="status"><Loader2 class="animate-spin" size={17}/>{info ? phase : t('正在检测这台电脑…','Checking this PC…')}</div>
         {#if progress?.phase === 'downloading'}<progress aria-label={phase} max="100" value={percent}></progress>{/if}
+      {:else if updateFirst}
+        <button class="primary" onclick={openWinDeck}>{downloadLabel}<ExternalLink size={14}/></button>
       {:else if info}
         <button class="primary" onclick={() => ask(action)}>
           {fallbackOnly ? t('查看检测结果','View diagnostics') : label[action]}
@@ -176,7 +188,11 @@
     {@const devices = a.clients}
     {@const gaps = missingApps(s)}
     {@const consoleAvailable = canOpen(h)}
-    {@const managing = canManage(h)}
+    {@const managing = !s.workerUpdate && canManage(h)}
+    {#if s.workerUpdate && !updateFirst}
+      <div class="flash warning"><CircleAlert size={17}/><span>{helperInstructions(s, t)}</span>
+        <button disabled={waiting} onclick={openWinDeck}>{downloadLabel}<ExternalLink size={13}/></button></div>
+    {/if}
     {#if h.upnp || h.firewall === 'broad' || h.firewall === 'disabled' || h.webScope === 'wan'}
       <div class="flash warning"><ShieldCheck size={17}/><span>{t('原有网络配置可能允许家庭网络以外的访问，建议先核对防火墙和远程访问设置。','Existing rules may allow access beyond your home network. Review firewall and remote access settings.')}</span>
         <button onclick={() => api.openNativeTool('firewall')}>{t('查看规则','Review rules')}</button></div>
@@ -204,13 +220,13 @@
         {#if active}<p>{t('会话结束后可以解除授权。','End the session before revoking access.')}</p>{/if}
       </section>
 
-      {#if gaps.length || !['viGem','virtualHid'].includes(pad)}
+      {#if gaps.length || (managing && !['viGem','virtualHid'].includes(pad))}
         <section>
           {#if gaps.length}
             <div class="row"><MonitorPlay size={18}/><div class="grow"><strong>{t('可添加到掌机','Available shortcuts')}</strong><p>{gaps.join(' · ')}</p></div>
               <button disabled={waiting || s.session !== 'free'} onclick={() => ask('addDefaults')}>{label.addDefaults}</button></div>
           {/if}
-          {#if !['viGem','virtualHid'].includes(pad)}
+          {#if managing && !['viGem','virtualHid'].includes(pad)}
             <div class="row"><div class="grow"><strong>{t('掌机手柄','Gamepad support')}</strong>
               <p>{checks(s,t).at(-1)?.detail}</p></div>
               <button onclick={() => {advanced = true; void tick().then(() => document.getElementById('support-pad')?.scrollIntoView({block:'center'}));}}>{t('查看选项','Options')}</button>
@@ -232,7 +248,9 @@
           {/each}
           <div class="actions">
             <button disabled={waiting} onclick={diagnose}><RefreshCw size={14}/>{t('重新检测','Recheck')}</button>
-            {#if action === 'enable' || action === 'start' || action === 'trust' || action === 'initialize' || action === 'login'}
+            {#if updateFirst}
+              <button disabled={waiting} onclick={openWinDeck}>{downloadLabel}</button>
+            {:else if action === 'enable' || action === 'start' || action === 'trust' || action === 'initialize' || action === 'login'}
               <button disabled={waiting} onclick={() => ask(action)}>{label[action]}</button>
             {:else if canRepair(s)}
               <button disabled={waiting} onclick={() => ask('repair')}>{t('补齐家庭网络规则','Repair home network rules')}</button>
@@ -308,7 +326,7 @@
           {#if prefs.latest}
             <strong>{t('官方稳定版 ','Official stable release ')}{prefs.latest.version} · {prefs.latest.date}</strong>
             {#if prefs.latest.notes}<details class="notes"><summary>{t('更新说明','Release notes')}</summary><p>{prefs.latest.notes}</p></details>{/if}
-            {#if s.hasUpdate && h.managed}
+            {#if s.hasUpdate && h.managed && !s.workerUpdate}
               <button disabled={waiting || !s.canUpgrade || s.session !== 'free'} onclick={() => ask('upgrade')}>{label.upgrade}</button>
               {#if !s.canUpgrade || s.session !== 'free'}<p>{h.externalState ? t('检测到自定义的配置路径，请用官方安装器更新。','Use the official installer for a custom data location.') : t('请先结束串流并确认家庭网络检查通过，再尝试更新。','End active sessions and confirm the network checks pass before updating.')}</p>{/if}
             {/if}
@@ -319,7 +337,7 @@
             </div>
             {#if h.managed}
               <div class="row"><div class="grow"><strong>{label.autoInstall}</strong><p>{t('仅在空闲时进行，仍需确认 Windows 授权。','Waits for idle time. Windows approval may be required.')}</p></div>
-                <button class="switch" role="switch" aria-label={label.autoInstall} aria-checked={prefs.automatic} disabled={waiting || !prefs.daily} onclick={() => settings(true, !prefs.automatic)}><i></i></button>
+                <button class="switch" role="switch" aria-label={label.autoInstall} aria-checked={prefs.automatic} disabled={waiting || !prefs.daily || (!!s.workerUpdate && !prefs.automatic)} onclick={() => settings(true, !prefs.automatic)}><i></i></button>
               </div>
             {:else}<p>{t('原有安装请沿用原来的更新方式。','Use the original update method for this existing installation.')}</p>{/if}
           {/if}

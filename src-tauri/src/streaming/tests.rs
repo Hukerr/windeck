@@ -6,6 +6,31 @@ use super::{
 use serde_json::json;
 
 #[test]
+fn old_launchers_cannot_receive_streaming_jobs() {
+    for version in [
+        None,
+        Some("invalid"),
+        Some("0.2.9"),
+        Some("0.2.10"),
+        Some("0.2.11"),
+        Some("0.2.12-rc.1"),
+    ] {
+        assert!(!super::worker_supported(version));
+    }
+    for version in ["0.2.12", "0.2.13", "0.3.0", "1.0.0"] {
+        assert!(super::worker_supported(Some(version)));
+    }
+    assert!(super::worker_update().is_none());
+    let legacy =
+        "系统接口调用失败: malformed request: unknown variant `streaming`, expected one of `ping`";
+    assert_eq!(
+        super::maintenance_error(legacy.into()),
+        super::UPDATE_HELPER
+    );
+    assert_eq!(super::maintenance_error("取消".into()), "取消");
+}
+
+#[test]
 fn preferences_do_not_share_the_application_update_schedule() {
     use super::updates::Preferences;
     let store = crate::core::store::Store::open_in_memory().unwrap();
