@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes target the latest release. WinDeck v0.2.8 through v0.2.13 use a self-signed project certificate. Windows may show an unknown publisher. You do not need to install a certificate. Windows binaries for v0.2.7, v0.2.5, v0.2.4, v0.2.3, v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
+Security fixes target the latest release. WinDeck v0.2.8 through v0.2.14 use a self-signed project certificate. Windows may show an unknown publisher. You do not need to install a certificate. Windows binaries for v0.2.7, v0.2.5, v0.2.4, v0.2.3, v0.2.2, v0.2.1, v0.2.0 and v0.1.34 are unsigned.
 
 ## Defender report
 
@@ -19,6 +19,10 @@ The cause is unresolved. Matching hashes establish file identity only. [SmartScr
 - **用户处理**　请勿安装或升级到 v0.1.34，保留隔离，不要关闭防护或添加排除项。若已运行，请更新安全情报并进行完整扫描。打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，记录威胁名、受影响的文件名、版本及检测时间。分享截图前遮住用户名和完整路径。
 - **If affected** — Do not install or upgrade to v0.1.34. Keep the file quarantined and protection enabled. Avoid exclusions. If you ran it, update security intelligence and run a full scan. In Windows Security, open **Virus & threat protection → Protection history**. Record the detection name, affected filename, version and time. Redact usernames and private paths.
 - **Maintainers** — Pause distribution while reviewing the affected build. Check the source, dependencies, signing status and provenance. Recheck the final installer, its extracted program and the portable file before distribution. Preserve the original detection record.
+
+### Release checks for v0.2.14
+
+On 2026-12-31, Microsoft Defender (security intelligence 1.469.41.0) found no threats in the [WinDeck v0.2.14 installer and portable program](https://github.com/Hukerr/windeck/releases/tag/v0.2.14), the extracted application or the 64 bundled QuietShift files. The installer, application and portable program passed WinDeck project signature checks after signing [build 52812159102](https://github.com/Hukerr/windeck/actions/runs/52812159102). The Node.js runtime passed OpenJS signature verification. The extracted application and the QuietShift host share SHA-256 `a3e8ce901f706b74c916fc34b102ec981491b1548bc0148c8bfe730534573817`. These results apply to those files at the time of the scan.
 
 ### Release checks for v0.2.13
 
