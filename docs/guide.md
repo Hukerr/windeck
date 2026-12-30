@@ -10,8 +10,8 @@
 
 | 下载 | 适用场景 | 大小 |
 | --- | --- | ---: |
-| [`WinDeck-0.2.12-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.12/WinDeck-0.2.12-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `约 27 MiB` |
-| [`WinDeck-0.2.12-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.12/WinDeck-0.2.12-x64-portable.exe) | 单文件便携版，无需安装 | `约 12 MiB` |
+| [`WinDeck-0.2.12-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.12/WinDeck-0.2.12-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `26.95 MiB` |
+| [`WinDeck-0.2.12-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.12/WinDeck-0.2.12-x64-portable.exe) | 单文件便携版，无需安装 | `11.80 MiB` |
 | [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.12/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `193 B` |
 
 > [!IMPORTANT]
@@ -54,7 +54,7 @@ Get-FileHash .\WinDeck-0.2.12-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-如果两者不同，请勿运行该文件，回到正式发布页重新下载。哈希一致仅说明文件与清单匹配。[发布前扫描记录](../SECURITY.md#windows-release-checks)
+如果两者不同，请勿运行该文件，回到正式发布页重新下载。哈希一致仅说明文件与清单匹配。 [本版构建记录](https://github.com/Hukerr/windeck/actions/runs/52744811853) · [发布前扫描记录](../SECURITY.md#release-checks-for-v0212)
 
 </details>
 
@@ -64,7 +64,7 @@ Get-Content .\SHA256SUMS.txt
 
 在掌机 LinDeck 中选这台电脑并发起配对，在 WinDeck 点击 **配对新设备**，输入掌机显示的四位码。只允许你信任的设备。回到掌机选 **Desktop** 或 **Steam Big Picture**。再次连接无需重复配对。服务可以随 Windows 启动，关闭 WinDeck 也能继续使用。
 
-如果找不到电脑，先点 **检测并修复**。手柄支持可在 **高级设置** 单独选择。安装、更新、已有配置、驱动许可与限制见[串流中心说明](streaming.md)。
+如果找不到电脑，先点 **检测并修复**。手柄支持可在 **高级设置** 单独选择。安装、更新、已有配置、驱动许可与限制见[串流中心说明](https://github.com/Hukerr/windeck/blob/v0.2.12/docs/streaming.md)。
 
 ## 磁盘空间与缓存清理
 
@@ -213,7 +213,7 @@ pwsh -NoProfile -File ./tests/windows-release.test.ps1
 pwsh -NoProfile -File ./tests/streaming-firewall.test.ps1
 ```
 
-在带有 `scripts/quietshift-bridge.cjs` 的源码版本中，还可执行 `node --test tests/quietshift-sdk.test.mjs`。打包 NSIS 时会自动准备 Node.js 24.24.0 和桥接文件。离线构建可用 `WINDECK_NODE_ZIP` 指向官方 Windows x64 ZIP。
+打包 NSIS 时会自动准备 Node.js 24.24.0 和桥接文件。离线构建可用 `WINDECK_NODE_ZIP` 指向官方 Windows x64 ZIP。
 
 单文件程序和 NSIS 安装包分别用以下命令构建，按需选一条。
 

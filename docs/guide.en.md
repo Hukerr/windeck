@@ -10,8 +10,8 @@
 
 | Download | When to use it | Size |
 | --- | --- | ---: |
-| [`WinDeck-0.2.12-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.12/WinDeck-0.2.12-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `~27 MiB` |
-| [`WinDeck-0.2.12-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.12/WinDeck-0.2.12-x64-portable.exe) | Portable program, no installation required | `~12 MiB` |
+| [`WinDeck-0.2.12-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.12/WinDeck-0.2.12-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `26.95 MiB` |
+| [`WinDeck-0.2.12-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.12/WinDeck-0.2.12-x64-portable.exe) | Portable program, no installation required | `11.80 MiB` |
 | [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.12/SHA256SUMS.txt) | SHA-256 checksums for both packages | `193 B` |
 
 > [!IMPORTANT]
@@ -54,7 +54,7 @@ Get-FileHash .\WinDeck-0.2.12-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-If the values differ, discard the file and download a fresh copy from the official release. A matching hash confirms that the file matches the manifest. [Release checks](../SECURITY.md#windows-release-checks)
+If the values differ, discard the file and download a fresh copy from the official release. A matching hash confirms that the file matches the manifest. [Windows build](https://github.com/Hukerr/windeck/actions/runs/52744811853) · [Pre-release scans](../SECURITY.md#release-checks-for-v0212)
 
 </details>
 
@@ -64,7 +64,7 @@ Go to **Network & Traffic → Streaming Center**. Connect the PC and Steam Deck 
 
 Start pairing in LinDeck, select **Pair a device** on the PC, and enter the four digits shown on the handheld. Only authorize trusted devices. Choose **Desktop** or **Steam Big Picture** in LinDeck. The service can start with Windows and continues when WinDeck closes.
 
-Use **Diagnose and repair** for connectivity issues. Gamepad drivers are optional and require separate approval under **Advanced settings**. See [host integration and limitations](streaming.md) (Chinese).
+Use **Diagnose and repair** for connectivity issues. Gamepad drivers are optional and require separate approval under **Advanced settings**. See [host integration and limitations](https://github.com/Hukerr/windeck/blob/v0.2.12/docs/streaming.md) (Chinese).
 
 ## Storage and cache cleanup
 
@@ -213,7 +213,7 @@ pwsh -NoProfile -File ./tests/windows-release.test.ps1
 pwsh -NoProfile -File ./tests/streaming-firewall.test.ps1
 ```
 
-For revisions containing `scripts/quietshift-bridge.cjs`, also run `node --test tests/quietshift-sdk.test.mjs`. The NSIS build prepares the bridge and Node.js 24.24.0 automatically. For an offline build, set `WINDECK_NODE_ZIP` to the official Windows x64 ZIP file.
+The NSIS build prepares the bridge and Node.js 24.24.0 automatically. For an offline build, set `WINDECK_NODE_ZIP` to the official Windows x64 ZIP file.
 
 Choose the first command for the standalone executable, or the second for an NSIS installer.
 
