@@ -10,8 +10,8 @@
 
 | Download | When to use it | Size |
 | --- | --- | ---: |
-| [`WinDeck-0.2.13-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/WinDeck-0.2.13-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `~27 MiB` |
-| [`WinDeck-0.2.13-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/WinDeck-0.2.13-x64-portable.exe) | Portable program, no installation required | `~12 MiB` |
+| [`WinDeck-0.2.13-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/WinDeck-0.2.13-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `26.95 MiB` |
+| [`WinDeck-0.2.13-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/WinDeck-0.2.13-x64-portable.exe) | Portable program, no installation required | `11.79 MiB` |
 | [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/SHA256SUMS.txt) | SHA-256 checksums for both packages | `193 B` |
 
 > [!IMPORTANT]
@@ -54,7 +54,7 @@ Get-FileHash .\WinDeck-0.2.13-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-If the values differ, discard the file and download a fresh copy from the official release. A matching hash confirms that the file matches the manifest. [Pre-release scans](../SECURITY.md)
+If the values differ, discard the file and download a fresh copy from the official release. A matching hash confirms that the file matches the manifest. [Windows build](https://github.com/Hukerr/windeck/actions/runs/52770175129) · [Pre-release scans](../SECURITY.md#release-checks-for-v0213)
 
 </details>
 

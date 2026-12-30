@@ -10,8 +10,8 @@
 
 | 下载 | 适用场景 | 大小 |
 | --- | --- | ---: |
-| [`WinDeck-0.2.13-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/WinDeck-0.2.13-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `约 27 MiB` |
-| [`WinDeck-0.2.13-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/WinDeck-0.2.13-x64-portable.exe) | 单文件便携版，无需安装 | `约 12 MiB` |
+| [`WinDeck-0.2.13-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/WinDeck-0.2.13-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `26.95 MiB` |
+| [`WinDeck-0.2.13-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/WinDeck-0.2.13-x64-portable.exe) | 单文件便携版，无需安装 | `11.79 MiB` |
 | [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.13/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `193 B` |
 
 > [!IMPORTANT]
@@ -54,7 +54,7 @@ Get-FileHash .\WinDeck-0.2.13-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-如果两者不同，请勿运行该文件，回到正式发布页重新下载。哈希一致仅说明文件与清单匹配。 [发布前扫描记录](../SECURITY.md)
+如果两者不同，请勿运行该文件，回到正式发布页重新下载。哈希一致仅说明文件与清单匹配。 [本版构建记录](https://github.com/Hukerr/windeck/actions/runs/52770175129) · [发布前扫描记录](../SECURITY.md#release-checks-for-v0213)
 
 </details>
 
