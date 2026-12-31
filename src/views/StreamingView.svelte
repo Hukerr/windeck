@@ -27,7 +27,9 @@
   const action = $derived(info ? primary(info) : 'diagnose');
   const ready = $derived(action === 'pair');
   const updateFirst = $derived(!!info?.workerUpdate && requiresWorker(action));
-  const downloadLabel = $derived(t('获取新版 WinDeck', 'Get WinDeck'));
+  const assisted = $derived(!!info?.workerUpdate?.version && !!appStore.quiet?.enabled);
+  const downloadLabel = $derived(assisted ? t('更新设置', 'Update settings') : t('获取新版 WinDeck', 'Get WinDeck'));
+  const instructions = (s: Snapshot) => helperInstructions(s, t, assisted, appStore.quiet?.retryRequired);
   const fallbackOnly = $derived(info && (info.host.apollo || info.host.foreign || info.host.residue || !info.host.standard || !info.host.supported));
   const active = $derived(info?.session === 'busy');
   const waiting = $derived(busy || !!progress);
@@ -63,7 +65,7 @@
   });
   function description(s: Snapshot) {
     const h = s.host;
-    if (updateFirst) return helperInstructions(s, t);
+    if (updateFirst) return instructions(s);
     if (active) return t('如需维护，请先在掌机上结束串流。','End the stream on your handheld before maintenance.');
     if (ready) return t('在 LinDeck 里选择下方电脑。首次输入配对码，以后直接连接。','Choose this PC in LinDeck. Pair once and connect directly next time.');
     if (h.residue) return t('发现原有的串流文件。请用官方安装程序检查，避免覆盖已有设置。','Previous host files found. Review them with the official installer before setup.');
@@ -100,6 +102,7 @@
   }
   async function openWinDeck() {
     if (!info?.workerUpdate) return;
+    if (assisted) { appStore.navigate('settings', 'update'); return; }
     try { await api.openReleaseUrl(info.workerUpdate.release); }
     catch (e) { problem = formatApiError(e); }
   }
@@ -164,7 +167,7 @@
         <div class="waiting" role="status"><Loader2 class="animate-spin" size={17}/>{info ? phase : t('正在检测这台电脑…','Checking this PC…')}</div>
         {#if progress?.phase === 'downloading'}<progress aria-label={phase} max="100" value={percent}></progress>{/if}
       {:else if updateFirst}
-        <button class="primary" onclick={openWinDeck}>{downloadLabel}<ExternalLink size={14}/></button>
+        <button class="primary" onclick={openWinDeck}>{downloadLabel}{#if !assisted}<ExternalLink size={14}/>{/if}</button>
       {:else if info}
         <button class="primary" onclick={() => ask(action)}>
           {fallbackOnly ? t('查看检测结果','View diagnostics') : label[action]}
@@ -190,8 +193,8 @@
     {@const consoleAvailable = canOpen(h)}
     {@const managing = !s.workerUpdate && canManage(h)}
     {#if s.workerUpdate && !updateFirst}
-      <div class="flash warning"><CircleAlert size={17}/><span>{helperInstructions(s, t)}</span>
-        <button disabled={waiting} onclick={openWinDeck}>{downloadLabel}<ExternalLink size={13}/></button></div>
+      <div class="flash warning"><CircleAlert size={17}/><span>{instructions(s)}</span>
+        <button disabled={waiting} onclick={openWinDeck}>{downloadLabel}{#if !assisted}<ExternalLink size={13}/>{/if}</button></div>
     {/if}
     {#if h.upnp || h.firewall === 'broad' || h.firewall === 'disabled' || h.webScope === 'wan'}
       <div class="flash warning"><ShieldCheck size={17}/><span>{t('原有网络配置可能允许家庭网络以外的访问，建议先核对防火墙和远程访问设置。','Existing rules may allow access beyond your home network. Review firewall and remote access settings.')}</span>

@@ -9,6 +9,8 @@ use std::{
 };
 use tauri::RunEvent;
 type Wake = Option<String>;
+type Session = native::components::ComponentSession;
+type Groups = Arc<parking_lot::Mutex<Option<Session>>>;
 
 // One writer for the SDK cache. The two clocks share a worker slot, never
 // their deadlines, retry state or user-facing application progress.
@@ -17,11 +19,13 @@ enum Completion {
     SdkPlan(Option<Duration>),
     Sdk(bool),
     Application(Result<Option<Vec<u8>>>),
+    Staged(Result<Value>, bool),
+    Idle(mpsc::SyncSender<bool>),
 }
 const TRIAL: &str = "trial.qsu";
 const CURRENT: &str = "current.qsu";
 const PREVIOUS: &str = "previous.qsu";
-pub fn run(args: &[String]) {
+pub(super) fn run(args: &[String], transfer: Option<upgrade::Transfer>) {
     let initial = json!({"initial":true,"open":crate::extract_open_arg(args),"state":null,
         "bounds": if args.iter().any(|a|a=="--minimized"){Value::Null}else{json!({"visible":true,"focus":true})}});
     let (tx, rx) = mpsc::channel();
@@ -33,7 +37,7 @@ pub fn run(args: &[String]) {
         .expect("WinDeck supervisor");
     let handle = app.handle().clone();
     std::thread::spawn(move || {
-        let result = serve(initial, rx);
+        let result = serve(initial, rx, transfer);
         if let Err(e) = &result {
             trace(&format!("supervisor error {e}"));
         }
@@ -61,7 +65,7 @@ pub(super) fn response(name: &str, status: u16, data: Vec<u8>) -> Result<Option<
         _ => Err("unexpected QuietShift response".into()),
     }
 }
-fn fetch(name: &str, max: usize) -> Result<Option<Vec<u8>>> {
+pub(super) fn fetch(name: &str, max: usize) -> Result<Option<Vec<u8>>> {
     #[cfg(feature = "quietshift-local")]
     {
         if name == "latest.qsu" && local_root().join("not-modified").exists() {
@@ -134,7 +138,7 @@ fn forward(peer: &mut Peer, rx: &mpsc::Receiver<Wake>) {
         let _ = peer.ok("wake", json!(route));
     }
 }
-fn backup(root: &Path) -> Result<()> {
+pub(super) fn backup(root: &Path) -> Result<()> {
     use rusqlite::{Connection, DatabaseName, OpenFlags};
     // Never copy a live WAL database or undo user changes on rollback.
     let db = Connection::open_with_flags(
@@ -158,7 +162,7 @@ fn handover(
     next: &mut Peer,
     rx: &mpsc::Receiver<Wake>,
     root: &Path,
-    raw: &[u8],
+    raw: Option<&[u8]>,
     recovery: &mut Option<(String, crate::mijia::continuity::Bridge)>,
 ) -> Result<Value> {
     old.phase("waiting");
@@ -200,7 +204,9 @@ fn handover(
             })
             .transpose()
             .map_err(err)?;
-        image::commit(&root.join(TRIAL), raw)?;
+        if let Some(bytes) = raw {
+            image::commit(&root.join(TRIAL), bytes)?;
+        }
         trace("switching");
         *old.checkpoint.lock() = saved.clone();
         *next.checkpoint.lock() = saved.clone();
@@ -242,52 +248,190 @@ fn observe(p: &mut Peer, rx: &mpsc::Receiver<Wake>) -> Result<()> {
     Ok(())
 }
 
-fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
+fn grouped_launch(root: &Path, set: &Value, saved: Value) -> Result<Peer> {
+    let mut p = Peer::grouped(root, set, false)?;
+    p.ok("restore", saved.clone())?;
+    p.activate(saved)?;
+    Ok(p)
+}
+
+// Reopen on IPC loss. The SDK's durable decision wins even when the
+// acknowledgement was lost after the atomic sets.json rename.
+fn decide(groups: &Groups, accept: bool, expected: &Value) -> Result<Value> {
+    let mut owner = groups.lock();
+    let s = owner.as_mut().ok_or("component pipe")?;
+    let v = match s.finish(accept) {
+        Ok(v) => v.clone(),
+        Err(_) => {
+            owner.take();
+            let s = owner.insert(sets::open()?);
+            s.current().clone()
+        }
+    };
+    require(v["hash"] == expected["hash"] && v["version"] == expected["version"])?;
+    Ok(v)
+}
+fn recover_group(groups: &Groups, root: &Path, saved: Value, failed: bool) -> Result<Peer> {
+    let mut owner = groups.lock();
+    if owner.is_none() {
+        owner.replace(sets::open()?);
+    }
+    let s = owner.as_mut().unwrap();
+    let selected = if failed {
+        s.failed_boot().map_err(err)?
+    } else {
+        s.current()
+    };
+    grouped_launch(root, selected, saved)
+}
+
+fn stage_group(
+    groups: Groups,
+    active_version: u64,
+    retry: bool,
+    token: Arc<AtomicBool>,
+    tx: mpsc::Sender<Completion>,
+) {
+    let mut owner = groups.lock();
+    let mut refused = false;
+    let result = (|| -> Result<Value> {
+        if owner.is_none() {
+            owner.replace(sets::open()?);
+        }
+        let s = owner.as_mut().unwrap();
+        require(s.current()["version"] == active_version && token.load(Ordering::Acquire))?;
+        let answer = s.stage(retry, |message| {
+            if !token.load(Ordering::Acquire) {
+                return false;
+            }
+            match message["request"].as_str() {
+                Some("publisher") => sets::preflight(message),
+                Some("idle") => {
+                    if !qs_bridge::installed().is_some_and(|d| sets::can_install(&d)) {
+                        return false;
+                    }
+                    let (reply, rx) = mpsc::sync_channel(1);
+                    tx.send(Completion::Idle(reply)).is_ok()
+                        && rx.recv_timeout(Duration::from_secs(28)).unwrap_or(false)
+                        && token.load(Ordering::Acquire)
+                }
+                _ => false,
+            }
+        });
+        refused = s.refused;
+        answer.map_err(err)
+    })();
+    if result.is_err() {
+        owner.take();
+    }
+    drop(owner);
+    let _ = tx.send(Completion::Staged(result, refused));
+}
+
+fn serve(
+    initial: Value,
+    rx: mpsc::Receiver<Wake>,
+    transfer: Option<upgrade::Transfer>,
+) -> Result<()> {
     let root = cache_path();
+    let grouped = qs_bridge::installed().is_some_and(|d| sets::layout(&d));
+    let mut declined = false;
+    let mut retry = false;
+    let mut deferred = None;
+    let groups: Groups = Arc::new(parking_lot::Mutex::new(None));
+    let mut group_active = None;
+    if grouped {
+        let startup = (|| -> Result<Peer> {
+            if let Some(mut t) = transfer {
+                declined = t.session.refused;
+                let result = t.peer.activate(t.snapshot.clone());
+                groups.lock().replace(t.session);
+                if let Err(e) = result {
+                    trace(&format!("migration activation {e}"));
+                    drop(t.peer);
+                    return launch(&root, None, t.snapshot);
+                }
+                trace("migration live");
+                return Ok(t.peer);
+            }
+            let mut s = sets::open()?;
+            declined = s.refused;
+            let started = grouped_launch(&root, s.current(), initial.clone());
+            let p = match started {
+                Ok(p) => p,
+                Err(e) => {
+                    trace(&format!("cold group failed {e}"));
+                    let previous = s.failed_boot().map_err(err)?;
+                    let mut p = grouped_launch(&root, previous, initial.clone())?;
+                    p.phase("rolledBack");
+                    p
+                }
+            };
+            groups.lock().replace(s);
+            Ok(p)
+        })();
+        group_active = Some(startup.or_else(|e| {
+            // Retain an offline recovery UI from the already verified entry.
+            // Never pair it with a machine worker or follow the legacy feed.
+            trace(&format!("bundle unavailable {e}"));
+            let mut p = launch(&root, None, initial.clone())?;
+            p.phase("rolledBack");
+            Ok::<_, String>(p)
+        })?);
+    }
     // If the pointer itself is damaged prefer a previously confirmed host.
     // Never promote an unconfirmed trial on boot.
-    let current = cached(&root, CURRENT).or_else(|| cached(&root, PREVIOUS));
-    let trial = cached(&root, TRIAL);
+    let current = if grouped {
+        None
+    } else {
+        cached(&root, CURRENT).or_else(|| cached(&root, PREVIOUS))
+    };
+    let trial = if grouped { None } else { cached(&root, TRIAL) };
     let mut floor = serial()
         .max(current.as_ref().map_or(0, |v| v.0))
         .max(trial.as_ref().map_or(0, |v| v.0));
     let mut active_raw = current.map(|(_, r)| r);
-    let mut active = match launch(&root, active_raw.as_deref(), initial.clone()) {
-        Ok(peer) => peer,
-        Err(e) if active_raw.is_some() => {
-            trace(&format!("cold recovery {e}"));
-            // Read-only or full storage must not prevent emergency recovery.
-            let _ = image::commit(&root.join(TRIAL), active_raw.as_ref().unwrap());
-            let mut fallback = None;
-            if let Some((v, bytes)) = cached(&root, PREVIOUS) {
-                if v < floor {
-                    if let Ok(p) = launch(&root, Some(&bytes), initial.clone()) {
-                        let _ = image::commit(&root.join(CURRENT), &bytes);
-                        fallback = Some((p, Some(bytes)));
+    let mut active = if let Some(p) = group_active {
+        p
+    } else {
+        match launch(&root, active_raw.as_deref(), initial.clone()) {
+            Ok(peer) => peer,
+            Err(e) if active_raw.is_some() => {
+                trace(&format!("cold recovery {e}"));
+                // Read-only or full storage must not prevent emergency recovery.
+                let _ = image::commit(&root.join(TRIAL), active_raw.as_ref().unwrap());
+                let mut fallback = None;
+                if let Some((v, bytes)) = cached(&root, PREVIOUS) {
+                    if v < floor {
+                        if let Ok(p) = launch(&root, Some(&bytes), initial.clone()) {
+                            let _ = image::commit(&root.join(CURRENT), &bytes);
+                            fallback = Some((p, Some(bytes)));
+                        }
                     }
                 }
+                let (mut p, source) = match fallback {
+                    Some(f) => f,
+                    None => {
+                        let p = launch(&root, None, initial)?;
+                        let _ = fs::remove_file(root.join(CURRENT));
+                        (p, None)
+                    }
+                };
+                active_raw = source;
+                p.phase("rolledBack");
+                p
             }
-            let (mut p, source) = match fallback {
-                Some(f) => f,
-                None => {
-                    let p = launch(&root, None, initial)?;
-                    let _ = fs::remove_file(root.join(CURRENT));
-                    (p, None)
-                }
-            };
-            active_raw = source;
-            p.phase("rolledBack");
-            p
+            Err(e) => return Err(e),
         }
-        Err(e) => return Err(e),
     };
+    floor = floor.max(active.version);
     if active.version < floor {
         active.phase("rolledBack");
     }
     // A confirmed update also needs to survive its next offline cold boot.
     // Only a genuine early process death qualifies, never an explicit Quit.
     let mut cold_deadline = Instant::now() + Duration::from_secs(30);
-    let mut check_cold = active_raw.is_some();
+    let mut check_cold = active_raw.is_some() || (grouped && active.version > serial());
     let mut recovery = None;
     let mut clock = schedule::Clock::new(schedule::connected().unwrap_or(true));
     let mut network_due = Instant::now();
@@ -308,7 +452,18 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
                 return Ok(());
             }
             check_cold = false;
+            // A plan for the failed process can still arrive after rollback.
+            // Invalidate that revision before reading the recovered user's
+            // policy, even when the interval itself is unchanged.
+            clock.select(None);
             let saved = recovery_snapshot(&active, &recovery);
+            if grouped {
+                active = recover_group(&groups, &root, saved.clone(), true)
+                    .or_else(|_| launch(&root, None, saved))?;
+                active.phase("rolledBack");
+                policy_due = Instant::now();
+                continue;
+            }
             if let Some(raw) = active_raw.take() {
                 let _ = image::commit(&root.join(TRIAL), &raw);
             }
@@ -333,12 +488,16 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
         forward(&mut active, &rx);
         if active.policy_dirty.swap(false, Ordering::AcqRel) || Instant::now() >= policy_due {
             // Wake immediately on a save/import. Also recover lost notifications.
-            let Ok(p) = active.call("policy", json!({"minSeconds":1,"minHours":1})) else {
+            let Ok(p) = active.call(
+                "policy",
+                json!({"minSeconds":1,"minHours":1,"declined":declined}),
+            ) else {
                 clock.select(None);
                 policy_due = Instant::now();
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             };
+            retry |= p["retry"] == true && declined && p["enabled"] == true;
             clock.select(schedule::selection(&p));
             policy_due = Instant::now() + Duration::from_secs(5);
         }
@@ -394,17 +553,34 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
                 });
             }
         }
-        if allowed && in_flight.is_none() && clock.take_due(Instant::now()) {
+        // During early-boot probation the only component transaction allowed
+        // is recovery. A slow stage or OS prompt must not hold its lock.
+        if allowed
+            && in_flight.is_none()
+            && !(grouped && check_cold && Instant::now() < cold_deadline)
+            && clock.online()
+            && (clock.take_due(Instant::now())
+                || (grouped
+                    && clock.enabled()
+                    && (retry || deferred.is_some_and(|t| Instant::now() >= t))))
+        {
             active.phase("checking");
             let sender = tx.clone();
             let dir = root.clone();
             let token = active.consent.clone();
             in_flight = Some(());
             let current = active.version;
-            std::thread::spawn(move || {
-                let r = image::folder(&dir).and_then(|_| download(&dir, floor, current, token));
-                let _ = sender.send(Completion::Application(r));
-            });
+            if grouped {
+                let manager = groups.clone();
+                let request = std::mem::take(&mut retry);
+                deferred = None;
+                std::thread::spawn(move || stage_group(manager, current, request, token, sender));
+            } else {
+                std::thread::spawn(move || {
+                    let r = image::folder(&dir).and_then(|_| download(&dir, floor, current, token));
+                    let _ = sender.send(Completion::Application(r));
+                });
+            }
         }
         let result = match completed.recv_timeout(Duration::from_millis(150)) {
             Ok(Completion::Plan(req, delay)) => {
@@ -443,6 +619,130 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
                 sdk.finish(success, Instant::now());
                 #[cfg(feature = "quietshift-local")]
                 trace("sdk finish");
+                continue;
+            }
+            Ok(Completion::Idle(reply)) => {
+                let ready = allowed
+                    && clock.enabled()
+                    && active.alive()
+                    && !user_quit(&active)
+                    && active
+                        .call("snapshot", Value::Null)
+                        .is_ok_and(|s| s["busy"] != true)
+                    && image::folder(&root).is_ok()
+                    && backup(&root).is_ok();
+                let _ = reply.send(ready);
+                continue;
+            }
+            Ok(Completion::Staged(result, refused)) => {
+                in_flight = None;
+                declined = refused;
+                policy_due = Instant::now();
+                clock.finish(result.is_ok(), Instant::now());
+                let offer = match result {
+                    Ok(v) => v,
+                    Err(e) => {
+                        trace(&format!("group declined or unavailable {e}"));
+                        active.phase(if declined { "declined" } else { "offline" });
+                        continue;
+                    }
+                };
+                let status = offer["status"].as_str().unwrap_or("");
+                trace(&format!("components {status}"));
+                if status != "trial" {
+                    if status == "busy" {
+                        deferred = Some(Instant::now() + Duration::from_secs(10));
+                    }
+                    if status == "unchanged" {
+                        record_check(&root);
+                    }
+                    active.phase(match status {
+                        "declined" => "declined",
+                        "blocked" => "rolledBack",
+                        "busy" => "waiting",
+                        _ => "idle",
+                    });
+                    continue;
+                }
+                let set = &offer["set"];
+                let prior = groups
+                    .lock()
+                    .as_ref()
+                    .ok_or("lost session")?
+                    .current()
+                    .clone();
+                let ready = active.consent.load(Ordering::Acquire)
+                    && set["version"].as_u64().is_some_and(|v| v > floor);
+                let started = require(ready).and_then(|_| Peer::grouped(&root, set, true));
+                let mut candidate = match started {
+                    Ok(p) => p,
+                    Err(e) => {
+                        trace(&format!("preflight group {e}"));
+                        let _ = decide(&groups, false, &prior);
+                        active.phase("rolledBack");
+                        continue;
+                    }
+                };
+                let saved =
+                    match handover(&mut active, &mut candidate, &rx, &root, None, &mut recovery) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            trace(&format!("handover group {e}"));
+                            let _ = decide(&groups, false, &prior);
+                            drop(candidate);
+                            if user_quit(&active) {
+                                return Ok(());
+                            }
+                            if active.alive() {
+                                let _ = active.ok("resume", Value::Null);
+                            } else {
+                                active = grouped_launch(
+                                    &root,
+                                    &prior,
+                                    recovery_snapshot(&active, &recovery),
+                                )?;
+                            }
+                            active.phase("rolledBack");
+                            continue;
+                        }
+                    };
+                check_cold = false;
+                let trial = candidate
+                    .activate(saved)
+                    .and_then(|_| observe(&mut candidate, &rx))
+                    .and_then(|_| sets::resolve(set).map(|_| ()));
+                floor = floor.max(candidate.version);
+                let decision = if trial.is_ok() {
+                    decide(&groups, true, set)
+                } else {
+                    decide(&groups, false, &prior)
+                };
+                let committed = trial.is_ok() && decision.is_ok();
+                if committed
+                    && (user_quit(&candidate) || candidate.ok("confirmed", Value::Null).is_ok())
+                {
+                    record_check(&root);
+                    if !user_quit(&candidate) {
+                        candidate.phase("idle");
+                    }
+                    trace("confirmed");
+                    active = candidate;
+                    check_cold = true;
+                    cold_deadline = Instant::now() + Duration::from_secs(30);
+                    clock.finish(true, Instant::now());
+                } else {
+                    trace(&format!("group recovery {trial:?}"));
+                    if user_quit(&candidate) {
+                        return Ok(());
+                    }
+                    let checkpoint = recovery_snapshot(&candidate, &recovery);
+                    drop(candidate);
+                    // A lost host just after the durable commit needs failedBoot,
+                    // not another launch of the newly committed but dead host.
+                    active = recover_group(&groups, &root, checkpoint.clone(), committed)
+                        .or_else(|_| grouped_launch(&root, &prior, checkpoint))?;
+                    active.phase("rolledBack");
+                }
                 continue;
             }
             Ok(Completion::Application(v)) => v,
@@ -486,7 +786,14 @@ fn serve(initial: Value, rx: mpsc::Receiver<Wake>) -> Result<()> {
                 continue;
             }
         };
-        let saved = match handover(&mut active, &mut candidate, &rx, &root, &raw, &mut recovery) {
+        let saved = match handover(
+            &mut active,
+            &mut candidate,
+            &rx,
+            &root,
+            Some(&raw),
+            &mut recovery,
+        ) {
             Ok(v) => v,
             Err(e) => {
                 trace(&format!("handover {e}"));

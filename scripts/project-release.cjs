@@ -6,9 +6,10 @@ const os = require('node:os');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {createPrivateKey, createPublicKey} = require('node:crypto');
-const {must, settings, sha, serial, verified} = require('../vendor/quietshift-auto/common.cjs');
+const {must, settings, sha, serial} = require('../vendor/quietshift-auto/common.cjs');
 const {deliverVerified} = require('../vendor/quietshift-auto/github.cjs');
 const {files} = require('./quietshift-release.cjs');
+const groups = require('./quietshift-components.cjs');
 const repo = 'Hukerr/windeck';
 const root = path.resolve(__dirname, '..');
 const origin = 'https://github.com/' + repo + '.git';
@@ -32,7 +33,9 @@ function validateBuild(run, artifacts, commit, tag) {
     run.status === 'completed' && run.conclusion === 'success' && run.run_attempt === 1 &&
     run.repository.full_name === repo && !run.repository.private &&
     run.head_repository.full_name === repo && run.head_sha === commit, 'Wrong build or source. Use a new successful dispatch.');
-  return ['setup','portable'].map(part => {
+  const parts = ['setup','portable'];
+  if (serial(tag)>=serial('v0.2.15')) parts.push('worker');
+  return parts.map(part => {
     const matches = artifacts.filter(a => a.name === 'windeck-unsigned-' + part);
     const a = matches[0];
     must(matches.length === 1 && !a.expired && a.workflow_run.id === run.id &&
@@ -57,6 +60,30 @@ function unchangedImage(input, signed) {
   input.copy(before,opt+64,opt+64,opt+68);
   input.copy(before,cert,cert,cert+8);
   must(before.equals(input), 'Signed application differs from the workflow output');
+}
+
+// A version pin is an explicit compatibility decision. Do not silently
+// ship an older worker if its Rust code, resources or dependencies changed.
+function sameWorkerInputs(before,after,git) {
+  const error='Native inputs changed. Build a new worker and review desktop.requires.worker in quietshift.components.json.';
+  const manifests=['src-tauri/Cargo.toml','src-tauri/Cargo.lock','src-tauri/tauri.conf.json'];
+  const changes=git(['diff','--no-renames','--name-only',before,after,'--','src-tauri','.cargo',
+    'rust-toolchain','rust-toolchain.toml','.github/workflows/release.yml']);
+  for (const name of changes.split('\n').filter(Boolean)) {
+    must(manifests.includes(name),error);
+    const normalized=rev=>{
+      const body=git(['show',rev+':'+name]);
+      if(name.endsWith('.json')) {
+        const doc=JSON.parse(body);
+        delete doc.version;
+        return JSON.stringify(doc);
+      }
+      // Only the application package version may differ. Dependency version
+      // changes and changes to build features require a fresh worker.
+      return body.replace(/(^name = "windeck"\r?\nversion = ")\d+\.\d+\.\d+(")/m,'$1$2');
+    };
+    must(normalized(before)===normalized(after),error);
+  }
 }
 
 function checkRelease(r, tag, commit, sums, draft) {
@@ -84,9 +111,9 @@ function downloadArtifact(a, dir, name) {
   must(fs.lstatSync(file).isFile() && fs.statSync(file).nlink===1,'Not a standalone executable');
 }
 
-function extract(installer, dir) {
+function extract(installer, dir, full = false) {
   fs.mkdirSync(dir);
-  command(path.join(process.env.ProgramFiles,'7-Zip','7z.exe'),['x','-y','-o'+dir,installer,'windeck.exe']);
+  command(path.join(process.env.ProgramFiles,'7-Zip','7z.exe'),['x','-y','-o'+dir,installer,'windeck.exe',...(full?['qs-bridge\\*']:[])]);
   return path.join(dir,'windeck.exe');
 }
 
@@ -101,6 +128,7 @@ function preflight(config) {
 
 async function deliver(config, stage, tag, commit, sums, payload, notes) {
   const paths = files(tag).map(n => path.join(stage,'assets',n));
+  const prior = await groups.priorLegacy();
   const list = api('releases?per_page=100');
   let item = list.find(r=>r.tag_name===tag);
   const latest = api('releases/latest');
@@ -123,11 +151,7 @@ async function deliver(config, stage, tag, commit, sums, payload, notes) {
   for (const p of paths.concat(path.join(payload,'windeck.exe'))) {
     must(fileHash(p) === sums[path.basename(p)],'Scanned files changed');
   }
-  for (const name of ['quietshift.auto.json','quietshift.project.json']) {
-    fs.copyFileSync(path.join(root,name),path.join(payload,name),fs.constants.COPYFILE_EXCL);
-  }
-  const project = JSON.parse(fs.readFileSync(path.join(payload,'quietshift.project.json')));
-  must(project.entry === 'windeck.exe' && JSON.stringify(project.files) === '["windeck.exe"]','Unexpected host layout');
+  const audited=groups.payload(payload,paths[0],paths[1],sums,tag);
   const git = fs.mkdtempSync(path.join(stage,'git-'));
   command('git',['init','-q',git]);
   command('git',['-C',git,'remote','add','origin',origin]);
@@ -135,23 +159,10 @@ async function deliver(config, stage, tag, commit, sums, payload, notes) {
   // The payload is signed by Auto. Keep the temporary Git transport independent
   // of the workstation's interactive source-commit signing configuration.
   command('git',['-C',git,'config','--local','commit.gpgsign','false']);
-  const result = deliverVerified(git,tag,payload);
+  const result = deliverVerified(git,tag,payload,root);
   must(['published','unchanged'].includes(result.status),'A newer feed exists');
   console.log('QuietShift feed',tag,result.status,live.html_url);
-  for (let attempt=0; attempt<8; attempt++) {
-    try {
-      const response = await fetch(config.url,{redirect:'error',signal:AbortSignal.timeout(12000),cache:'no-store'});
-      if (response.ok) {
-        const packet = verified(Buffer.from(await response.arrayBuffer()),config);
-        if (packet.tag===tag && JSON.parse(packet.body).entries[0][1].sha256===sums['windeck.exe']) {
-          console.log('Public signed manifest verified',packet.tag,packet.hash);
-          return;
-        }
-      }
-    } catch { /* the raw content endpoint can lag a successful push */ }
-    await new Promise(resolve => setTimeout(resolve, 5000*(attempt+1)));
-  }
-  throw Error('Check public feed propagation. Retry the same command with the original stage directory.');
+  await groups.verifyLive(sums,prior,audited.payload);
 }
 
 async function main([id, directory, publish, notes,...extra]) {
@@ -172,6 +183,14 @@ async function main([id, directory, publish, notes,...extra]) {
   const run = api('actions/runs/'+id);
   const artifacts = validateBuild(run,api('actions/runs/'+id+'/artifacts').artifacts,commit,tag);
   const source = {repo,tag,commit,id,artifacts};
+  const reuse=groups.workerTag()!==tag;
+  if (reuse) {
+    const from=api('commits/'+groups.workerTag()).sha;
+    must(/^[0-9a-f]{40}$/.test(from) && command('git',['merge-base',from,commit])===from,
+      'Fetch the verified worker release commit before reuse.');
+    sameWorkerInputs(from,commit,args=>command('git',args));
+    source.workerCommit=from;
+  }
   const record = path.join(stage,'checked.json');
   const previous = fs.existsSync(record) ? JSON.parse(fs.readFileSync(record)) : null;
   if (previous) {
@@ -180,26 +199,36 @@ async function main([id, directory, publish, notes,...extra]) {
     must(fs.readdirSync(stage).length===0,'Use an empty work directory for a new build');
     downloadArtifact(artifacts[0],stage,setup);
     downloadArtifact(artifacts[1],stage,portable);
+    downloadArtifact(artifacts[2],stage,'worker.exe');
     ps('Test-WindowsRelease.ps1','-Directory',ci,'-WriteManifest');
     extract(path.join(ci,setup),path.join(stage,'input'));
+    if (reuse) await groups.reuseWorker(stage);
     ps('Sign-WinDeck.ps1','-Stage',stage);
   }
   ps('Test-WindowsRelease.ps1','-Directory',assets,'-ProjectSigned',...(previous ? [] : ['-WriteManifest']));
   const payload = fs.mkdtempSync(path.join(stage,'verified-'));
-  const host = extract(path.join(assets,setup),path.join(payload,'image'));
+  const host = extract(path.join(assets,setup),path.join(payload,'image'),true);
+  const bridge = path.join(payload,'image/qs-bridge');
+  const scan = groups.audit(bridge,path.dirname(host));
+  const worker = path.join(bridge,scan.worker);
   const input = path.join(stage,'input','windeck.exe');
   const sums = Object.fromEntries(files(tag).map(n=>[n,fileHash(path.join(assets,n))]));
   sums['windeck.exe'] = fileHash(host);
-  const raw = [input,path.join(ci,portable)];
+  sums['admin/worker.exe']=fileHash(worker);
+  sums['qs-gate.exe']=fileHash(path.join(bridge,'qs-gate.exe'));
+  const raw = [input,path.join(ci,portable),path.join(ci,'worker.exe')];
   const check = {source,unsigned:raw.map(fileHash),hashes:sums};
   must([...check.unsigned,...Object.values(sums)].every(hashes),'Invalid or held release digest');
   unchangedImage(fs.readFileSync(input),fs.readFileSync(host));
   unchangedImage(fs.readFileSync(raw[1]),fs.readFileSync(path.join(assets,portable)));
+  if (reuse) check.workerReceipt=groups.checkWorker(stage,worker);
+  else unchangedImage(fs.readFileSync(raw[2]),fs.readFileSync(worker));
+  groups.dryRun(path.dirname(host),path.join(assets,setup),path.join(assets,portable),sums,tag);
   if (previous) must(JSON.stringify(previous)===JSON.stringify(check),'Staged bytes changed');
   else fs.writeFileSync(record,JSON.stringify(check),{flag:'wx'});
   console.log(JSON.stringify(check));
   if (publish) await deliver(config,stage,tag,commit,sums,path.dirname(host),notes);
   else console.log('Prepared only. Reuse this directory with --publish and your release notes to publish.');
 }
-module.exports = {validateBuild,unchangedImage,checkRelease};
+module.exports = {validateBuild,unchangedImage,checkRelease,sameWorkerInputs};
 if(require.main===module) main(process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=1;});

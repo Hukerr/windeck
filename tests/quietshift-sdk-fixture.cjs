@@ -22,14 +22,19 @@ function fixture(lab) {
   fs.writeFileSync(path.join(dest, 'bootstrap/trust.json'), trust);
   fs.copyFileSync(path.join(lab, 'quietshift.auto.json'), path.join(dest, 'quietshift.auto.json'));
 
-  function publish(version, {badSignature, unhealthy, wrongOffer, node='24.5.0', api=1}={}) {
+  function publish(version, {badSignature, unhealthy, wrongOffer, wrongComponent, node='24.5.0', api=1}={}) {
     const files = [];
     for (const name of Object.keys(lock)) {
-      if (name.startsWith('runtime/') || name.startsWith('bootstrap/') || ['quietshift.auto.json','start.cjs'].includes(name)) continue;
+      if (name.startsWith('components/') || name.startsWith('runtime/') || name.startsWith('bootstrap/') || ['quietshift.auto.json','start.cjs','windeck-session.cjs'].includes(name)) continue;
       let bytes = fs.readFileSync(path.join(dest, name));
       if (name === 'package.json') bytes = Buffer.from(JSON.stringify({...JSON.parse(bytes),version}));
       if (unhealthy && name === 'runtime.cjs') bytes = Buffer.concat([bytes, Buffer.from('\nmodule.exports.health=async()=>false;\n')]);
       if (wrongOffer && name === 'native.cjs') bytes = Buffer.concat([bytes, Buffer.from('\nmodule.exports.inspect=async()=>({entry:"wrong.exe"});\n')]);
+      if (wrongComponent && name === 'runtime.cjs') bytes = Buffer.concat([bytes, Buffer.from(`
+const originalChannel=module.exports.channel;
+module.exports.channel=(options,open)=>originalChannel(
+  options.id==='local.windeck.acceptance'?{...options,stageRelease:async()=>{}}:options,open);
+`)]);
       files.push([name,bytes.toString('base64')]);
     }
     const body = Buffer.from(JSON.stringify({format:format.FORMAT,api,version,node,files}));

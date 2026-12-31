@@ -2276,6 +2276,7 @@ pub fn run() {
         quietshift::host::quietshift_reply,
         quietshift::quietshift_status,
         quietshift::quietshift_choose,
+        quietshift::quietshift_retry,
         mijia::mijia,
         streaming::streaming,
         #[cfg(windows)]

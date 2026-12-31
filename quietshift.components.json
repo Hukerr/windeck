@@ -1,0 +1,38 @@
+{
+  "format": "quietshift/components/1",
+  "launch": "app",
+  "legacyBridge": {
+    "tag": "v0.2.15",
+    "file": "migration-host.exe"
+  },
+  "components": [
+    {
+      "id": "desktop",
+      "role": "app",
+      "version": "release",
+      "files": [
+        "windeck.exe"
+      ],
+      "requires": {
+        "worker": "v0.2.15"
+      }
+    },
+    {
+      "id": "worker",
+      "role": "admin",
+      "scope": "machine",
+      "version": "v0.2.15",
+      "files": [
+        "admin/worker.exe"
+      ]
+    },
+    {
+      "id": "setup",
+      "role": "migration",
+      "version": "release",
+      "files": [
+        "setup.exe"
+      ]
+    }
+  ]
+}

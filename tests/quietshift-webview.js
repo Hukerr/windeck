@@ -19,6 +19,10 @@ async (action, scanRoot) => {
         await wait(25);
         if (interval() && !interval().disabled && Number(interval().value) === choices[action]) break;
       }
+    } else if (action === 'retry') {
+      const button = [...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='重试更新');
+      if (!button || button.disabled) throw Error('missing retry');
+      button.click();
     } else if (action === 'enable' || action === 'disable') {
       const toggle = $('button[aria-label="自动更新"]') ??
         [...document.querySelectorAll('button')].find(b => b.innerText.trim() === '启用自动更新');

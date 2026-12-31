@@ -6,32 +6,34 @@
 
 ## Download and update
 
-[**WinDeck v0.2.14**](https://github.com/Hukerr/windeck/releases/tag/v0.2.14) runs on **Windows 11 x64** with the WebView2 Runtime. Choose the **installer** for a first installation. For an update, match your current installation type.
+[**WinDeck v0.2.15**](https://github.com/Hukerr/windeck/releases/tag/v0.2.15) runs on **Windows 11 x64** with the WebView2 Runtime. Choose the **installer** for a first installation. For an update, match your current installation type.
 
 | Download | When to use it | Size |
 | --- | --- | ---: |
-| [`WinDeck-0.2.14-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.14/WinDeck-0.2.14-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `26.96 MiB` |
-| [`WinDeck-0.2.14-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.14/WinDeck-0.2.14-x64-portable.exe) | Portable program, no installation required | `11.81 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.14/SHA256SUMS.txt) | SHA-256 checksums for both packages | `193 B` |
+| [`WinDeck-0.2.15-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `about 31 MiB` |
+| [`WinDeck-0.2.15-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-portable.exe) | Portable program, no installation required | `about 12 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/SHA256SUMS.txt) | SHA-256 checksums for both packages | `193 B` |
 
 > [!IMPORTANT]
 > WinDeck uses a self-signed project certificate. Windows may show an unknown publisher. You do not need to install a certificate. If Windows reports a threat, stop the installation and keep the file quarantined. Leave protection enabled and avoid exclusions. **Avoid v0.1.34, which triggered a Defender detection.** [Detection history and guidance](../SECURITY.md#defender-report)
 
-**Turn on [QuietShift automatic updates](https://github.com/Hukerr/windeck/blob/v0.2.14/docs/quietshift.md)**
+**Turn on [QuietShift automatic updates](https://github.com/Hukerr/windeck/blob/v0.2.15/docs/quietshift.md)**
+
+> **Upgrading an installed copy** — WinDeck v0.2.8 through v0.2.14 can receive a compatibility update when automatic updates and application checks are enabled. WinDeck then downloads and verifies the installer. Windows may ask separately for permission to copy and install it. If you cancel, your current version remains available. Use **Retry update** in Settings when ready. Your settings stay in the original user profile.
 
 1. If you use v0.2.7 or earlier, upgrade once with the regular updater or the matching download above.
 2. Open WinDeck as a standard user and choose **Enable automatic updates** once. You can also press `Ctrl+K`, search for `QuietShift` and turn on **Automatic updates** in Settings. If you previously turned off update checks, turn them back on in Settings first.
-3. WinDeck also checks while in the tray. It verifies the download and waits for typing and active tasks to finish. You can keep working without confirming installation or restarting WinDeck. If the new version fails its initial health checks, the previous version returns.
+3. WinDeck also checks while in the tray. It verifies the download and waits for typing and active tasks to finish. Routine application updates require no manual restart. If the new version fails its initial health checks, the previous version returns.
 
 In **Settings → Stable release check interval**, choose 1, 5, 15 or 30 minutes, 1, 3, 4, 5, 6, 8, 12 or 24 hours, 3 or 7 days, or Off. New profiles default to 15 minutes. Existing profiles keep their interval and switch settings. Changes reschedule checks immediately without a restart. Off stops new automatic application checks and lets work in progress finish. Turning off **Automatic updates** pauses both the application and the SDK. Elevated sessions use the regular updater.
 
 **Minute intervals** require a signed installer with the updated launcher or a replacement portable executable. Launchers through v0.2.11 support whole hours only. Settings explains how to upgrade if you received only the application update.
 
-**Independent QuietShift SDK updates** require one in-place upgrade using an installer that includes `qs-bridge`. Quit WinDeck from the tray first. With automatic updates enabled, WinDeck can verify and run compatible stable SDK versions signed by QuietShift as the standard user, even without a WinDeck release. Pausing automatic updates also pauses SDK checks. The single-file portable edition still receives application updates only.
+**Independent QuietShift SDK updates** are included in the installer. With automatic updates enabled, the installed edition can run compatible stable SDK versions signed by QuietShift as the standard user, even without a WinDeck release. Portable users can select **Install the full edition and keep settings** to continue receiving automatic updates, or replace the portable file manually.
 
 **Upgrading early from v0.2.8 or v0.2.9**
 
-These versions have a minimum interval of 24 hours. Toggling automatic updates does not trigger a check. For an immediate upgrade, save your work and quit WinDeck from the tray. If you installed WinDeck, run the installer above and choose the second option, **直接安装 0.2.14（不卸载）**, to install over the current version. If you use the portable version, replace the portable file. The upgrade preserves your interval. To shorten it, go to **Settings → Stable release check interval**.
+These versions have a minimum interval of 24 hours. Toggling automatic updates does not trigger a check. For an immediate upgrade, save your work, quit WinDeck from the tray and run the installer above. The new installation uses `C:\Program Files\WinDeck` and keeps your profile. If you prefer portable mode, replace the portable file.
 
 <details>
 <summary><strong>WinDeck keeps asking you to reopen as a standard user</strong></summary>
@@ -50,11 +52,11 @@ With the regular updater, checks notify you by default. Background downloads req
 Save the executable and `SHA256SUMS.txt` in the same folder. Open PowerShell there and compare the hash with the line for that filename. This example checks the installer.
 
 ```powershell
-Get-FileHash .\WinDeck-0.2.14-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\WinDeck-0.2.15-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-If the values differ, discard the file and download a fresh copy from the official release. A matching hash confirms that the file matches the manifest. [Windows build](https://github.com/Hukerr/windeck/actions/runs/52812159102) · [Pre-release scans](../SECURITY.md#release-checks-for-v0214)
+If the values differ, discard the file and download a fresh copy from the official release. A matching hash confirms that the file matches the manifest. [Release checks](../SECURITY.md#defender-report)
 
 </details>
 
@@ -62,11 +64,11 @@ If the values differ, discard the file and download a fresh copy from the offici
 
 Go to **Network & Traffic → Streaming**. Connect the PC and Steam Deck to the same trusted home network. Ethernet on the PC works too. Choose **Enable streaming**, review the installation and approve Windows access. An existing Sunshine installation can use its original credentials. WinDeck leaves Apollo setups in place.
 
-If WinDeck asks you to update its local helper, quit WinDeck from the tray. Run the latest `setup.exe` over your existing installation or replace your original portable executable with the latest `portable.exe`. Open WinDeck again to enable streaming.
+If WinDeck asks you to update its local helper, open Settings and finish the update. Select **Retry update** after a cancelled permission prompt. If you prefer to update manually, quit WinDeck from the tray and run the installer above. Enabling streaming still requires a separate confirmation.
 
 Start pairing in LinDeck, select **Pair a device** on the PC, and enter the four digits shown on the handheld. Only authorize trusted devices. Choose **Desktop** or **Steam Big Picture** in LinDeck. The service can start with Windows and continues when WinDeck closes.
 
-Use **Diagnose and repair** for connectivity issues. Gamepad drivers are optional and require separate approval under **Advanced settings**. See [host integration and limitations](https://github.com/Hukerr/windeck/blob/v0.2.14/docs/streaming.md) (Chinese).
+Use **Diagnose and repair** for connectivity issues. Gamepad drivers are optional and require separate approval under **Advanced settings**. See [host integration and limitations](https://github.com/Hukerr/windeck/blob/v0.2.15/docs/streaming.md) (Chinese).
 
 ## Storage and cache cleanup
 
@@ -194,12 +196,12 @@ WinDeck uses the executable's embedded icon for the main window and keeps the we
 
 ## Build from source
 
-WinDeck uses Tauri 2, Rust, Svelte 5 and SQLite. These commands check out the [v0.2.14 source](https://github.com/Hukerr/windeck/tree/v0.2.14) for the binaries above. The default branch may contain older application code.
+WinDeck uses Tauri 2, Rust, Svelte 5 and SQLite. These commands check out the [v0.2.15 source](https://github.com/Hukerr/windeck/tree/v0.2.15) for the binaries above. The default branch may contain older application code.
 
 Use Windows 11 x64, Git, Node.js 24.x (24.5 or newer), pnpm 10, stable Rust with MSVC and PowerShell 7.3 or later. Follow the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows) for the C++ build tools, Windows SDK and WebView2.
 
 ```powershell
-git clone --depth 1 --branch v0.2.14 https://github.com/Hukerr/windeck.git
+git clone --depth 1 --branch v0.2.15 https://github.com/Hukerr/windeck.git
 cd windeck
 pnpm install --frozen-lockfile
 pnpm tauri dev

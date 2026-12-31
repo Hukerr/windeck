@@ -81,9 +81,18 @@ export function requiresWorker(choice: Choice): boolean {
   return ['enable', 'start', 'stop', 'manual', 'automatic', 'upgrade', 'repair', 'viGem', 'virtualHid', 'trust', 'autoInstall'].includes(choice);
 }
 
-export function helperInstructions(s: Snapshot, t: Translate) {
+export function helperInstructions(s: Snapshot, t: Translate, assisted = false, retry = false) {
   const entry = s.workerUpdate;
   if (!entry) return '';
+  if (assisted) {
+    if (retry) return t('已保留当前版本。请在更新设置中选择「重试更新」，并按 Windows 提示授权。',
+      'Your version is unchanged. Choose Retry update in update settings and follow the Windows prompts.');
+    return entry.mode === 'portable'
+      ? t('在更新设置中选择安装完整版本即可保留设置，原便携文件不会被替换。',
+        'Install the full edition from update settings to keep your preferences and the original portable file.')
+      : t('WinDeck 将在空闲时准备更新。按 Windows 提示授权后即可继续，无需卸载。',
+        'WinDeck will prepare the update when idle. Follow the Windows permission prompts to continue.');
+  }
   const version = entry.version ? ' v' + entry.version : '';
   return t('本机管理组件' + version + ' 暂不支持串流维护。请从托盘完全退出 WinDeck，',
     'The installed helper' + version + ' cannot manage streaming. Quit WinDeck from the tray, then ') +

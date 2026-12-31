@@ -11,6 +11,7 @@ pub fn report(w: &WebviewWindow, mut value: Value) -> Result<()> {
     let state = app.state::<AppState>();
     value["native"] = json!({
         "pid": std::process::id(), "version":env!("CARGO_PKG_VERSION"),
+        "worker":sets::worker_version(), "grouped":sets::running(),
         "origin":entry().map_err(err)?, "foreground":platform::foreground()==std::process::id(),
         "rect":[pos.x,pos.y,size.width,size.height],"tray":state.tray.lock().is_some(),
         "weather":app.get_webview_window("weather").is_some(),
@@ -71,7 +72,7 @@ pub fn listen(app: &AppHandle) {
                 "inspect" | "type" | "edit" | "enable" | "disable" | "find" | "enter"
                 | "dialog" | "cancel" | "weather" | "compose" | "done" | "typing" | "scan"
                 | "draft" | "discard" | "off" | "minute" | "five" | "fifteen" | "thirty"
-                | "sixHours" => {
+                | "sixHours" | "retry" => {
                     let call = format!(
                         "({})({},{})",
                         include_str!("quietshift-webview.js"),

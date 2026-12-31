@@ -1,4 +1,4 @@
-//! Native Auto rc.6 worker, adapted from Hukerr/QuietShift auto/native/quietshift.rs (MIT).
+//! Native Auto 1.0 worker, adapted from Hukerr/QuietShift auto/native/quietshift.rs (MIT).
 //! Only the installed, signed, non-elevated supervisor calls this module. Neither
 //! the application feed nor the replaceable WebView host selects a runtime.
 use super::{image, platform, trace};
@@ -21,7 +21,7 @@ use std::{
 use windows::Win32::{Foundation::HANDLE, System::JobObjects::*};
 
 const LOCK: &str = include_str!("../../../scripts/quietshift-bridge.lock.json");
-const BUNDLED: &str = "1.0.0-rc.6";
+const BUNDLED: &str = "1.0.0";
 const MAX_OUTPUT: u64 = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,7 +32,7 @@ enum Failure {
 use Failure::*;
 type Check<T> = std::result::Result<T, Failure>;
 
-fn installed() -> Option<PathBuf> {
+pub(super) fn installed() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     if !exe.is_absolute() || exe.starts_with(super::cache_path()) {
         return None;
@@ -43,7 +43,7 @@ fn installed() -> Option<PathBuf> {
 // Check all installed sources, including the immutable trust root, before
 // starting Node. Reject unlisted files (including DLLs) and reparse points.
 // Keep deny-write/delete file handles open until the child has exited.
-fn verify(dir: &Path) -> Option<Vec<File>> {
+pub(super) fn verify(dir: &Path) -> Option<Vec<File>> {
     if !dir.is_absolute() {
         return None;
     }
@@ -61,11 +61,23 @@ fn verify(dir: &Path) -> Option<Vec<File>> {
         if Path::new(trust["source"].as_str()?) != root.join("auto-v1.qsu") {
             return None;
         }
+        if dir.join("local.cjs").exists() {
+            expected.insert(
+                "local.cjs".into(),
+                image::digest(include_bytes!(
+                    "../../../tests/quietshift-components-local.cjs"
+                )),
+            );
+        }
         expected.insert("bootstrap/trust.json".into(), image::digest(&trusted));
         expected.insert(
             "quietshift.auto.json".into(),
             image::digest(image::CONFIG.as_bytes()),
         );
+    }
+    let grouped = dir.join("component-base.qsu").try_exists().ok()?;
+    if grouped {
+        super::sets::verify_seed(dir).ok()?;
     }
     let mut files = Vec::new();
     let mut pending = vec![dir.to_owned()];
@@ -74,6 +86,30 @@ fn verify(dir: &Path) -> Option<Vec<File>> {
             let file = item.ok()?.path();
             image::plain(&file).ok()?;
             let name = file.strip_prefix(dir).ok()?.to_str()?.replace('\\', "/");
+            if grouped && matches!(name.as_str(), "component-base.blocks" | "component-machine") {
+                if !file.is_dir() {
+                    return None;
+                }
+                continue;
+            }
+            if grouped
+                && matches!(
+                    name.as_str(),
+                    "component-policy.json"
+                        | "component-base.qsu"
+                        | "qs-gate.exe"
+                        | "component-lock.sig"
+                )
+            {
+                files.push(
+                    OpenOptions::new()
+                        .read(true)
+                        .share_mode(1)
+                        .open(&file)
+                        .ok()?,
+                );
+                continue;
+            }
             if file.is_dir() {
                 let prefix = format!("{name}/");
                 if !expected.keys().any(|key| key.starts_with(&prefix)) {
@@ -105,7 +141,7 @@ fn verify(dir: &Path) -> Option<Vec<File>> {
 }
 
 // A probe spawned by Node must not outlive the timeout or the supervisor.
-fn bind(child: &Child) -> windows::core::Result<OwnedHandle> {
+pub(super) fn bind(child: &Child) -> windows::core::Result<OwnedHandle> {
     unsafe {
         let job = CreateJobObjectW(None, None)?;
         let owner = OwnedHandle::from_raw_handle(job.0);

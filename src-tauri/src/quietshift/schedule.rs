@@ -89,7 +89,7 @@ impl Request {
     }
 }
 
-// The installed RC6 bridge supplies the SDK plan. This state machine shares
+// The installed QuietShift bridge supplies the SDK plan. This state machine shares
 // the supervisor's serial worker with Clock but has no app preferences or jitter.
 #[derive(Default)]
 pub(super) enum SdkClock {
@@ -178,6 +178,9 @@ impl Clock {
             revision: 0,
             invalid: false,
         }
+    }
+    pub fn enabled(&self) -> bool {
+        self.selection.is_some_and(|s| s > 0) && !self.invalid
     }
     pub fn authorized(&self) -> bool {
         self.selection.is_some()

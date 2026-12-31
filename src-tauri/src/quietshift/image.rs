@@ -72,7 +72,7 @@ fn check_hash(h: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-pub fn decode(raw: &[u8]) -> Result<Image> {
+pub(super) fn authority() -> Result<(String, VerifyingKey)> {
     let c: serde_json::Value = serde_json::from_str(CONFIG).map_err(err)?;
     require(
         c["format"] == "quietshift/auto/1"
@@ -104,7 +104,11 @@ pub fn decode(raw: &[u8]) -> Result<Image> {
         .collect::<String>();
     let key =
         VerifyingKey::from_public_key_der(&Base64::decode_vec(&pem).map_err(err)?).map_err(err)?;
-    parse(raw, c["id"].as_str().ok_or("no id")?, &key)
+    Ok((c["id"].as_str().ok_or("no id")?.into(), key))
+}
+pub fn decode(raw: &[u8]) -> Result<Image> {
+    let (id, key) = authority()?;
+    parse(raw, &id, &key)
 }
 pub(super) fn parse(raw: &[u8], id: &str, key: &VerifyingKey) -> Result<Image> {
     require((65..=LIMIT).contains(&raw.len()))?;

@@ -1,3 +1,5 @@
 # Included verbatim by Vite in the optional device widget.
 src-tauri/src/mijia/THIRD_PARTY_LICENSE text eol=lf
 src-tauri/src/mirror/IceScreenTouch.LICENSE text eol=lf
+# Hashed into the Rust supervisor and shipped byte for byte.
+scripts/quietshift-session.cjs text eol=lf

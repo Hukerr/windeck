@@ -30,6 +30,9 @@ function verified(receipt, run, bundle, release, tag, commit) {
     receipt.repository === repo && receipt.commit === commit && receipt.tag === tag, 'Invalid scan receipt');
   must(release.tag_name === tag && release.published_at && !release.draft && !release.prerelease &&
     release.html_url === 'https://github.com/' + repo + '/releases/tag/' + tag, 'Not a published stable release');
+  if (serial(tag) >= serial('v0.2.15')) {
+    for (const n of ['admin/worker.exe','qs-gate.exe']) must(hashes(receipt.hashes[n]), 'Missing component receipt');
+  }
   for (const name of [...names, 'windeck.exe']) {
     const h = receipt.hashes[name];
     must(hashes(h), 'Blocked or invalid digest');
@@ -120,12 +123,14 @@ async function sign() {
   const data = path.join(dir(),'verified');
   files(tag).forEach(name => must(fileHash(path.join(data,name)) === receipt.hashes[name], 'Changed download'));
   const payload = fs.mkdtempSync(path.join(dir(),'host-'));
-  run(path.join(process.env.ProgramFiles, '7-Zip','7z.exe'),['x','-y','-o'+payload,path.join(data,files(tag)[0]),'windeck.exe']);
+  run(path.join(process.env.ProgramFiles, '7-Zip','7z.exe'),['x','-y','-o'+payload,path.join(data,files(tag)[0]),'windeck.exe','qs-bridge\\*']);
   const file = path.join(payload,'windeck.exe');
   must(fileHash(file) === receipt.hashes['windeck.exe'], 'Host hash different from Defender receipt');
-  for (const p of ['quietshift.auto.json','quietshift.project.json']) fs.copyFileSync(p,path.join(payload,p));
-  const project = JSON.parse(fs.readFileSync(path.join(payload,'quietshift.project.json')));
-  must(project.entry === 'windeck.exe' && JSON.stringify(project.files) === '["windeck.exe"]', 'Unexpected host layout');
+  const groups = require('./quietshift-components.cjs');
+  const sums = receipt.hashes;
+  const [setup, portable] = files(tag).map(f=>path.join(data,f));
+  const prior = await groups.priorLegacy();
+  const scan = groups.payload(payload,setup,portable,sums,tag);
   const release = live(tag,commit);
   must(release.id === releaseId && (!eventId || eventId === release.id), 'Release changed');
   verified(receipt,api('actions/runs/'+runId),api('actions/artifacts/'+receipt.bundle),release,tag,commit);
@@ -133,23 +138,7 @@ async function sign() {
   const result = deliverVerified(process.cwd(), tag, payload);
   console.log('QuietShift',tag,result.status,'artifact',receipt.bundle,'host',receipt.hashes['windeck.exe']);
   if (result.status === 'older') return;
-  const cfg = settings(process.cwd());
-  const {verified: check} = require('../vendor/quietshift-auto/common.cjs');
-  for (let n=0;n<7;n++) {
-    try {
-      const response = await fetch(cfg.url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
-      if (response.ok) {
-        const current = check(Buffer.from(await response.arrayBuffer()), cfg);
-        if (current.version > serial(tag) || (current.version === serial(tag) &&
-          JSON.parse(current.body).entries[0][1].sha256 === receipt.hashes['windeck.exe'])) {
-          console.log('Public signed manifest verified:',current.tag,current.hash);
-          return;
-        }
-      }
-    } catch { /* Raw GitHub cache may still have the previous revision. */ }
-    await new Promise(resolve => setTimeout(resolve, 10000*(n+1)));
-  }
-  throw Error('Feed push returned successfully but public freshness is unconfirmed. Retry this job.');
+  await groups.verifyLive(sums,prior,scan.payload);
 }
 
 module.exports = {verified,files};

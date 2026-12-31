@@ -31,6 +31,7 @@ test('independent SDK authority, immutable installed bootstrap and single-host a
   if (process.platform !== 'win32' || process.arch !== 'x64') return;
   const dir = path.join(fresh(t),'qs-bridge');
   bridge(path.resolve(import.meta.dirname,'..'),dir,'compatible');
+  fs.copyFileSync(path.join(import.meta.dirname,'../scripts/quietshift-session.cjs'),path.join(dir,'windeck-session.cjs'));
   const expected = Object.fromEntries(Object.entries(lock).filter(([name]) => !name.startsWith('runtime/')));
   verify(dir, expected);
   const extra = path.join(dir,'extra.dll');
@@ -43,7 +44,7 @@ test('independent SDK authority, immutable installed bootstrap and single-host a
   assert.throws(() => verify(dir, expected), /Missing files/);
 });
 
-test('RC6 doctor matches the installed plan and detects stale or overridden bridge files', t => {
+test('Stable doctor matches the installed plan and detects stale or overridden bridge files', t => {
   if (process.platform !== 'win32' || process.arch !== 'x64') return;
   const root = path.resolve(import.meta.dirname,'..');
   const dest = path.join(fresh(t),'qs-bridge');
@@ -60,7 +61,7 @@ test('RC6 doctor matches the installed plan and detects stale or overridden brid
   }
   const report = doctor();
   assert.equal(report.format,'quietshift/doctor/1');
-  assert.equal(report.toolVersion,'1.0.0-rc.6');
+  assert.equal(report.toolVersion,'1.0.0');
   assert.deepEqual(report.errors,[]);
   assert.deepEqual(report.installed.sdk, report.project.sdk);
   assert.deepEqual(report.project.sdk, {policy:'compatible',enabled:true,interval:'1h',intervalMs:3600000,source:'default'});
@@ -135,18 +136,18 @@ test('native commands activate stable SDKs independently, recover on failure and
   const refresh = reject => run(['sdk','check'],undefined,reject);
   const inspect = ['native','v0.2.11','--stdin'];
   assert.equal(report().policy,'compatible');
-  publish('1.0.0');
-  assert.equal(refresh().active, '1.0.0');
+  publish('1.0.1');
+  assert.equal(refresh().active, '1.0.1');
   publish('1.2.0');
   // A minute-level application check must not fetch the newer SDK.
   const cached = [...inspect,'--cached-sdk'];
   const result = run(cached,raw);
-  assert.equal(result.sdk,'1.0.0');
+  assert.equal(result.sdk,'1.0.1');
   assert.equal(result.digest,sha(raw));
-  assert.equal(report().current,'1.0.0');
+  assert.equal(report().current,'1.0.1');
   assert.equal(checks().enabled,false);
   assert.equal(refresh().active, '1.2.0');
-  assert.equal(report().previous, '1.0.0');
+  assert.equal(report().previous, '1.0.1');
   for (const v of ['1.1.0','1.3.0-rc.1']) {
     publish(v);
     assert.equal(refresh().active,'1.2.0');

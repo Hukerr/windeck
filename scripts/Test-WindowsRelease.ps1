@@ -167,6 +167,48 @@ function Test-WinDeckRelease {
         }
         $bridge = Join-Path $temp 'qs-bridge'
         $expected = Get-Content -Raw -LiteralPath "$PSScriptRoot/quietshift-bridge.lock.json" | ConvertFrom-Json -AsHashtable
+        if ($ProjectSigned -or $RequireSigned) {
+            # The fixed lock covers the bootstrap. The signed seed binds all
+            # variable files to the application hash and protected worker.
+            $proof = Join-Path $temp 'components.json'
+            & node "$PSScriptRoot/quietshift-components.cjs" audit $bridge $temp $proof
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid signed QuietShift component seed.' }
+            $scan = Get-Content -Raw -LiteralPath $proof | ConvertFrom-Json -AsHashtable
+            $expected = $scan.expected
+            foreach ($name in $scan.worker,'qs-gate.exe') {
+                $image = Join-Path $bridge $name
+                if ($name -eq $scan.worker) {
+                    Assert-WinDeckVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($image)) $scan.workerVersion
+                }
+                if ($ProjectSigned) {
+                    & $verifier $image
+                    if ($LASTEXITCODE -ne 0) { throw "Invalid project signature on $name." }
+                } else {
+                    $sig = Get-AuthenticodeSignature -LiteralPath $image
+                    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $signer) {
+                        throw "Invalid signing identity on $name."
+                    }
+                }
+                $output = & $mp -Scan -ScanType 3 -File $image 2>&1 | Out-String
+                $code = $LASTEXITCODE
+                Assert-NoDefenderEvents $start $temp
+                Assert-DefenderScan $code $output $image $expected[$name]
+                Write-Host "Verified and scanned $name SHA256=$($expected[$name])"
+            }
+        } else {
+            # A separate Actions artifact, never sent to end users directly.
+            $worker = Join-Path $temp 'worker.exe'
+            Copy-Item -LiteralPath (Join-Path $root 'worker.exe') -Destination $worker
+            Assert-WinDeckVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($worker)) $Version
+            $workerHash = (Get-FileHash -LiteralPath $worker).Hash
+            if ((Get-AuthenticodeSignature -LiteralPath $worker).Status -ne 'NotSigned') { throw 'Unexpected worker signature.' }
+            $output = & $mp -Scan -ScanType 3 -File $worker 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            Assert-NoDefenderEvents $start $temp
+            Assert-DefenderScan $code $output $worker $workerHash
+            if ((Get-FileHash -LiteralPath (Join-Path $root 'worker.exe')).Hash -ne $workerHash) { throw 'Worker changed during scan.' }
+            Write-Host "Scanned unsigned worker SHA256=$workerHash"
+        }
         Assert-BridgeFiles $bridge $expected
         $node = Join-Path $bridge 'runtime/node.exe'
         $official = Get-AuthenticodeSignature -LiteralPath $node
@@ -202,6 +244,8 @@ function Test-WinDeckRelease {
                 throw 'Only a verified production bundle can receive a receipt.'
             }
             $hashes['SHA256SUMS.txt'] = (Get-FileHash -LiteralPath $manifest).Hash.ToLowerInvariant()
+            $hashes['admin/worker.exe'] = $expected[$scan.worker]
+            $hashes['qs-gate.exe'] = $expected['qs-gate.exe']
             [ordered]@{
                 repository = $env:GITHUB_REPOSITORY
                 commit = $env:GITHUB_SHA

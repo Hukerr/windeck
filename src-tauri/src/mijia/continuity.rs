@@ -33,8 +33,7 @@ impl Bridge {
         win_util::to_wide(&format!(r"Local\WinDeck.Mijia.{id}"))
     }
 
-    fn purpose(id: Uuid) -> Result<Vec<u8>> {
-        let parent = crate::quietshift::entry_pid();
+    fn purpose(id: Uuid, parent: u32) -> Result<Vec<u8>> {
         let born = win_util::process_create_time(parent).ok_or("handoff")?;
         Ok(format!("WinDeck.Mijia.Live.v1/{parent}/{born}/{id}").into_bytes())
     }
@@ -43,10 +42,10 @@ impl Bridge {
         HANDLE(self.section.as_raw_handle())
     }
 
-    fn create(session: Option<&Session>, alerts: Option<bool>) -> Result<Self> {
+    fn create_for(session: Option<&Session>, alerts: Option<bool>, parent:u32) -> Result<Self> {
         let id = Uuid::new_v4();
         let plain = serde_json::to_string(&(session, alerts)).map_err(|_| "handoff")?;
-        let sealed = dpapi::protect(&plain, &Self::purpose(id)?).map_err(|_| "handoff")?;
+        let sealed = dpapi::protect(&plain, &Self::purpose(id,parent)?).map_err(|_| "handoff")?;
         if sealed.is_empty() || sealed.len() >= CAPACITY {
             return Err("handoff");
         }
@@ -111,8 +110,17 @@ impl Bridge {
         }
         let n = bytes.iter().position(|&b| b == 0).ok_or("handoff")?;
         let sealed = std::str::from_utf8(&bytes[..n]).map_err(|_| "handoff")?;
-        let plain = dpapi::unprotect(sealed, &Self::purpose(self.id)?).ok_or("handoff")?;
+        let plain = dpapi::unprotect(sealed, &Self::purpose(self.id,crate::quietshift::entry_pid())?).ok_or("handoff")?;
         serde_json::from_str(&plain).map_err(|_| "handoff")
+    }
+
+    // The authenticated destination has a different supervisor. Keep the
+    // sealed original alive until ownership actually changes.
+    pub(crate) fn rebind(id:&str,parent:u32)->Result<(Self,String)> {
+        let (session,alerts)=Self::open(id)?.read()?;
+        let bridge=Self::create_for(session.as_ref(),alerts,parent)?;
+        let name=bridge.id.to_string();
+        Ok((bridge,name))
     }
 
     // Clear all outstanding copies, including the supervisor's rollback lease.
@@ -143,7 +151,7 @@ impl Controller {
         if let Some(bridge) = &data.bridge {
             return Ok(Some(bridge.id.to_string()));
         }
-        let bridge = Bridge::create((!data.remembered).then_some(session), alerts)?;
+        let bridge = Bridge::create_for((!data.remembered).then_some(session), alerts,crate::quietshift::entry_pid())?;
         let id = bridge.id.to_string();
         data.bridge = Some(bridge);
         Ok(Some(id))

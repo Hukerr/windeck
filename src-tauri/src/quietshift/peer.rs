@@ -35,8 +35,17 @@ impl Peer {
         !self.alive()
     }
     pub fn start(cache: &Path, raw: Option<&[u8]>) -> Result<Self> {
+        Self::spawn(cache, raw, None, false)
+    }
+    pub fn grouped(cache: &Path, set: &Value, trial: bool) -> Result<Self> {
+        Self::spawn(cache, None, Some(set), trial)
+    }
+    fn spawn(cache: &Path, raw: Option<&[u8]>, set: Option<&Value>, trial: bool) -> Result<Self> {
         require(platform::standard())?;
-        let (path, version, guard) = if let Some(raw) = raw {
+        let (path, version, guard) = if let Some(set) = set {
+            let b = sets::resolve(set)?;
+            (b.exe, b.version, b.host)
+        } else if let Some(raw) = raw {
             let doc = image::decode(raw)?;
             require(doc.version > serial())?;
             (doc.path(cache), doc.version, doc.lock_host(cache)?)
@@ -113,7 +122,10 @@ impl Peer {
             version,
             _image: guard,
         };
-        let hi = p.call("hello", json!({"protocol":PROTOCOL,"minSeconds":1}))?;
+        let hi = p.call(
+            "hello",
+            json!({"protocol":PROTOCOL,"minSeconds":1,"set":set,"trial":trial}),
+        )?;
         require(hi["pid"] == p.pid() && hi["version"] == version && hi["protocol"] == PROTOCOL)?;
         Ok(p)
     }

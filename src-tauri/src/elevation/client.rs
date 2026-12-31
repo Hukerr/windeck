@@ -344,7 +344,7 @@ fn spawn_worker(
         let _ = fs::remove_file(&token_file);
     };
 
-    let exe_path = crate::quietshift::entry().map_err(|e| {
+    let (exe_path, _verified_worker) = crate::quietshift::worker().map_err(|e| {
         cleanup_token();
         AppError::System(format!("无法获取当前可执行文件路径: {e}"))
     })?;
@@ -363,12 +363,14 @@ fn spawn_worker(
     let verb_w = to_wide("runas");
     let file_w = to_wide(&exe_path.to_string_lossy());
     let params_w = to_wide(&params);
+    let cwd = to_wide(&exe_path.parent().unwrap_or(&exe_path).to_string_lossy());
 
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
         lpVerb: PCWSTR(verb_w.as_ptr()),
         lpFile: PCWSTR(file_w.as_ptr()),
+        lpDirectory: PCWSTR(cwd.as_ptr()),
         lpParameters: PCWSTR(params_w.as_ptr()),
         nShow: SW_HIDE.0,
         ..unsafe { zeroed() }

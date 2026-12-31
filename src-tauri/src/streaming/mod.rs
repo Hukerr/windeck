@@ -40,7 +40,7 @@ const CONFIRM: &str = "请先确认这次操作对电脑的影响。";
 const PROGRESS: &str = "windeck://streaming-progress";
 const UPDATE_HELPER: &str = "请先更新 WinDeck 的本机管理组件，再使用串流维护功能。";
 
-// Streaming was added to the stable entry's command allowlist in 0.2.12.
+// Resolve the signed, active worker. Only legacy hosts consult the original entry.
 // This is only a compatibility check. The signed entry, UAC approval and
 // worker-side checks remain mandatory for every privileged action.
 fn worker_supported(version: Option<&str>) -> bool {

@@ -1,6 +1,6 @@
 [package]
 name = "windeck"
-version = "0.2.14"
+version = "0.2.15"
 description = "Lightweight unified Windows 11 system control center"
 license = "MIT"
 repository = "https://github.com/Hukerr/windeck"
@@ -15,6 +15,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 # Only for isolated local cross-version acceptance runs. No production key or network feed.
 quietshift-local = []
+# Headless PE used only by the protected command worker.
+worker-only = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

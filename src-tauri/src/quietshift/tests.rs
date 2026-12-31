@@ -217,6 +217,35 @@ fn legacy_launcher_rearms_once_without_losing_the_success_time() {
 }
 
 #[test]
+fn a_component_slot_does_not_imply_update_consent() {
+    assert!(!managed_session(false, true, true));
+    assert!(!managed_session(false, false, false));
+    assert!(managed_session(false, false, true));
+    for grouped in [false, true] {
+        assert!(managed_session(true, grouped, true));
+    }
+}
+
+#[test]
+fn incomplete_component_installs_cannot_revert_to_legacy_elevation() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    assert!(!sets::layout(&dir));
+    for name in [
+        "component-lock.sig",
+        "component-base.qsu",
+        "qs-gate.exe",
+        "component-policy.json",
+    ] {
+        let f = dir.join(name);
+        std::fs::write(&f, []).unwrap();
+        assert!(sets::layout(&dir));
+        std::fs::remove_file(&f).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn stopping_automatic_updates_does_not_revive_legacy_downloads() {
     let store = crate::core::store::Store::open_in_memory().unwrap();
     let choose = |v| {
@@ -394,6 +423,99 @@ fn unrelated_system_signature_and_unsigned_test_binary_are_not_publishers() {
         .join("cmd.exe");
     assert!(system.is_file());
     assert!(!publisher::verify(&system));
+}
+
+/// A maintainer supplies an offline, release-signed pair of manifests. This
+/// probe never runs setup, issues an elevation request or opens a real profile.
+#[test]
+#[ignore = "requires the signed local distribution folder in WINDECK_SIGNED_FEED"]
+fn signed_migration_stops_before_elevation() {
+    use super::native::migration::{migrate, Migration, Policy};
+    let feed = PathBuf::from(std::env::var_os("WINDECK_SIGNED_FEED").unwrap());
+    let dir = std::env::temp_dir().join(format!("wd-migrate-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    // Check actual access rights without creating, replacing or launching
+    // anything in the installation root. A user-owned directory must fail.
+    assert!(!sets::protected(&dir));
+    if platform::standard() {
+        assert!(sets::protected(std::path::Path::new(r"C:\Program Files")));
+    }
+    let (id, key) = image::authority().unwrap();
+    assert_eq!(id, "local.windeck.desktop");
+    let group = image::read(&feed.join("components.qsu"), 16 << 20).unwrap();
+    let doc = sets::receipt(&group, serial()).unwrap();
+    let setup = &doc["image"]["entries"][2];
+    assert_eq!(setup[0], "setup.exe");
+    let old = image::decode(&image::read(&feed.join("latest.qsu"), image::LIMIT).unwrap()).unwrap();
+    assert!(old.version <= serial());
+    old.stage(
+        &dir,
+        |name, limit| image::read(&feed.join(name), limit),
+        || true,
+    )
+    .unwrap();
+    let _held = old.lock_host(&dir).unwrap();
+    let policy = |retry| Policy {
+        id: &id,
+        key: &key,
+        minimum: old.version,
+        home: &dir,
+        retry,
+    };
+    let run = |ready, retry, corrupt| {
+        migrate(
+            policy(retry),
+            |name, limit| {
+                let mut bytes = image::read(&feed.join(name), limit).map_err(io::Error::other)?;
+                if corrupt && name.starts_with("blocks/") {
+                    bytes[0] ^= 1;
+                }
+                Ok(bytes)
+            },
+            |path, seq, hash| {
+                assert_eq!(seq, serial());
+                assert_eq!(hash, setup[1]["sha256"]);
+                assert!(upgrade::verified_setup(path, seq, hash));
+                assert!(!upgrade::verified_setup(path, seq + 1, hash));
+                Ok(true)
+            },
+            || ready,
+            |path, _, _| {
+                assert!(ready);
+                assert!(std::fs::OpenOptions::new().write(true).open(path).is_err());
+                Ok(false)
+            },
+        )
+    };
+    assert!(run(true, false, true).is_err());
+    assert_eq!(run(false, false, false).unwrap(), Migration::Deferred);
+    assert!(!dir.join("migration.requested").exists());
+    assert_eq!(run(true, false, false).unwrap(), Migration::Declined);
+    assert_eq!(
+        migrate(
+            policy(false),
+            |_, _| panic!("automatic retry"),
+            |_, _, _| unreachable!(),
+            || unreachable!(),
+            |_, _, _| unreachable!()
+        )
+        .unwrap(),
+        Migration::Declined
+    );
+    assert_eq!(run(true, true, false).unwrap(), Migration::Declined);
+    assert!(!dir.join("migration.installed").exists());
+    assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with("stage-")));
+    println!(
+        "Verified legacy host and {} setup bytes from {} signed blocks before authorization",
+        setup[1]["size"],
+        setup[1]["blocks"].as_array().unwrap().len()
+    );
+    drop(_held);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

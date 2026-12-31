@@ -72,7 +72,18 @@ pub fn parent() -> Result<(u32, PathBuf)> {
     let path = PathBuf::from(win_util::query_process_exe_path(pid).ok_or("missing parent")?);
     let me = std::env::current_exe().map_err(err)?;
     let cache = super::cache_path();
-    require(!path.starts_with(&cache) && (path == me || me.starts_with(&cache)))?;
+    let slot = super::sets::slot_path(&me);
+    require(
+        !path.starts_with(&cache)
+            && !super::sets::slot_path(&path)
+            && (path == me || me.starts_with(&cache) || slot),
+    )?;
+    if slot {
+        require(
+            path.parent()
+                .is_some_and(|p| p.join("qs-bridge/component-base.qsu").is_file()),
+        )?;
+    }
     require(if cfg!(feature = "quietshift-local") {
         path.starts_with(super::local_root())
     } else {

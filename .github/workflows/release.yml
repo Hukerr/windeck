@@ -84,7 +84,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Test scan verdicts, update actions, search, storage and weather
-        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs tests/quietshift-state.test.mjs tests/quietshift-sdk.test.mjs tests/streaming.test.mjs tests/mirror.test.mjs
+        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs tests/quietshift-state.test.mjs tests/quietshift-sdk.test.mjs tests/quietshift-components.test.mjs tests/streaming.test.mjs tests/mirror.test.mjs
 
       - name: Test release safeguards
         shell: pwsh
@@ -115,6 +115,20 @@ jobs:
         run: |
           $ver = '${{ steps.meta.outputs.version }}'
           Copy-Item -Force "src-tauri\target\release\windeck.exe" "dist-unsigned\WinDeck-${ver}-x64-portable.exe"
+
+      - name: Build dedicated administration worker
+        shell: pwsh
+        run: |
+          cargo build --manifest-path src-tauri/Cargo.toml --locked --release --bin windeck --features tauri/custom-protocol,worker-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item src-tauri/target/release/windeck.exe dist-unsigned/worker.exe
+      - name: Upload unsigned worker artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windeck-unsigned-worker
+          path: dist-unsigned/worker.exe
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Mark build-only artifacts as unverified
         shell: pwsh
@@ -264,7 +278,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.14.0'
+          node-version: '24.24.0'
       - id: verified
         name: Match published assets to a protected scan and release-signing run
         run: node scripts/quietshift-release.cjs inspect

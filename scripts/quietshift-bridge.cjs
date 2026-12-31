@@ -46,6 +46,7 @@ function prepare() {
   const next = path.join(temp, 'qs-bridge');
   try {
     bridge(root, next, cfg.sdk);
+    fs.copyFileSync(path.join(__dirname,'quietshift-session.cjs'),path.join(next,'windeck-session.cjs'));
     // Reuse an already verified runtime for offline re-bundles. Neither a
     // developer's PATH nor the current installed WinDeck supplies these bytes.
     const runtime = path.join(next, 'runtime');
@@ -65,7 +66,7 @@ function prepare() {
         {windowsHide:true, timeout:180000, stdio:'inherit'});
     }
     verify(next);
-    // RC6 compares the installed bootstrap, authority and both plans against
+    // Doctor compares the installed bootstrap, authority and both plans against
     // the project. Keep this independent of the complete file hash check.
     const report = JSON.parse(execFileSync(process.execPath, [
       'vendor/quietshift-auto', 'doctor', '--installed', next, '--expect', 'bridge',
@@ -75,13 +76,24 @@ function prepare() {
     assert.equal(report.installed.sdk.enabled, true);
     assert.equal(report.installed.sdk.policy, cfg.sdk);
     assert.equal(report.installed.versionMatches, true);
+    const stage = process.env.WINDECK_SIGNED_SEED;
+    let expected = lock;
+    if (stage) {
+      assert.ok(path.isAbsolute(stage) && !process.env.GITHUB_ACTIONS);
+      const dir=path.join(stage,'components');
+      expected=require('./quietshift-components.cjs').audit(dir,path.join(stage,'build/release')).expected;
+      // The untrusted CI bundle has neither a signing key nor a seed. Only
+      // the signing workstation builds the full, pinned machine layout.
+      fs.cpSync(dir,next,{recursive:true,force:true});
+      verify(next,expected);
+    }
     let current = false;
     if (fs.existsSync(output)) {
-      try { verify(output); current = true; }
+      try { verify(output,expected); current = true; }
       catch { fs.renameSync(output, path.join(temp, 'old')); }
     }
     if (!current) fs.renameSync(next, output);
-    console.log(`QuietShift ${require('../vendor/quietshift-auto/package.json').version} / ${cfg.sdk} / ${Object.keys(lock).length} verified files`);
+    console.log(`QuietShift ${require('../vendor/quietshift-auto/package.json').version} / ${cfg.sdk} / ${Object.keys(expected).length} verified files`);
   } finally {
     fs.rmSync(temp, {recursive:true, force:true, maxRetries:3});
   }

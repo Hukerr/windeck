@@ -84,7 +84,7 @@ pub(crate) fn quietshift_reply(window: WebviewWindow, id: u64, value: Value) -> 
     }
     Ok(())
 }
-fn ui(method: &str, params: Value) -> Result<Value> {
+pub(super) fn ui(method: &str, params: Value) -> Result<Value> {
     let id = TICKET.fetch_add(1, Ordering::Relaxed);
     let start = Instant::now();
     let channel = loop {
@@ -134,7 +134,7 @@ fn bounds(w: &WebviewWindow) -> Result<Value> {
       "visible":w.is_visible().map_err(err)?,"max":w.is_maximized().map_err(err)?,
       "min":w.is_minimized().map_err(err)?, "input":focus.then(platform::last_input).flatten(),"focus":focus}))
 }
-fn snapshot(app: &AppHandle, final_read: bool) -> Result<Value> {
+pub(super) fn snapshot(app: &AppHandle, final_read: bool) -> Result<Value> {
     let state = app.state::<AppState>();
     if WORK.load(Ordering::Acquire) != 0
         || busy(&state)
@@ -251,6 +251,7 @@ fn engage(
     }
     #[cfg(feature = "quietshift-local")]
     super::acceptance::listen(app);
+    super::upgrade::watch(app);
     let b = &saved["bounds"];
     if b.is_null() {
         if let Some(w) = app.get_webview_window("main") {
@@ -289,7 +290,7 @@ fn engage(
     }
     Ok(())
 }
-fn stop(app: &AppHandle) {
+pub(super) fn stop(app: &AppHandle) {
     STOPPING.store(true, Ordering::Release);
     if app.try_state::<AppState>().is_some() {
         crate::tray::request_full_exit(app)
@@ -313,6 +314,7 @@ impl Session {
             "hello" if !self.hello => {
                 require(args["protocol"] == PROTOCOL)?;
                 SECOND_CLOCK.store(args["minSeconds"] == 1, Ordering::Release);
+                sets::attach(&args["set"], args["trial"] == true)?;
                 self.hello = true;
                 return Ok(
                     json!({"protocol":PROTOCOL,"version":serial(),"pid":std::process::id()}),
@@ -332,6 +334,7 @@ impl Session {
                 prepare(app, &args)?;
                 self.saved = Some(args);
             }
+            "confirmed" if live => sets::confirm()?,
             "snapshot" if live => return snapshot(app, args["afterFocus"] == true),
             // show arms the window. Actual visibility waits for exclusive ownership.
             "show" if !live && self.saved.is_some() => self.shown = true,
@@ -362,17 +365,27 @@ impl Session {
                 }
             }
             "policy" if live => {
+                let declined = args["declined"] == true;
+                if sets::DECLINED.swap(declined, Ordering::AcqRel) != declined {
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.emit("windeck://quietshift-phase", ());
+                    }
+                }
                 let mut p = policy(&app.state::<AppState>());
                 // Older launchers send null and cannot time sub-day checks.
                 if args.is_null() {
                     self.legacy_timer
                         .apply(&mut p, &cache_path(), chrono::Utc::now().timestamp());
                 }
+                if sets::RETRY.swap(false, Ordering::AcqRel) {
+                    p["retry"] = json!(true);
+                }
                 return Ok(p);
             }
             "phase" if live => {
                 self.legacy_timer.reset();
                 *PHASE.lock() = match args.as_str() {
+                    Some("declined") => "declined",
                     Some("waiting") => "waiting",
                     Some("checking") => "checking",
                     Some("offline") => "offline",

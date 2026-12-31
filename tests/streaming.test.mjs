@@ -95,6 +95,8 @@ test('A cached host with an old installed entry can still pair and inspect witho
   assert.equal(helperInstructions(s, zh), '');
   s.workerUpdate = {version:'0.2.10', mode:'nsis'};
   assert.match(helperInstructions(s, zh), /0\.2\.10.*setup/);
+  assert.match(helperInstructions(s, zh, true), /空闲/);
+  assert.match(helperInstructions(s, zh, true, true), /重试更新/);
   assert(!requiresWorker(primary(s)));
   assert(canOpen(s.host));
   for (const action of ['pair','login','personalize','revoke','revokeAll','addDefaults','initialize','diagnose']) {
@@ -105,6 +107,7 @@ test('A cached host with an old installed entry can still pair and inspect witho
   }
   s.workerUpdate.mode = 'portable';
   assert.match(helperInstructions(s, zh), /portable/);
+  assert.match(helperInstructions(s, zh, true), /原便携文件不会被替换/);
   s.host.firewall = 'missing';
   assert(!canRepair(s));
   assert(requiresWorker(primary(s)));

@@ -10,7 +10,9 @@ export interface QuietPolicy {
   managed: boolean;
   seconds: number;
   supportsSeconds: boolean;
-  phase: 'checking' | 'waiting' | 'observing' | 'rolledBack' | 'offline' | 'scheduleError' | 'idle';
+  retryRequired?: boolean;
+  portableInstall?: boolean;
+  phase: 'checking' | 'waiting' | 'observing' | 'rolledBack' | 'offline' | 'scheduleError' | 'declined' | 'idle';
 }
 
 export interface PaletteState {

@@ -45,12 +45,12 @@ async function exerciseSDK({root,lab,next,cache,feed,config,launch,send,logs,unt
   // Exercise the real installed-plan path, including an offline launch.
   assert.equal(config.sdkInterval,'5s');
   fs.writeFileSync(offline,'',{flag:'wx'});
-  publish('1.0.0');
+  publish('1.0.1');
   launch();
   await until(() => healthy() === 1);
   const before = await send('inspect');
   assert.equal(before.native.policy.enabled,false);
-  assert.equal(before.native.version,'0.2.11');
+  assert.equal(before.native.version,require('../package.json').version);
   await wait(1400);
   assert.equal(sdk(), null);
   const enabled = await send('enable');
@@ -89,7 +89,7 @@ async function exerciseSDK({root,lab,next,cache,feed,config,launch,send,logs,unt
   const input = await send('inspect');
   assert.equal(input.text, 'Quiet');
   // The application manifest does not exist until after two real SDK swaps.
-  await until(() => sdk()?.active === '1.0.0');
+  await until(() => sdk()?.active === '1.0.1');
   sameWindow(await send('inspect'),input);
   publish('1.2.0');
   await until(() => sdk()?.active === '1.2.0');
@@ -104,7 +104,7 @@ async function exerciseSDK({root,lab,next,cache,feed,config,launch,send,logs,unt
   assert.ok(logs().includes(' offline'));
   const stable = status();
   assert.equal(stable.current,'1.2.0');
-  assert.equal(stable.previous,'1.0.0');
+  assert.equal(stable.previous,'1.0.1');
   console.log('SDK only', input.native.pid, stable.previous, stable.current, input.selection);
   publish('1.3.0',{unhealthy:true});
   await until(() => sdk()?.result === 'failed');
@@ -165,7 +165,7 @@ async function exerciseSDK({root,lab,next,cache,feed,config,launch,send,logs,unt
   fs.unlinkSync(unchanged);
   // The SDK source now stays offline, including during the application switch.
   fs.unlinkSync(source);
-  const tag = 'v0.2.12';
+  const tag = 'v'+before.native.version.replace(/\d+$/,n=>String(Number(n)+1));
   const signed = await release(next,tag,feed,path.join(root,'acceptance.pem'));
   assert.equal(signed.status,'published');
   const restored = Date.now();

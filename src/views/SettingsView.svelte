@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version as packageVersion } from '../../package.json';
   import { onDestroy, onMount } from 'svelte';
   import inputLicense from '../../src-tauri/src/mirror/IceScreenTouch.LICENSE?raw';
   import {
@@ -68,7 +69,7 @@
   let lastNotifiedPhase = '';
 
   let currentVersion = $derived(
-    appStore.lastUpdateCheck?.currentVersion ?? appStore.overview?.appVersion ?? '0.2.14',
+    appStore.lastUpdateCheck?.currentVersion ?? appStore.overview?.appVersion ?? packageVersion,
   );
   let installMode = $derived(
     appStore.lastUpdateCheck?.installMode ?? appStore.overview?.appInstallMode ?? 'portable',

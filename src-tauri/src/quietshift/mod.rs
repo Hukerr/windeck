@@ -1,4 +1,4 @@
-//! WinDeck's composable native adapter to QuietShift Auto 1.0.0-rc.6.
+//! WinDeck's composable native adapter to QuietShift Auto 1.0.0.
 //! The signed entry owns the single-instance listener. Only the engaged child
 //! may open SQLite, register a tray or accept business commands.
 #[cfg(feature = "quietshift-local")]
@@ -6,6 +6,14 @@
 mod acceptance;
 pub(crate) mod host;
 mod image;
+mod sets;
+pub(crate) use sets::worker;
+mod upgrade;
+mod native {
+    pub(super) mod admin;
+    pub(super) mod components;
+    pub(super) mod migration;
+}
 mod peer;
 mod platform;
 mod publisher;
@@ -62,9 +70,15 @@ pub fn entry() -> io::Result<PathBuf> {
         None => std::env::current_exe(),
     }
 }
-/// The stable launcher also hosts the UAC helper. Its capabilities can
-/// lag behind the UI after a hot update. Never launch a cached host for UAC.
+/// A legacy launcher still hosts the worker. A component installation uses
+/// only the worker identified by this process's independently verified set.
 pub(crate) fn entry_version() -> Option<String> {
+    if sets::running() {
+        return sets::worker_version();
+    }
+    if sets::layout(&entry().ok()?.parent()?.join("qs-bridge")) {
+        return None;
+    }
     match PARENT.get() {
         Some((_, path)) => platform::file_version(path).ok(),
         None => Some(env!("CARGO_PKG_VERSION").into()),
@@ -76,9 +90,19 @@ pub fn entry_pid() -> u32 {
 pub fn controlled() -> bool {
     PARENT.get().is_some()
 }
+fn managed_session(enrolled: bool, grouped: bool, alternate_host: bool) -> bool {
+    // A fresh installation already boots a component slot. That does not
+    // imply consent or take the legacy "check manually" UI away from users
+    // who elected to keep their existing preferences.
+    enrolled || (!grouped && alternate_host)
+}
 pub fn managed() -> bool {
     controlled()
-        && (ENROLLED.load(Ordering::Acquire) || entry().ok() != std::env::current_exe().ok())
+        && managed_session(
+            ENROLLED.load(Ordering::Acquire),
+            sets::running(),
+            entry().ok() != std::env::current_exe().ok(),
+        )
 }
 pub fn sealed() -> bool {
     WORK.load(Ordering::Acquire) == SEALED
@@ -136,7 +160,7 @@ pub fn start(args: &[String]) -> bool {
         return false;
     }
     // A cache image is never a persistent entry point, including on double click.
-    if me.starts_with(cache_path()) {
+    if me.starts_with(cache_path()) || sets::slot_path(&me) {
         std::process::exit(72)
     }
     if cfg!(feature = "quietshift-local")
@@ -150,7 +174,14 @@ pub fn start(args: &[String]) -> bool {
     {
         return false;
     }
-    supervisor::run(args);
+    if args.get(1).map(String::as_str) == Some("--quietshift-import") {
+        if let Err(e) = upgrade::receive() {
+            trace(&format!("migration {e}"));
+            std::process::exit(74)
+        }
+        return true;
+    }
+    supervisor::run(args, None);
     true
 }
 
@@ -237,7 +268,8 @@ fn policy(state: &AppState) -> Value {
     json!({"available":controlled(),"choice":choice,"enabled":enabled,"managed":managed(),
         "authorized":authorized, "seconds":seconds, "hours":seconds.div_ceil(3600),
         "supportsSeconds":SECOND_CLOCK.load(Ordering::Acquire),
-        "phase":*PHASE.lock()})
+        "retryRequired": sets::DECLINED.load(Ordering::Acquire) || upgrade::declined(),
+        "portableInstall":upgrade::portable_offer(), "phase":*PHASE.lock()})
 }
 #[tauri::command]
 pub fn quietshift_status(
@@ -274,6 +306,27 @@ pub fn quietshift_choose(
     host::event("policy", p.clone());
     crate::tray::sync_tray_update_status(window.app_handle(), &state.engine.get_update_overview());
     Ok(p)
+}
+#[tauri::command]
+pub fn quietshift_retry(
+    window: WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    _work: Work,
+) -> Result<()> {
+    require(
+        window.label() == "main"
+            && controlled()
+            && platform::standard()
+            && policy(&state)["enabled"] == true,
+    )?;
+    if sets::running() {
+        require(sets::DECLINED.load(Ordering::Acquire))?;
+        sets::RETRY.store(true, Ordering::Release);
+        changed(window.app_handle());
+    } else {
+        upgrade::request()?;
+    }
+    Ok(())
 }
 pub fn changed(app: &AppHandle) {
     if controlled() {

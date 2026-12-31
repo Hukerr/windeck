@@ -1,5 +1,6 @@
 <script lang="ts">
   import { appStore as app } from '../lib/stores/app.svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import { ShieldCheck } from 'lucide-svelte';
 
   let { prompt = false }: { prompt?: boolean } = $props();
@@ -20,6 +21,10 @@
     if (!app.settings.autoCheckUpdates && !['checking', 'waiting', 'observing', 'rolledBack'].includes(app.quiet?.phase ?? '')) {
       return label('已关闭 WinDeck 自动检查。选择一个间隔即可恢复。', 'WinDeck checks are off. Choose an interval to resume.');
     }
+    if (app.quiet?.portableInstall && !app.quiet.retryRequired) return label(
+      '便携版会保留原文件。安装完整版本后即可继续接收自动更新。',
+      'Install the full edition to continue automatic updates. Your portable file will be kept.');
+    if (app.quiet?.retryRequired) return label('已保留当前版本。继续更新需要 Windows 授权。', 'Your version is unchanged. Windows permission is needed to continue.');
     switch (app.quiet?.phase) {
       case 'checking': return label('正在后台验证更新，可以继续使用。', 'Checking in the background. You can keep working.');
       case 'waiting': return label('新版已就绪，正在等当前操作完成。', 'Ready to update after your current work.');
@@ -31,6 +36,13 @@
         : label('仅自动应用已验证的正式版。异常时返回上一可用版本。', 'Verified stable releases only. Failed handoffs restore the last working version.');
     }
   });
+
+  async function retry() {
+    busy = true;
+    try { await invoke('quietshift_retry'); await app.readQuiet(); }
+    catch { app.pushToast('warn', label('请稍后再试。', 'Try again later.')); }
+    finally { busy = false; }
+  }
 
   async function choose(value: boolean) {
     busy = true;
@@ -46,9 +58,14 @@
       <div class="text-[13px] font-semibold text-ink">{label('QuietShift 无感更新', 'QuietShift automatic updates')}</div>
       <div class="mt-0.5 text-[12px] text-ink-muted" aria-live="polite">{summary}</div>
       <div class="mt-0.5 text-[12px] text-ink-muted">{label(
-        '启用后，安装版还会自动验证并运行 QuietShift 官方签名的更新组件。关闭自动更新可同时暂停两项检查。',
-        'The installed edition also verifies and runs components signed by QuietShift. Turn off automatic updates to pause both checks.'
+        '安装版会验证并运行签名的更新组件。安装或更新管理功能时，Windows 可能会请求授权。',
+        'WinDeck verifies signed components. Windows may ask for permission to install or update management features.'
       )}</div>
+      {#if !prompt && app.quiet.enabled && (app.quiet.retryRequired || app.quiet.portableInstall)}
+        <button class="mt-1 text-xs text-accent hover:underline" disabled={busy} onclick={retry}>
+          {app.quiet.retryRequired ? label('重试更新', 'Retry update') : label('安装完整版本并保留设置', 'Install the full edition and keep settings')}
+        </button>
+      {/if}
     </div>
     {#if prompt}
       <button class="rounded-lg px-3 py-1.5 text-[12px] text-ink-muted hover:bg-panel" disabled={busy} onclick={() => choose(false)}>{label('沿用原设置', 'Keep current settings')}</button>
