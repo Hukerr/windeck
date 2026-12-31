@@ -10,12 +10,12 @@
 
 | Download | When to use it | Size |
 | --- | --- | ---: |
-| [`WinDeck-0.2.15-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `about 31 MiB` |
-| [`WinDeck-0.2.15-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-portable.exe) | Portable program, no installation required | `about 12 MiB` |
+| [`WinDeck-0.2.15-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-setup.exe) | Standard installer with shortcuts and an uninstaller | `31.51 MiB` |
+| [`WinDeck-0.2.15-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-portable.exe) | Portable program, no installation required | `11.93 MiB` |
 | [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/SHA256SUMS.txt) | SHA-256 checksums for both packages | `193 B` |
 
 > [!IMPORTANT]
-> WinDeck uses a self-signed project certificate. Windows may show an unknown publisher. You do not need to install a certificate. If Windows reports a threat, stop the installation and keep the file quarantined. Leave protection enabled and avoid exclusions. **Avoid v0.1.34, which triggered a Defender detection.** [Detection history and guidance](../SECURITY.md#defender-report)
+> WinDeck uses a self-signed project certificate. Windows may show an unknown publisher. You do not need to install a certificate. If Windows reports a threat, stop the installation and keep the file quarantined. Leave protection enabled and avoid exclusions. **Avoid v0.1.34, which triggered a Defender detection.** [Detection history and guidance](../SECURITY.md#defender-report) · [Windows build](https://github.com/Hukerr/windeck/actions/runs/52943469578) · [Pre-release scans](../SECURITY.md#release-checks-for-v0215)
 
 **Turn on [QuietShift automatic updates](https://github.com/Hukerr/windeck/blob/v0.2.15/docs/quietshift.md)**
 

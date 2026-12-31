@@ -10,12 +10,12 @@
 
 | 下载 | 适用场景 | 大小 |
 | --- | --- | ---: |
-| [`WinDeck-0.2.15-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `约 31 MiB` |
-| [`WinDeck-0.2.15-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-portable.exe) | 单文件便携版，无需安装 | `约 12 MiB` |
+| [`WinDeck-0.2.15-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `31.51 MiB` |
+| [`WinDeck-0.2.15-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-portable.exe) | 单文件便携版，无需安装 | `11.93 MiB` |
 | [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `193 B` |
 
 > [!IMPORTANT]
-> WinDeck 使用项目自签名证书。Windows 仍可能提示发布者未知，无需安装证书。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](../SECURITY.md#defender-report)
+> WinDeck 使用项目自签名证书。Windows 仍可能提示发布者未知，无需安装证书。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](../SECURITY.md#defender-report) · [本版构建记录](https://github.com/Hukerr/windeck/actions/runs/52943469578) · [发布前扫描记录](../SECURITY.md#release-checks-for-v0215)
 
 **启用 [QuietShift 无感更新](https://github.com/Hukerr/windeck/blob/v0.2.15/docs/quietshift.md)**
 
