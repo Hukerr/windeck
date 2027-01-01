@@ -91,11 +91,19 @@ fn fit(
 }
 
 fn position(win: &WebviewWindow, saved: Option<(i32, i32)>, drag: bool) -> tauri::Result<()> {
-    let cursor = win.cursor_position()?;
+    // Windows can refuse GetCursorPos on a locked or inactive desktop.
+    // Restoring an existing window must not depend on the input desktop.
+    let cursor = if drag || saved.is_none() {
+        win.cursor_position().ok()
+    } else {
+        None
+    };
+    let drag = drag && cursor.is_some();
     let anchor = if drag { None } else { saved };
-    let monitor = match anchor {
-        Some((x, y)) => win.monitor_from_point(x as f64, y as f64)?,
-        None => win.monitor_from_point(cursor.x, cursor.y)?,
+    let monitor = match (anchor, cursor.as_ref()) {
+        (Some((x, y)), _) => win.monitor_from_point(x as f64, y as f64)?,
+        (_, Some(p)) => win.monitor_from_point(p.x, p.y)?,
+        _ => None,
     };
     // If a monitor was unplugged, fall back to the primary work area.
     let restored = anchor.filter(|_| monitor.is_some());
@@ -108,14 +116,15 @@ fn position(win: &WebviewWindow, saved: Option<(i32, i32)>, drag: bool) -> tauri
         (WIDTH * scale).round() as u32,
         (HEIGHT * scale).round() as u32,
     );
-    let desired = if drag {
-        Some((
-            cursor.x as i32 - size.0 as i32 / 2,
-            cursor.y as i32 - size.1 as i32 / 3,
-        ))
-    } else {
-        restored
-    };
+    let desired = cursor
+        .filter(|_| drag)
+        .map(|p| {
+            (
+                p.x as i32 - size.0 as i32 / 2,
+                p.y as i32 - size.1 as i32 / 3,
+            )
+        })
+        .or(restored);
     let (x, y) = fit(
         (area.position.x, area.position.y),
         (area.size.width, area.size.height),

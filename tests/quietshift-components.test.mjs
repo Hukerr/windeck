@@ -178,7 +178,7 @@ test('real TLS truncation resumes by Range and verified blocks, without download
   } finally {await app.close();}
 });
 
-test('the cached compatible SDK processes actual component bytes and rolls back an incompatible channel',async t=>{
+test('an offline confirmed SDK checks the same component bytes and vetoes conflicts without retry',async t=>{
   const {source,dir,send,seed,get}=lab(t);
   seed();
   await send(first);
@@ -194,20 +194,24 @@ test('the cached compatible SDK processes actual component bytes and rolls back 
   });
   const sdk=(...args)=>JSON.parse(run(join(bridge,'start.cjs'),['sdk',...args]));
   const raw=get('components.qsu');
-  const check=()=>run(helper,['--sdk-envelope'],raw);
-  publish('1.0.1');
-  assert.equal(sdk('check').active,'1.0.1');
-  assert.equal(check(),'1.0.1 '+sha(raw));
-  publish('1.0.2',{wrongComponent:true});
-  assert.equal(sdk('check').active,'1.0.2');
+  const check=()=>JSON.parse(run(join(bridge,'start.cjs'),['components','verify','--stdin'],raw));
+  assert.equal(check().sdk,require('../vendor/quietshift-auto/package.json').version);
+  publish('1.2.1');
+  assert.equal(sdk('check').active,'1.2.1');
+  assert.equal(check().digest,sha(raw));
+  assert.equal(check().sdk,'1.2.1');
+  publish('1.2.2',{wrongComponent:true});
+  assert.equal(check().sdk,'1.2.1'); // No implicit upgrade during component review.
+  assert.equal(sdk('check').active,'1.2.2');
   assert.throws(check);
-  const state=sdk();
-  assert.equal(state.current,'1.0.1');
-  assert.equal(state.blocked,'1.0.2');
-  assert.equal(check(),'1.0.1 '+sha(raw));
+  // Review is read-only. A veto must not trigger a less strict second attempt.
+  assert.equal(sdk().current,'1.2.2');
+  publish('1.2.3');
+  assert.equal(sdk('check').active,'1.2.3');
+  assert.equal(check().sdk,'1.2.3');
   raw[1]^=1;
   assert.throws(check);
-  assert.equal(sdk().current,'1.0.1');
+  assert.equal(sdk().current,'1.2.3');
 });
 
 test('a UI release reuses the exact prior machine file only under the signed version pin',async t=>{

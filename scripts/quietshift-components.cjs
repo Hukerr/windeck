@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {sha,settings,serial,verified} = require('../vendor/quietshift-auto/common.cjs');
-const {bundle,loadKey,plan} = require('../vendor/quietshift-auto/publish.cjs');
+const {loadKey,plan} = require('../vendor/quietshift-auto/publish.cjs');
 const {decode} = require('../vendor/quietshift-auto/components/manifest.cjs');
 const {gate,pin} = require('../vendor/quietshift-auto/components/build.cjs');
 const blocks = require('../vendor/quietshift-auto/sdk/quietshift-native/blocks.cjs');
@@ -15,7 +15,11 @@ const root = path.resolve(__dirname,'..');
 const config = settings(root);
 const tag = 'v'+require('../package.json').version;
 const spec = require('../quietshift.components.json');
-const lock = require('./quietshift-bridge.lock.json');
+const toolkit = require('./quietshift-build.cjs');
+// First migration is already public. Never advance or recreate this pointer.
+const legacyDigest = '56334c019a15a195adb272c0f7b7b14033ec9f9959b28c92862899e258b9c13c';
+assert.deepEqual(spec.legacyBridge,{tag:'v0.2.15',file:'migration-host.exe'});
+assert.equal(spec.portable,undefined);
 const read = (dir,name) => fs.readFileSync(path.join(dir,name));
 const hash = (dir,name) => sha(read(dir,name));
 const fixed = 'C:\\Program Files\\WinDeck\\qs-bridge';
@@ -93,11 +97,20 @@ function seed(stage) {
   const base = path.join(stage,'build/release');
   const dir = path.join(stage,'components');
   configs(base);
-  bundle(base,tag,dir);
-  copy(path.join(__dirname,'quietshift-session.cjs'),path.join(dir,'windeck-session.cjs'));
-  require('./quietshift-bridge.cjs').prepare();
-  for(const f of ['runtime/node.exe','runtime/LICENSE'])
-    copy(path.join(root,'src-tauri/target/qs-bridge',f),path.join(dir,f));
+  const ref=toolkit.read();
+  toolkit.checkImage(path.join(base,'windeck.exe'),ref);
+  if (workerTag()===tag) toolkit.checkImage(path.join(base,'admin/worker.exe'),ref);
+  else checkWorker(stage,path.join(base,'admin/worker.exe'));
+  const bridge=require('./quietshift-bridge.cjs');
+  bridge.prepare();
+  fs.cpSync(bridge.output,dir,{recursive:true,force:false,errorOnExist:true});
+  toolkit.verify(dir,ref.record.bridge);
+  // Do not ask bundle() to select again. The approved tools may supply a
+  // block plan, never a signature, a digest, an input path or a machine key.
+  const build=plan(root).prepare(base,tag,dir,undefined,true,ref.selection);
+  fs.writeFileSync(path.join(dir,'component-base.qsu'),build.raw,{flag:'wx',flush:true});
+  fs.renameSync(path.join(dir,'blocks'),path.join(dir,'component-base.blocks'));
+  require('../vendor/quietshift-auto/components/slots.cjs').seedMachine(dir,build.record);
   gate(root,tag,dir,fixed);
 }
 function signGate(stage) {
@@ -124,7 +137,14 @@ function audit(dir,entry) {
   const gateHash=hash(dir,'qs-gate.exe');
   assert.deepEqual(JSON.parse(read(dir,'component-policy.json')),{gateSha256:gateHash});
   assert.ok(crypto.verify(null,seal(dir,entry),config.publicKey,read(dir,'component-lock.sig')));
-  const expected={...lock,[workerName]:doc.image.entries[1][1].sha256,
+  const ref=toolkit.read();
+  toolkit.checkImage(path.join(entry,'windeck.exe'),ref);
+  // A reused worker retains its original build ID. Its exact bytes were
+  // verified against the prior signed receipt before sealing this installer.
+  if (worker.version===tag) toolkit.checkImage(path.join(dir,workerName),ref);
+  assert.equal(desktop.version,tag);
+  assert.deepEqual(desktop.requires,spec.components[0].requires);
+  const expected={...ref.record.bridge,[workerName]:doc.image.entries[1][1].sha256,
     'qs-gate.exe':gateHash,'component-base.qsu':doc.hash,
     'component-lock.sig':hash(dir,'component-lock.sig'),'component-policy.json':hash(dir,'component-policy.json')};
   for(const [,s] of doc.image.entries)
@@ -133,17 +153,28 @@ function audit(dir,entry) {
   blocks.copy(doc.image,[path.join(dir,'component-base.blocks')]);
   const {QUIETSHIFT_SIGNING_KEY:unused,...env}=process.env;
   const report=JSON.parse(execFileSync(process.execPath,[
-    'vendor/quietshift-auto','doctor','--installed',dir,'--expect','components'],
+    'vendor/quietshift-auto','doctor','--installed',dir,'--expect','components',
+    '--adapter','scripts/quietshift-adapter.json',
+    '--host','src-tauri/src/quietshift/supervisor.rs','--host','src-tauri/src/quietshift/qs_bridge.rs',
+    '--host','src/components/QuietUpdates.svelte','--host','src/views/SettingsView.svelte'],
     {cwd:root,env,encoding:'utf8',timeout:60000,windowsHide:true}));
   assert.deepEqual(report.errors,[]);
   assert.equal(report.installed.sdk.enabled,true);
   assert.equal(report.installed.sdk.policy,'compatible');
   assert.equal(report.installed.versionMatches,true);
+  assert.equal(report.installed.gatePinned,true);
+  assert.equal(report.native.adapter,'fixed-gate');
+  assert.equal(report.native.tag,tag);
+  assert.equal(report.installed.components.tag,tag);
+  assert.equal(report.installed.components.count,2);
+  assert.equal(report.project.tools.policy,ref.record.policy);
+  assert.equal(report.installed.signedTools??report.toolVersion,ref.record.version);
   return {expected,worker:workerName,workerVersion:worker.version.slice(1),payload:doc.payload};
 }
 function payload(dir,setup,portable,sums,releaseTag) {
   assert.equal(tag,releaseTag);
   const bridge=path.join(dir,'qs-bridge');
+  toolkit.checkImage(portable);
   assert.deepEqual(assertDesktop(read(dir,'windeck.exe')),assertDesktop(fs.readFileSync(portable)),
     'Installer and portable WebView assets differ');
   const scan=audit(bridge,dir);
@@ -174,7 +205,7 @@ function dryRun(dir,setup,portable,sums,releaseTag) {
     fs.cpSync(dir,candidate,{recursive:true,errorOnExist:true,force:false});
     const seed=payload(candidate,setup,portable,sums,releaseTag);
     fs.mkdirSync(tmp);
-    const build=plan(root).prepare(candidate,tag,tmp);
+    const build=plan(root).prepare(candidate,tag,tmp,undefined,false,toolkit.read().selection);
     const group=decode(build.raw,config);
     blocks.copy(group.image,[path.join(tmp,'blocks')]);
     assert.equal(seed.payload,group.payload);
@@ -216,6 +247,7 @@ async function priorLegacy() {
   if(tag===spec.legacyBridge.tag) return null;
   const old=await getPacket(config.url);
   assert.equal(verified(old,config).tag,spec.legacyBridge.tag);
+  assert.equal(sha(old),legacyDigest);
   return sha(old);
 }
 function verifyPair(raw,legacy,sums,previous,seedPayload) {
@@ -230,8 +262,38 @@ function verifyPair(raw,legacy,sums,previous,seedPayload) {
   assert.equal(entries.length,1);
   assert.equal(entries[0][0],'windeck.exe');
   if(tag===spec.legacyBridge.tag) assert.equal(entries[0][1].sha256,sums[asset(spec.legacyBridge.file)]);
-  else assert.equal(sha(legacy),previous);
+  else {
+    assert.equal(previous,legacyDigest);
+    assert.equal(sha(legacy),previous);
+  }
   return {components:group.hash,legacy:sha(legacy)};
+}
+function publication(ref,sums,seedPayload) {
+  return {
+    selection(info) { toolkit.assertSelection(info,ref); },
+    previous(read) {
+      const latest=read('latest.qsu');
+      assert.equal(sha(latest),legacyDigest);
+      const old=verified(latest,config);
+      assert.equal(old.tag,spec.legacyBridge.tag);
+      for (const [size,hash] of JSON.parse(old.body).entries[0][1].blocks) {
+        const bytes=read('blocks/'+hash+'.qsb');
+        assert.equal(bytes.length,size);
+        assert.equal(sha(bytes),hash);
+      }
+      assert.ok(serial(decode(read('components.qsu'),config).tag)>=serial(spec.legacyBridge.tag));
+    },
+    manifest(build) {
+      const doc=decode(build.raw,config);
+      assert.equal(doc.tag,tag);
+      assert.equal(doc.payload,seedPayload);
+      assert.equal(build.legacy,undefined);
+      assert.equal(build.portable,undefined);
+      assert.deepEqual(doc.image.entries.map(([name])=>name),['windeck.exe','admin/worker.exe','setup.exe']);
+      for(const [name,file] of doc.image.entries) assert.equal(file.sha256,sums[asset(name)]);
+      assert.deepEqual(doc.components.map(c=>c.version),[tag,workerTag(),tag]);
+    }
+  };
 }
 async function verifyLive(sums,previous,seedPayload) {
   for(let i=0;i<8;i++) {
@@ -247,7 +309,7 @@ async function verifyLive(sums,previous,seedPayload) {
     }
   }
 }
-module.exports={audit,payload,priorLegacy,verifyLive,verifyPair,dryRun,assertDesktop,
+module.exports={audit,payload,publication,priorLegacy,verifyLive,verifyPair,dryRun,assertDesktop,
   workerTag,previousWorker,getWorker,reuseWorker,checkWorker};
 if(require.main===module) {
   const [op,stage,entry,output]=process.argv.slice(2);

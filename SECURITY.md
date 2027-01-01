@@ -121,6 +121,14 @@ On 2026-12-25, Microsoft Defender (security intelligence 1.467.152.0) reported n
 - **Committers, Reviewers, and Approvers**: Repository maintainer [@Hukerr](https://github.com/Hukerr).
 - No third-party proprietary binaries or kernel drivers (such as WinRing0) are bundled or signed.
 
+### Compatible build tools
+
+WinDeck checks the [project build policy](quietshift.tools.json) separately from the installed runtime policy. The CLI consults the signed QuietShift `tools-v1.qsu` channel during normal builds. Compatible signed tools may change the build's block plan, Rust sources and packaged bootstrap. They run as trusted build inputs. Keep the signing workstation isolated and never provide signing keys to build subprocesses.
+
+[Build verification](scripts/quietshift-build.cjs) uses the reviewed kit or revalidates a confirmed signed archive. It checks the complete generated file list and SHA-256 values. The installed trust anchor, application configuration, WinDeck session script, Node executable and Node license keep their project pins. The native build embeds its selected version, hash list and build identifier. CI and the signing computer must agree on the selection before publication. Reject a mismatched or unverified build and investigate its source. Never regenerate trust from a downloaded directory.
+
+The installed supervisor uses offline `components verify --stdin` alongside the fixed manager, Rust signature checks, protected worker and UAC. An SDK disagreement rejects that update. A compatible runtime update does not replace the fixed Windows entry, Node, authorization gate or trust anchors. See the [integration and release instructions](docs/quietshift.md).
+
 ### QuietShift release policy
 
 Install the first signed version from the [official releases](https://github.com/Hukerr/windeck/releases/latest) and check the published hashes. The production client verifies the signed QuietShift manifest for WinDeck’s stable channel, then checks the image size, block and host hashes, x64 PE, version and pinned Authenticode signature. The client skips a failed trial locally. A fix must use a higher version. The isolated `quietshift-local` feature is for tests only.

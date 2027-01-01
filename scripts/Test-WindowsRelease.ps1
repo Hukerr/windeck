@@ -166,7 +166,11 @@ function Test-WinDeckRelease {
             Assert-DefenderScan $code $output $path $hashes[$name]
         }
         $bridge = Join-Path $temp 'qs-bridge'
-        $expected = Get-Content -Raw -LiteralPath "$PSScriptRoot/quietshift-bridge.lock.json" | ConvertFrom-Json -AsHashtable
+        $selected = Join-Path $temp 'bridge-hashes.json'
+        $checkDir = if ($ProjectSigned -or $RequireSigned) { '-' } else { $bridge }
+        & node "$PSScriptRoot/quietshift-bridge.cjs" audit $checkDir $selected (Join-Path $temp 'windeck.exe') (Join-Path $temp $portable)
+        if ($LASTEXITCODE -ne 0) { throw 'QuietShift build differs from the verified tool selection.' }
+        $expected = Get-Content -Raw -LiteralPath $selected | ConvertFrom-Json -AsHashtable
         if ($ProjectSigned -or $RequireSigned) {
             # The fixed lock covers the bootstrap. The signed seed binds all
             # variable files to the application hash and protected worker.
@@ -200,6 +204,8 @@ function Test-WinDeckRelease {
             $worker = Join-Path $temp 'worker.exe'
             Copy-Item -LiteralPath (Join-Path $root 'worker.exe') -Destination $worker
             Assert-WinDeckVersion ([Diagnostics.FileVersionInfo]::GetVersionInfo($worker)) $Version
+            & node "$PSScriptRoot/quietshift-build.cjs" audit $worker
+            if ($LASTEXITCODE -ne 0) { throw 'Wrong administration worker tool selection.' }
             $workerHash = (Get-FileHash -LiteralPath $worker).Hash
             if ((Get-AuthenticodeSignature -LiteralPath $worker).Status -ne 'NotSigned') { throw 'Unexpected worker signature.' }
             $output = & $mp -Scan -ScanType 3 -File $worker 2>&1 | Out-String

@@ -40,6 +40,10 @@ function Sign-WinDeckImage([string]$file) {
     & $tool.FullName sign /fd sha256 /sha1 $signer.Thumbprint /d WinDeck $file
 }
 
+$newImages = @("$release/windeck.exe", "$assets/$portable")
+if (!$reuse) { $newImages += "$release/admin/worker.exe" }
+& node "$PSScriptRoot/quietshift-build.cjs" audit @newImages
+if ($LASTEXITCODE -ne 0) { throw 'Compilation and signing inputs disagree.' }
 if ($reuse) {
     & node "$PSScriptRoot/quietshift-components.cjs" check-worker $stageDir
     & cargo build --quiet --locked --manifest-path "$root/src-tauri/Cargo.toml" --example verify_publisher --target-dir "$root/src-tauri/target"

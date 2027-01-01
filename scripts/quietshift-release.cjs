@@ -135,7 +135,10 @@ async function sign() {
   must(release.id === releaseId && (!eventId || eventId === release.id), 'Release changed');
   verified(receipt,api('actions/runs/'+runId),api('actions/artifacts/'+receipt.bundle),release,tag,commit);
   must(process.env.QUIETSHIFT_SIGNING_KEY, 'Missing environment signing key');
-  const result = deliverVerified(process.cwd(), tag, payload);
+  const toolkit=require('./quietshift-build.cjs');
+  const ref=toolkit.read();
+  const result = deliverVerified(process.cwd(),tag,payload,process.cwd(),groups.publication(ref,sums,scan.payload));
+  toolkit.assertSelection(result.tools,ref);
   console.log('QuietShift',tag,result.status,'artifact',receipt.bundle,'host',receipt.hashes['windeck.exe']);
   if (result.status === 'older') return;
   await groups.verifyLive(sums,prior,scan.payload);

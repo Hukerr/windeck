@@ -5,75 +5,28 @@ const path = require('node:path');
 const {openComponents} = require('./components/index.cjs');
 const {serial,settings,sha} = require('./common.cjs');
 const {execFileSync} = require('node:child_process');
-const fs = require('node:fs');
-const store = require('./bootstrap/store.cjs');
-const {context,journal} = require('./diagnostics/journal.cjs');
 const root = __dirname;
 const output = value => process.stdout.write(JSON.stringify(value)+'\n');
-// Auto 1.0's native inspect() only understands native/1. For components/1 the
-// pinned transaction manager owns downloads and authorization. Let the active
-// SDK check the exact signed envelope in a separate non-elevated process. The
-// channel is local and manual, has no activation target and cannot select paths.
-async function verifyEnvelope() {
-  const raw = fs.readFileSync(0);
-  const cfg = settings(root);
-  const expected = require('./components/manifest.cjs').decode(raw,cfg);
-  const opts = store.options(cfg,context(root).home);
-  const cache = await store.open(opts);
-  try {
-    const row = cache.info().current;
-    if (!row || !opts.rule.accepts(row.version)) throw Error('No confirmed SDK');
-    await cache.begin(row);
-    try {
-      const work = cache.extract(cache.read(row));
-      const api = require('./bootstrap/probe.cjs').load(work,row.version);
-      const source = path.join(work,'offer.qsu');
-      const cacheDir = fs.mkdtempSync(path.join(work,'.offer-'));
-      fs.writeFileSync(source,raw,{flag:'wx'});
-      const body = raw.subarray(64+Buffer.byteLength('quietshift/1\n'+cfg.id+'\n'+expected.version+'\n'));
-      let matched=false;
-      const channel = await api.channel({
-        id:cfg.id,publicKey:cfg.publicKey,source,cacheDir,intervalMs:0,quietMs:60000,
-        async stageRelease(bytes,info) {
-          matched=info.version===expected.version && body.equals(bytes);
-        },
-      },async()=>({status:()=>({updater:{highestVersion:0}}),close:async()=>{}}));
-      try {
-        if (await channel.check()!==expected.version ||
-            channel.status().queuedVersion!==expected.version ||
-            !matched)
-          throw Error('SDK envelope mismatch');
-      } finally {await channel.close();}
-      await cache.accept();
-      process.stdout.write(row.version+' '+expected.hash);
-    } catch (error) {
-      await cache.reject();
-      throw error;
-    }
-  } finally {await cache.close();}
-}
 
-function checkCached(raw,config) {
-  const ctx = context(root);
-  const opts = store.options(config,ctx.home);
-  if (!opts.rule.enabled) return;
-  let active;
-  try {active=store.inspect(opts).current;} catch {return;}
-  if (!active || !opts.rule.accepts(active)) return;
-  try {
-    const verified=execFileSync(process.execPath,['--no-global-search-paths',__filename,'--sdk-envelope'],{
-      cwd:root,windowsHide:true,timeout:12000,maxBuffer:1024,input:raw,encoding:'utf8',
-      stdio:['pipe','pipe','ignore'],
-    });
-    if (verified!==active+' '+sha(raw)) throw Error('Conflicting SDK result');
-  } catch {
-    // Keep the fixed verifier independent. A failed external SDK is rejected
-    // or left on trial for recovery. No error details are sent to the UI.
-    const log=journal(ctx);
-    log.step('sdk');
-    log.error(Error('SDK envelope validation failed'),'sdk');
-    throw Error('Application receipt rejected');
-  }
+// Offline, read-only second opinion on exactly the bytes accepted by the
+// fixed decoder. The CLI only considers confirmed SDKs and never fetches,
+// takes the manager's lock, activates a pending SDK or prompts for elevation.
+function checkCached(raw,config,record) {
+  const response = execFileSync(process.execPath,[
+    '--no-global-search-paths',path.join(root,'start.cjs'),'components','verify','--stdin'
+  ], {cwd:root,windowsHide:true,timeout:16000,maxBuffer:8192,input:raw,encoding:'utf8',
+    stdio:['pipe','pipe','ignore']});
+  const reply=JSON.parse(response);
+  const expected={format:'quietshift/component-check/1',id:config.id,version:record.version,
+    digest:sha(raw),entry:record.image.entry,catalog:record.system.digest};
+  const {version,policy,BUNDLED}=require('./bootstrap/format.cjs');
+  const stats=require('./sdk/auto/components.cjs').footprint(record.image);
+  if (!Object.entries(expected).every(([k,v])=>reply[k]===v) ||
+      !(reply.sdk===BUNDLED || policy(config.sdk).accepts(reply.sdk)) ||
+      version(reply.sdk).rc!==1000 ||
+      !Object.entries(stats).every(([k,v])=>reply.resources?.[k]===v))
+    throw Error('Conflicting SDK component review');
+  return reply.sdk;
 }
 
 async function run(options={}) {
@@ -98,12 +51,13 @@ async function run(options={}) {
   const manager = await openComponents(root,{
     ...options,
     verifyRelease(raw) {
-      const {version,components:all,launch} = decode(raw,config);
+      const record=decode(raw,config);
+      const {version,components:all,launch} = record;
       // Only the first receipt during an authorized stage is a network
       // offer. Cold boot, rollback and local confirmation stay fully offline.
       if (remote) {
         remote=false;
-        checkCached(raw,config);
+        checkCached(raw,config,record);
       }
       const [app,worker,migration] = all;
       workerTag=worker?.version;
@@ -149,6 +103,5 @@ async function run(options={}) {
 }
 module.exports={run};
 if(require.main===module) {
-  const task=process.argv[2]==='--sdk-envelope'?verifyEnvelope():run();
-  task.catch(()=>{process.exitCode=1;process.stdin.destroy();});
+  run().catch(()=>{process.exitCode=1;process.stdin.destroy();});
 }

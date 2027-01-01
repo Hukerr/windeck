@@ -1,4 +1,4 @@
-//! WinDeck's composable native adapter to QuietShift Auto 1.0.0.
+//! WinDeck's composable native adapter to QuietShift Auto.
 //! The signed entry owns the single-instance listener. Only the engaged child
 //! may open SQLite, register a tray or accept business commands.
 #[cfg(feature = "quietshift-local")]
@@ -10,9 +10,10 @@ mod sets;
 pub(crate) use sets::worker;
 mod upgrade;
 mod native {
-    pub(super) mod admin;
+    // The generated modules are copied from a verified, immutable selection.
+    include!(concat!(env!("OUT_DIR"), "/windeck_qs.rs"));
+    // Only this transport needs the bidirectional WinDeck permission handshake.
     pub(super) mod components;
-    pub(super) mod migration;
 }
 mod peer;
 mod platform;

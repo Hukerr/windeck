@@ -1,4 +1,3 @@
-//! QuietShift v1.0.0 auto/native/migration.rs (MIT).
 //! One-time upgrade from a single-file Rust host. No Node runtime needed.
 //! The caller owns the app-wide lock, existing download policy, trusted HTTPS
 //! origin, publisher verification and the OS-specific installer handoff.

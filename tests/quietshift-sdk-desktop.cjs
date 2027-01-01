@@ -45,7 +45,7 @@ async function exerciseSDK({root,lab,next,cache,feed,config,launch,send,logs,unt
   // Exercise the real installed-plan path, including an offline launch.
   assert.equal(config.sdkInterval,'5s');
   fs.writeFileSync(offline,'',{flag:'wx'});
-  publish('1.0.1');
+  publish('1.2.1');
   launch();
   await until(() => healthy() === 1);
   const before = await send('inspect');
@@ -89,10 +89,10 @@ async function exerciseSDK({root,lab,next,cache,feed,config,launch,send,logs,unt
   const input = await send('inspect');
   assert.equal(input.text, 'Quiet');
   // The application manifest does not exist until after two real SDK swaps.
-  await until(() => sdk()?.active === '1.0.1');
+  await until(() => sdk()?.active === '1.2.1');
   sameWindow(await send('inspect'),input);
-  publish('1.2.0');
-  await until(() => sdk()?.active === '1.2.0');
+  publish('1.3.0');
+  await until(() => sdk()?.active === '1.3.0');
   const runs = sdkChecks();
   assert.ok(runs.length >= 2 && starts()[1]-finishes()[0] >= 4999);
   assert.ok(starts()[0] >= events('network up')[0]);
@@ -103,14 +103,14 @@ async function exerciseSDK({root,lab,next,cache,feed,config,launch,send,logs,unt
   assert.equal(state('last-check'), null);
   assert.ok(logs().includes(' offline'));
   const stable = status();
-  assert.equal(stable.current,'1.2.0');
-  assert.equal(stable.previous,'1.0.1');
+  assert.equal(stable.current,'1.3.0');
+  assert.equal(stable.previous,'1.2.1');
   console.log('SDK only', input.native.pid, stable.previous, stable.current, input.selection);
-  publish('1.3.0',{unhealthy:true});
+  publish('1.4.0',{unhealthy:true});
   await until(() => sdk()?.result === 'failed');
   const recovered = status();
-  assert.equal(recovered.current,'1.2.0');
-  assert.equal(recovered.blocked,'1.3.0');
+  assert.equal(recovered.current,'1.3.0');
+  assert.equal(recovered.blocked,'1.4.0');
   sameWindow(await send('inspect'),input);
   assert.equal(checks().length,1);
   // Trigger a local status 304. Do not shorten the 60-second application
@@ -175,7 +175,7 @@ async function exerciseSDK({root,lab,next,cache,feed,config,launch,send,logs,unt
   assert.ok(checks()[3] >= restored && checks()[3]-restored < 12000);
   assert.ok(logs().includes('clock online 300s failures=0 Ok(Some('));
   console.log('Online catch-up delay',checks()[3]-restored);
-  assert.equal(descriptor().active,'1.2.0');
+  assert.equal(descriptor().active,'1.3.0');
   assert.equal(descriptor().result,'matched');
   const scan = await send('scan');
   assert.ok(scan.scan);

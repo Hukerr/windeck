@@ -88,5 +88,5 @@ async (action, scanRoot) => {
       text:f?.value, selection:f && [f.selectionStart,f.selectionEnd,f.selectionDirection],
       focus:!!f && f===document.activeElement, match:$('[data-selected=true]')?.innerText.slice(0,64),
       legacy:!!$('[data-wd-release]'), visible:document.visibilityState});
-  } catch (e) { await report({action,error:String(e).slice(0,200)}); }
+  } catch (e) { await report({action,error:String(e?.message ?? e).slice(0,200)}); }
 }

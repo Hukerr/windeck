@@ -83,8 +83,11 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Select and verify one compatible QuietShift build
+        run: node scripts/quietshift-build.cjs ci
+
       - name: Test scan verdicts, update actions, search, storage and weather
-        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs tests/quietshift-state.test.mjs tests/quietshift-sdk.test.mjs tests/quietshift-components.test.mjs tests/streaming.test.mjs tests/mirror.test.mjs
+        run: node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs tests/quietshift-state.test.mjs tests/quietshift-sdk.test.mjs tests/quietshift-components.test.mjs tests/quietshift-tools.test.mjs tests/streaming.test.mjs tests/mirror.test.mjs
 
       - name: Test release safeguards
         shell: pwsh
@@ -122,6 +125,15 @@ jobs:
           cargo build --manifest-path src-tauri/Cargo.toml --locked --release --bin windeck --features tauri/custom-protocol,worker-only
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item src-tauri/target/release/windeck.exe dist-unsigned/worker.exe
+          $ver = '${{ steps.meta.outputs.version }}'
+          $temp = [IO.Directory]::CreateTempSubdirectory('windeck-check-build-')
+          try {
+            & "$env:ProgramFiles\7-Zip\7z.exe" x -y "-o$temp" "dist-unsigned/WinDeck-$ver-x64-setup.exe" windeck.exe 'qs-bridge\*'
+            if ($LASTEXITCODE) { throw 'Cannot read installer' }
+            node scripts/quietshift-bridge.cjs audit "$temp/qs-bridge" "$temp/lock.json" "$temp/windeck.exe" "dist-unsigned/WinDeck-$ver-x64-portable.exe" dist-unsigned/worker.exe
+            if ($LASTEXITCODE) { throw 'Inconsistent QuietShift artifacts' }
+          } finally { $temp.Delete($true) }
+
       - name: Upload unsigned worker artifact
         uses: actions/upload-artifact@v4
         with:
@@ -223,6 +235,11 @@ jobs:
           artifact-ids: ${{ needs.sign-and-checksum.outputs.bundle_id }}
           merge-multiple: true
           path: dist-signed
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Verify the project's compatible tool selection
+        run: node scripts/quietshift-build.cjs ci
       - name: Verify signatures, hashes and Defender scans including the embedded EXE
         shell: pwsh
         env:
@@ -290,6 +307,9 @@ jobs:
           github-token: ${{ github.token }}
           merge-multiple: true
           path: ${{ runner.temp }}/windeck-feed-${{ github.run_id }}-${{ github.run_attempt }}/verified
+      - name: Revalidate the build before loading signing credentials
+        if: steps.verified.outputs.id != ''
+        run: node scripts/quietshift-build.cjs ci
       - name: Sign only the verified host and publish the monotonic feed
         if: steps.verified.outputs.id != ''
         env:

@@ -1,4 +1,3 @@
-//! QuietShift v1.0.0 auto/native/admin.rs (MIT).
 //! Resolve a worker inside the trusted parent's protected installation.
 //! Never take the set, root, key, component id or minimum from a webview.
 //! Requires the same serde, sha2, ed25519-dalek and base64ct crates as WinDeck.

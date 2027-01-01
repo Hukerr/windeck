@@ -1,4 +1,4 @@
-//! Native Auto 1.0 worker, adapted from Hukerr/QuietShift auto/native/quietshift.rs (MIT).
+//! Native Auto worker, adapted from Hukerr/QuietShift auto/native/quietshift.rs (MIT).
 //! Only the installed, signed, non-elevated supervisor calls this module. Neither
 //! the application feed nor the replaceable WebView host selects a runtime.
 use super::{image, platform, trace};
@@ -20,8 +20,8 @@ use std::{
 };
 use windows::Win32::{Foundation::HANDLE, System::JobObjects::*};
 
-const LOCK: &str = include_str!("../../../scripts/quietshift-bridge.lock.json");
-const BUNDLED: &str = "1.0.0";
+const LOCK: &str = include_str!(concat!(env!("OUT_DIR"), "/bridge.lock.json"));
+const BUNDLED: &str = env!("WINDECK_QS_BUNDLED");
 const MAX_OUTPUT: u64 = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -345,7 +345,10 @@ pub(super) fn plan_checks(
 fn version(value: &Value) -> Option<&str> {
     let s = value.as_str()?;
     (s == BUNDLED
-        || (s.starts_with("1.") && s.split('.').all(|p| p.len() <= 4) && image::serial(s).is_ok()))
+        || (s.split('.').next() == BUNDLED.split('.').next()
+            && s.split('.').all(|p| p.len() <= 4)
+            && image::serial(s).is_ok()
+            && image::serial(s).ok()? > image::serial(BUNDLED).ok()?))
     .then_some(s)
 }
 
@@ -478,7 +481,7 @@ mod tests {
         let bytes = b"original signed bytes";
         let mut offer = json!({"format":"quietshift/offer/1","id":cfg["id"],"version":2000012,
             "tag":"v0.2.11","size":131072,"sha256":hash,"resources":1,"entry":"windeck.exe",
-            "digest":image::digest(bytes),"sdk":"1.1.0","status":"available"});
+            "digest":image::digest(bytes),"sdk":BUNDLED,"status":"available"});
         let check = |v: &Value| compare(v, 2000011, bytes, &doc).map(|_| ());
         assert!(check(&offer).is_ok());
         assert!(compare(&offer, 2000011, b"other", &doc).is_err());
@@ -594,7 +597,10 @@ mod tests {
         let pkg: Value =
             serde_json::from_str(include_str!("../../../vendor/quietshift-auto/package.json"))
                 .unwrap();
-        assert_eq!(pkg["version"], BUNDLED);
+        assert!(
+            image::serial(BUNDLED).unwrap()
+                >= image::serial(pkg["version"].as_str().unwrap()).unwrap()
+        );
         let config: Value = serde_json::from_str(image::CONFIG).unwrap();
         assert_eq!(config["sdk"], "compatible");
         assert_eq!(config["checkInterval"], "15m");

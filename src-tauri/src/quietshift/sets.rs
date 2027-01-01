@@ -116,6 +116,8 @@ pub(super) fn verify_seed(dir: &Path) -> Result<()> {
 pub(super) fn receipt(raw: &[u8], serial: u64) -> Result<Value> {
     require((65..=16 << 20).contains(&raw.len()) && serial > 0 && serial <= 9_007_199_254_740_991)?;
     let (id, key) = image::authority()?;
+    let verified = native::verification::verify(raw, &id, &key).map_err(err)?;
+    require(verified.version() == serial && verified.digest() == image::digest(raw))?;
     let (sig, msg) = raw.split_at(64);
     key.verify_strict(msg, &Signature::from_slice(sig).map_err(err)?)
         .map_err(err)?;
@@ -137,7 +139,8 @@ pub(super) fn receipt(raw: &[u8], serial: u64) -> Result<Value> {
             && img["arch"] == "x64"
             && img["entry"] == "windeck.exe"
             && (2..=3).contains(&items.len())
-            && files.len() == items.len(),
+            && files.len() == items.len()
+            && verified.components().len() == items.len(),
     )?;
     for (i, (id, role, scope, name)) in [
         ("desktop", "app", "user", "windeck.exe"),

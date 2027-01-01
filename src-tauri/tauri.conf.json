@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "WinDeck",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "identifier": "local.windeck.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "node scripts/quietshift-build.cjs prepare && pnpm build",
     "beforeBundleCommand": "node scripts/quietshift-bridge.cjs",
     "frontendDist": "../dist"
   },

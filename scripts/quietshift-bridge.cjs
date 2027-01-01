@@ -4,38 +4,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
-const {bridge} = require('../vendor/quietshift-auto/bootstrap/install.cjs');
+const build = require('./quietshift-build.cjs');
 const {settings, sha} = require('../vendor/quietshift-auto/common.cjs');
-const lock = require('./quietshift-bridge.lock.json');
+const verify = (dir, expected=build.read().record.bridge) => build.verify(dir,expected);
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'src-tauri', 'target', 'qs-bridge');
-
-function verify(dir, expected = lock) {
-  const left = new Map(Object.entries(expected));
-  function walk(folder) {
-    assert.ok(fs.lstatSync(folder).isDirectory() && !path.relative(folder, fs.realpathSync.native(folder)), 'Linked directory');
-    for (const entry of fs.readdirSync(folder)) {
-      const file = path.join(folder, entry);
-      const name = path.relative(dir, file).split(path.sep).join('/');
-      const stat = fs.lstatSync(file);
-      if (stat.isDirectory()) {
-        assert.ok(Object.keys(expected).some(k => k.startsWith(name + '/')), 'Unexpected folder ' + name);
-        walk(file);
-      } else {
-        assert.ok(stat.isFile() && stat.nlink === 1 && left.has(name), 'Unexpected file ' + name);
-        assert.equal(sha(fs.readFileSync(file)), left.get(name), 'Digest mismatch ' + name);
-        left.delete(name);
-      }
-    }
-  }
-  walk(dir);
-  assert.equal(left.size, 0, 'Missing files ' + [...left.keys()].join(', '));
-}
 
 function prepare() {
   const [major, minor] = process.versions.node.split('.').map(Number);
   assert.ok(process.platform === 'win32' && process.arch === 'x64' && (major > 24 || (major === 24 && minor >= 5)),
     'Use Windows x64 with Node.js 24.5+ to bundle WinDeck');
+  const ref = build.read();
+  const lock = ref.record.bridge;
   const cfg = settings(root);
   assert.equal(cfg.id, 'local.windeck.desktop');
   assert.equal(cfg.repository, 'Hukerr/windeck');
@@ -45,7 +25,7 @@ function prepare() {
   const temp = fs.mkdtempSync(path.join(path.dirname(output), 'qs-stage-'));
   const next = path.join(temp, 'qs-bridge');
   try {
-    bridge(root, next, cfg.sdk);
+    fs.cpSync(path.join(build.prepared,'bridge'),next,{recursive:true,force:false,errorOnExist:true});
     fs.copyFileSync(path.join(__dirname,'quietshift-session.cjs'),path.join(next,'windeck-session.cjs'));
     // Reuse an already verified runtime for offline re-bundles. Neither a
     // developer's PATH nor the current installed WinDeck supplies these bytes.
@@ -65,7 +45,7 @@ function prepare() {
       execFileSync('pwsh.exe', ['-NoProfile','-NonInteractive','-File',path.join(__dirname,'Get-QuietShiftRuntime.ps1'),runtime],
         {windowsHide:true, timeout:180000, stdio:'inherit'});
     }
-    verify(next);
+    verify(next,lock);
     // Doctor compares the installed bootstrap, authority and both plans against
     // the project. Keep this independent of the complete file hash check.
     const report = JSON.parse(execFileSync(process.execPath, [
@@ -79,6 +59,7 @@ function prepare() {
     const stage = process.env.WINDECK_SIGNED_SEED;
     let expected = lock;
     if (stage) {
+      build.checkImage(path.join(stage,'build/release/windeck.exe'),ref);
       assert.ok(path.isAbsolute(stage) && !process.env.GITHUB_ACTIONS);
       const dir=path.join(stage,'components');
       expected=require('./quietshift-components.cjs').audit(dir,path.join(stage,'build/release')).expected;
@@ -93,10 +74,18 @@ function prepare() {
       catch { fs.renameSync(output, path.join(temp, 'old')); }
     }
     if (!current) fs.renameSync(next, output);
-    console.log(`QuietShift ${require('../vendor/quietshift-auto/package.json').version} / ${cfg.sdk} / ${Object.keys(expected).length} verified files`);
+    console.log(`QuietShift ${ref.record.version} (${ref.id}) / ${cfg.sdk} / ${Object.keys(expected).length} verified files`);
   } finally {
     fs.rmSync(temp, {recursive:true, force:true, maxRetries:3});
   }
 }
 module.exports = {prepare,verify,output};
-if (require.main === module) prepare();
+if (require.main === module) {
+  if (process.argv[2]==='audit') {
+    const [, , ,dir,receipt,...images]=process.argv;
+    const ref=build.read();
+    for(const file of images) build.checkImage(file,ref);
+    if (dir!=='-') verify(dir,ref.record.bridge);
+    fs.writeFileSync(receipt,JSON.stringify(ref.record.bridge),{flag:'wx'});
+  } else prepare();
+}

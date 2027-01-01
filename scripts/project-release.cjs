@@ -10,6 +10,7 @@ const {must, settings, sha, serial} = require('../vendor/quietshift-auto/common.
 const {deliverVerified} = require('../vendor/quietshift-auto/github.cjs');
 const {files} = require('./quietshift-release.cjs');
 const groups = require('./quietshift-components.cjs');
+const toolkit = require('./quietshift-build.cjs');
 const repo = 'Hukerr/windeck';
 const root = path.resolve(__dirname, '..');
 const origin = 'https://github.com/' + repo + '.git';
@@ -68,7 +69,9 @@ function sameWorkerInputs(before,after,git) {
   const error='Native inputs changed. Build a new worker and review desktop.requires.worker in quietshift.components.json.';
   const manifests=['src-tauri/Cargo.toml','src-tauri/Cargo.lock','src-tauri/tauri.conf.json'];
   const changes=git(['diff','--no-renames','--name-only',before,after,'--','src-tauri','.cargo',
-    'rust-toolchain','rust-toolchain.toml','.github/workflows/release.yml']);
+    'rust-toolchain','rust-toolchain.toml','.github/workflows/release.yml',
+    'scripts/quietshift-build.cjs','scripts/quietshift-session.cjs','scripts/quietshift-bridge.lock.json',
+    'quietshift.tools.json','vendor/quietshift-auto/native','vendor/quietshift-auto/tools']);
   for (const name of changes.split('\n').filter(Boolean)) {
     must(manifests.includes(name),error);
     const normalized=rev=>{
@@ -159,7 +162,9 @@ async function deliver(config, stage, tag, commit, sums, payload, notes) {
   // The payload is signed by Auto. Keep the temporary Git transport independent
   // of the workstation's interactive source-commit signing configuration.
   command('git',['-C',git,'config','--local','commit.gpgsign','false']);
-  const result = deliverVerified(git,tag,payload,root);
+  const ref=toolkit.read();
+  const result = deliverVerified(git,tag,payload,root,groups.publication(ref,sums,audited.payload));
+  toolkit.assertSelection(result.tools,ref);
   must(['published','unchanged'].includes(result.status),'A newer feed exists');
   console.log('QuietShift feed',tag,result.status,live.html_url);
   await groups.verifyLive(sums,prior,audited.payload);
@@ -182,7 +187,9 @@ async function main([id, directory, publish, notes,...extra]) {
   const ci = path.join(stage,'ci'), assets = path.join(stage,'assets');
   const run = api('actions/runs/'+id);
   const artifacts = validateBuild(run,api('actions/runs/'+id+'/artifacts').artifacts,commit,tag);
-  const source = {repo,tag,commit,id,artifacts};
+  const ref=toolkit.prepare();
+  process.env.WINDECK_QS_BUILD=ref.id;
+  const source = {repo,tag,commit,id,artifacts,tools:ref.id};
   const reuse=groups.workerTag()!==tag;
   if (reuse) {
     const from=api('commits/'+groups.workerTag()).sha;
@@ -200,9 +207,13 @@ async function main([id, directory, publish, notes,...extra]) {
     downloadArtifact(artifacts[0],stage,setup);
     downloadArtifact(artifacts[1],stage,portable);
     downloadArtifact(artifacts[2],stage,'worker.exe');
+    for(const name of [portable,'worker.exe']) toolkit.checkImage(path.join(ci,name),ref);
     ps('Test-WindowsRelease.ps1','-Directory',ci,'-WriteManifest');
     extract(path.join(ci,setup),path.join(stage,'input'));
-    if (reuse) await groups.reuseWorker(stage);
+    if (reuse) {
+      await groups.reuseWorker(stage);
+      groups.checkWorker(stage,path.join(stage,'approved-worker.exe'));
+    }
     ps('Sign-WinDeck.ps1','-Stage',stage);
   }
   ps('Test-WindowsRelease.ps1','-Directory',assets,'-ProjectSigned',...(previous ? [] : ['-WriteManifest']));

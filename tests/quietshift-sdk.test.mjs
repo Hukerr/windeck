@@ -30,7 +30,7 @@ test('independent SDK authority, immutable installed bootstrap and single-host a
   assert.deepEqual(require('../quietshift.project.json').files, ['windeck.exe']);
   if (process.platform !== 'win32' || process.arch !== 'x64') return;
   const dir = path.join(fresh(t),'qs-bridge');
-  bridge(path.resolve(import.meta.dirname,'..'),dir,'compatible');
+  bridge(path.resolve(import.meta.dirname,'..'),dir,'compatible',undefined,{tools:undefined});
   fs.copyFileSync(path.join(import.meta.dirname,'../scripts/quietshift-session.cjs'),path.join(dir,'windeck-session.cjs'));
   const expected = Object.fromEntries(Object.entries(lock).filter(([name]) => !name.startsWith('runtime/')));
   verify(dir, expected);
@@ -48,7 +48,7 @@ test('Stable doctor matches the installed plan and detects stale or overridden b
   if (process.platform !== 'win32' || process.arch !== 'x64') return;
   const root = path.resolve(import.meta.dirname,'..');
   const dest = path.join(fresh(t),'qs-bridge');
-  bridge(root,dest);
+  bridge(root,dest,undefined,undefined,{tools:undefined});
   const host = ['src-tauri/src/quietshift/qs_bridge.rs','src-tauri/src/quietshift/supervisor.rs',
     'src/components/QuietUpdates.svelte','src-tauri/src/quietshift/schedule.rs'];
   function doctor(expected = 0) {
@@ -61,14 +61,15 @@ test('Stable doctor matches the installed plan and detects stale or overridden b
   }
   const report = doctor();
   assert.equal(report.format,'quietshift/doctor/1');
-  assert.equal(report.toolVersion,'1.0.0');
+  assert.equal(report.toolVersion,require('../vendor/quietshift-auto/package.json').version);
+  assert.deepEqual(report.project.tools,{enabled:true,policy:'compatible'});
   assert.deepEqual(report.errors,[]);
   assert.deepEqual(report.installed.sdk, report.project.sdk);
   assert.deepEqual(report.project.sdk, {policy:'compatible',enabled:true,interval:'1h',intervalMs:3600000,source:'default'});
   assert.deepEqual(report.installed.application, {intervalMs:900000,checksUI:false});
   const signals = new Set(report.host.flatMap(h => h.signals.map(s => s.code)));
-  for (const needed of ['NATIVE_PLAN','CACHE_ONLY','SDK_REFRESH','BUNDLED_PIN']) assert.ok(signals.has(needed));
-  for (const stale of ['SIX_HOUR_LITERAL','INTERVAL_TEXT','INTERVAL_OVERRIDE']) assert.ok(!signals.has(stale));
+  for (const needed of ['NATIVE_PLAN','CACHE_ONLY','SDK_REFRESH']) assert.ok(signals.has(needed));
+  for (const stale of ['SIX_HOUR_LITERAL','INTERVAL_TEXT','INTERVAL_OVERRIDE','BUNDLED_PIN','SDK_UI_STATE']) assert.ok(!signals.has(stale));
   const configPath = path.join(dest,'quietshift.auto.json');
   fs.writeFileSync(configPath,JSON.stringify({...config, sdkInterval:'9s'}));
   assert.deepEqual(doctor(1).errors,['SDK_INTERVAL']);
@@ -136,45 +137,45 @@ test('native commands activate stable SDKs independently, recover on failure and
   const refresh = reject => run(['sdk','check'],undefined,reject);
   const inspect = ['native','v0.2.11','--stdin'];
   assert.equal(report().policy,'compatible');
-  publish('1.0.1');
-  assert.equal(refresh().active, '1.0.1');
-  publish('1.2.0');
+  publish('1.2.1');
+  assert.equal(refresh().active, '1.2.1');
+  publish('1.3.0');
   // A minute-level application check must not fetch the newer SDK.
   const cached = [...inspect,'--cached-sdk'];
   const result = run(cached,raw);
-  assert.equal(result.sdk,'1.0.1');
+  assert.equal(result.sdk,'1.2.1');
   assert.equal(result.digest,sha(raw));
-  assert.equal(report().current,'1.0.1');
+  assert.equal(report().current,'1.2.1');
   assert.equal(checks().enabled,false);
-  assert.equal(refresh().active, '1.2.0');
-  assert.equal(report().previous, '1.0.1');
-  for (const v of ['1.1.0','1.3.0-rc.1']) {
+  assert.equal(refresh().active, '1.3.0');
+  assert.equal(report().previous, '1.2.1');
+  for (const v of ['1.2.2','1.4.0-rc.1']) {
     publish(v);
-    assert.equal(refresh().active,'1.2.0');
+    assert.equal(refresh().active,'1.3.0');
   }
   for (const options of [{badSignature:true}, {node:'99.0.0'}, {api:2}]) {
-    publish('1.3.0',options);
+    publish('1.4.0',options);
     refresh(true);
-    assert.equal(report().current,'1.2.0');
+    assert.equal(report().current,'1.3.0');
   }
   publish('2.0.0');
   refresh(true);
-  publish('1.3.0',{unhealthy:true});
+  publish('1.4.0',{unhealthy:true});
   refresh(true);
-  assert.equal(report().blocked,'1.3.0');
-  assert.equal(report().current,'1.2.0');
-  publish('1.4.0',{wrongOffer:true});
-  assert.equal(run(inspect,raw).sdk,'1.2.0');
   assert.equal(report().blocked,'1.4.0');
+  assert.equal(report().current,'1.3.0');
+  publish('1.5.0',{wrongOffer:true});
+  assert.equal(run(inspect,raw).sdk,'1.3.0');
+  assert.equal(report().blocked,'1.5.0');
   fs.unlinkSync(source);
   refresh(true);
   const same = run(cached,raw);
-  assert.equal(same.sdk,'1.2.0');
+  assert.equal(same.sdk,'1.3.0');
   assert.equal(same.digest,sha(raw));
   assert.equal(same.status,'unchanged');
   assert.equal(run(['native','v0.2.10','--stdin'],raw).status,'available');
   run(cached,wire.encode('another.app',version,image,keys.privateKey),true);
   raw[0] ^= 1;
   run(cached,raw,true);
-  assert.equal(report().current,'1.2.0');
+  assert.equal(report().current,'1.3.0');
 });
