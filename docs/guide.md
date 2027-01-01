@@ -6,20 +6,22 @@
 
 ## 下载与更新
 
-[**WinDeck v0.2.15**](https://github.com/Hukerr/windeck/releases/tag/v0.2.15) 适用于 **Windows 11 x64**，需要 WebView2 运行时。首次使用建议下载 **安装版**。升级时请沿用已有的安装版或便携版。
+[**WinDeck v0.2.16**](https://github.com/Hukerr/windeck/releases/tag/v0.2.16) 适用于 **Windows 11 x64**，需要 WebView2 运行时。首次使用建议下载 **安装版**。升级时请沿用已有的安装版或便携版。
 
 | 下载 | 适用场景 | 大小 |
 | --- | --- | ---: |
-| [`WinDeck-0.2.15-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `31.51 MiB` |
-| [`WinDeck-0.2.15-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/WinDeck-0.2.15-x64-portable.exe) | 单文件便携版，无需安装 | `11.93 MiB` |
-| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.15/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `193 B` |
+| [`WinDeck-0.2.16-x64-setup.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.16/WinDeck-0.2.16-x64-setup.exe) | 标准安装包，含卸载项与快捷方式 | `31.17 MiB` |
+| [`WinDeck-0.2.16-x64-portable.exe`](https://github.com/Hukerr/windeck/releases/download/v0.2.16/WinDeck-0.2.16-x64-portable.exe) | 单文件便携版，无需安装 | `11.97 MiB` |
+| [`SHA256SUMS.txt`](https://github.com/Hukerr/windeck/releases/download/v0.2.16/SHA256SUMS.txt) | 两份下载文件的 SHA-256 校验清单 | `193 B` |
 
 > [!IMPORTANT]
-> WinDeck 使用项目自签名证书。Windows 仍可能提示发布者未知，无需安装证书。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](../SECURITY.md#defender-report) · [本版构建记录](https://github.com/Hukerr/windeck/actions/runs/52943469578) · [发布前扫描记录](../SECURITY.md#release-checks-for-v0215)
+> WinDeck 使用项目自签名证书。Windows 仍可能提示发布者未知，无需安装证书。若系统报告威胁，请停止安装并保留隔离，勿关闭防护或添加排除项。**请勿使用曾触发 Defender 告警的 v0.1.34。** [查看检测记录与处理方法](../SECURITY.md#defender-report) · [本版构建记录](https://github.com/Hukerr/windeck/actions/runs/53072605388) · [发布前扫描记录](../SECURITY.md#release-checks-for-v0216)
 
-**启用 [QuietShift 无感更新](https://github.com/Hukerr/windeck/blob/v0.2.15/docs/quietshift.md)**
+**启用 [QuietShift 无感更新](https://github.com/Hukerr/windeck/blob/v0.2.16/docs/quietshift.md)**
 
 > **从旧安装版迁移**　v0.2.8 至 v0.2.14 开启自动更新和应用检查后，可先收到兼容更新。WinDeck 会下载并验证安装包。Windows 可能分别提示复制和安装授权。取消后仍可使用原版本，准备好时在软件设置中点 **重试更新**。原有设置和用户资料保留，无需先卸载。
+
+> **从 v0.2.15 安装版升级**　本次自动更新会升级主程序和管理组件。Windows 请求授权时，确认后即可继续。取消后可在软件设置中点 **重试更新**。请在 WinDeck 窗口中查看当前版本。快捷方式仍指向原启动器，如需一并更新启动器，请完全退出 WinDeck 后运行上方的安装包。
 
 1. v0.2.7 及更早版本先用原更新器升级一次，或下载上表中对应的文件。
 2. 以普通用户身份打开 WinDeck，选择一次 **启用自动更新**。也可以按 `Ctrl+K` 搜索 `QuietShift`，在软件设置中打开 **自动更新**。如果之前关过更新检查，请先恢复检查。
@@ -52,7 +54,7 @@
 把程序和 `SHA256SUMS.txt` 下载到同一文件夹，在该目录打开 PowerShell。以安装版为例，核对命令输出与清单中同名文件的 SHA-256 是否一致。
 
 ```powershell
-Get-FileHash .\WinDeck-0.2.15-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\WinDeck-0.2.16-x64-setup.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -68,7 +70,7 @@ Get-Content .\SHA256SUMS.txt
 
 在掌机 LinDeck 中选这台电脑并发起配对，在 WinDeck 点击 **配对新设备**，输入掌机显示的四位码。只允许你信任的设备。回到掌机选 **Desktop** 或 **Steam Big Picture**。再次连接无需重复配对。服务可以随 Windows 启动，关闭 WinDeck 也能继续使用。
 
-如果找不到电脑，先点 **检测并修复**。手柄支持可在 **高级设置** 单独选择。安装、更新、已有配置、驱动许可与限制见[串流说明](https://github.com/Hukerr/windeck/blob/v0.2.15/docs/streaming.md)。
+如果找不到电脑，先点 **检测并修复**。手柄支持可在 **高级设置** 单独选择。安装、更新、已有配置、驱动许可与限制见[串流说明](https://github.com/Hukerr/windeck/blob/v0.2.16/docs/streaming.md)。
 
 ## 磁盘空间与缓存清理
 
@@ -196,12 +198,12 @@ Get-Content .\SHA256SUMS.txt
 
 ## 从源码构建
 
-WinDeck 使用 Tauri 2、Rust、Svelte 5 和 SQLite。下列命令检出与下载包对应的 [v0.2.15 源码](https://github.com/Hukerr/windeck/tree/v0.2.15)。默认分支的程序代码可能落后于正式版。
+WinDeck 使用 Tauri 2、Rust、Svelte 5 和 SQLite。下列命令检出与下载包对应的 [v0.2.16 源码](https://github.com/Hukerr/windeck/tree/v0.2.16)。默认分支的程序代码可能落后于正式版。
 
 建议使用 Windows 11 x64、Git、Node.js 24.5 以上的 24.x 版本、pnpm 10、Rust stable MSVC 和 PowerShell 7.3 以上版本。按 [Tauri 的 Windows 环境说明](https://v2.tauri.app/start/prerequisites/#windows) 安装 C++ 构建工具、Windows SDK 和 WebView2。
 
 ```powershell
-git clone --depth 1 --branch v0.2.15 https://github.com/Hukerr/windeck.git
+git clone --depth 1 --branch v0.2.16 https://github.com/Hukerr/windeck.git
 cd windeck
 pnpm install --frozen-lockfile
 pnpm tauri dev
@@ -212,19 +214,20 @@ pnpm tauri dev
 ```powershell
 pnpm check
 pnpm build
-node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs tests/quietshift-state.test.mjs tests/quietshift-sdk.test.mjs tests/streaming.test.mjs tests/mirror.test.mjs
+node scripts/quietshift-build.cjs prepare
+node --experimental-strip-types --test tests/defender-verdict.test.mjs tests/update-action.test.mjs tests/command-search.test.mjs tests/storage.test.mjs tests/weather.test.mjs tests/hmcl-environment.test.mjs tests/quietshift-release.test.mjs tests/quietshift-state.test.mjs tests/quietshift-sdk.test.mjs tests/quietshift-components.test.mjs tests/quietshift-tools.test.mjs tests/streaming.test.mjs tests/mirror.test.mjs
 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 pwsh -NoProfile -File ./tests/windows-release.test.ps1
 pwsh -NoProfile -File ./tests/streaming-firewall.test.ps1
 ```
 
-打包 NSIS 时会自动准备 Node.js 24.24.0 和桥接文件。离线构建可用 `WINDECK_NODE_ZIP` 指向官方 Windows x64 ZIP。
+常规构建会自动选择已验证的兼容版 QuietShift 工具，Rust 模块和启动模板使用同一版本。详见[构建与发布说明](https://github.com/Hukerr/windeck/blob/v0.2.16/docs/quietshift.md)。打包 NSIS 时会自动准备 Node.js 24.24.0 和桥接文件。离线构建可用 `WINDECK_NODE_ZIP` 指向官方 Windows x64 ZIP。
 
 单文件程序和 NSIS 安装包分别用以下命令构建，按需选一条。
 
 ```powershell
 pnpm tauri build --no-bundle
-pnpm tauri build --bundles nsis
+pnpm tauri build --bundles nsis --ci
 ```
 
 构建结果位于 `src-tauri/target/release/`，安装包在其 `bundle/nsis/` 子目录。分发前请阅读 [Windows 发布检查](../SECURITY.md#windows-release-checks)。
